@@ -61,6 +61,9 @@ export const AUDIT_ACTIONS = [
   "ai_budget.delete",
   "ai_subscription.create",
   "ai_subscription.cancel",
+  // Estimate versions (M10-04): creation and approval are the only transitions.
+  "estimate.version_create",
+  "estimate.approve",
   "module.enable",
   "module.disable",
   // Workspace membership lifecycle (M8-01). The invitation token and the invited
@@ -113,6 +116,7 @@ export const AUDIT_ENTITY_TYPES = [
   "PROJECT_MAPPING",
   "COST_IMPORT",
   "COST_ENTRY",
+  "ESTIMATE",
   "MODULE",
   "ALERT_RULE",
   "AI_BUDGET",

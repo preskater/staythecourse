@@ -140,6 +140,8 @@ describe("AUDIT_ACTIONS", () => {
       "ai_budget.delete",
       "ai_subscription.create",
       "ai_subscription.cancel",
+      "estimate.version_create",
+      "estimate.approve",
       "module.enable",
       "module.disable",
       "workspace.invite",

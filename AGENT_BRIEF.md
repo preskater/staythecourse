@@ -115,6 +115,11 @@ docs/                architecture/overview.md, decisions/
   `upcomingBusinessExpenses` computes the renewals on read with the budget's cadence and
   clamping rules, so recomputation is duplicate-free. Every amount is a planning
   estimate, never a payment or tax advice.
+- `EstimateVersion` (unique version number per project) and `EstimateItem` (unique label
+  inside a version) store the estimate history. A version is created once and never
+  edited; approval is the only transition (`DRAFT` → `APPROVED`, previous approved →
+  `SUPERSEDED`, both writes in one transaction). Comparisons are computed from the item
+  rows, not stored.
 - `ProjectSnapshot` / `IssueSnapshot` / `MilestoneSnapshot` are keyed by
   `(connectionId, externalId)` — that is what makes a sync re-runnable.
 
@@ -273,6 +278,11 @@ http://dashboard.localhost:8888 (the proxy belongs to the `full` profile).
   cadence rules (clamped day, cadence from the start month, inclusive end) — no row is
   materialised, so no duplicate can be created. Amounts are planning estimates only; no
   payment, budget entry or tax advice.
+- Estimates (`/micro-business/estimates`): immutable versions per project (baseline,
+  revision, change request) with signed `Libellé | montant` lines and assumptions. The
+  first version is the baseline; approving a draft supersedes the previous approved
+  version in one transaction. No edit path exists. Comparison is a pure function of the
+  stored lines (added/removed/changed by label, totals, delta), recomputed on read.
 - AI costs (`src/modules/ai-costs`): canonical `CostEntry` (signed exact amount,
   currency, mandatory actuality, immutable source reference, inclusive period, optional
   dimensions) and `CostAllocation` splits across project/client/repository/developer/
@@ -309,10 +319,10 @@ http://dashboard.localhost:8888 (the proxy belongs to the `full` profile).
 ## Not implemented (do not assume they exist)
 
 - No scheduler/cron for sync — the function exists, only the manual trigger ships.
-- The `micro-business` module has clients, projects, revenue documents, rate cards and
-  recurring business expenses: no estimate/version or business-to-personal transfer yet
-  (M10-04 and later). Revenue records cannot be edited or deleted: a credit note,
-  refund or write-off is the explicit correction path.
+- The `micro-business` module has clients, projects, revenue documents, rate cards,
+  recurring business expenses and estimate versions: no business-to-personal transfer
+  yet. Revenue records cannot be edited or deleted: a credit note, refund or write-off
+  is the explicit correction path.
 - Properties and cashflow entries cannot be edited or deleted from the interface yet.
   Loans (financing), accounts (rename/retype/archive/restore), categories
   (rename/merge/delete) and recurring series (edit) are managed in the interface
