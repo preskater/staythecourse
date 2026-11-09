@@ -194,6 +194,13 @@ Working today:
   occurrence, and nothing is written to the budget. Every amount is a planning estimate:
   no payment is made and this is not tax advice. Definitions are created and deleted;
   no occurrence row exists to edit.
+- Estimates (`/micro-business/estimates`): immutable versions per project — baseline,
+  revisions and change requests — with `Libellé | montant` lines (signed, so a reduction
+  is explicit) and assumptions. The first version must be the baseline; approving a
+  draft supersedes the previous approved version in one transaction, and no version is
+  ever edited. A comparison is recomputed from the stored lines on every request
+  (added/removed/changed by label, totals and delta), so it is reproducible months
+  later.
 - Property events (real-estate, « Échéances et obligations »): taxes, insurance,
   maintenance, leases, inspections, loan deadlines and renovation tracked as dated
   reminders — kind, optional calendar date, status (planned, done, cancelled), notes and

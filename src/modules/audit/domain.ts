@@ -53,6 +53,9 @@ export const AUDIT_ACTIONS = [
   "rate.write",
   "rate.billing_write",
   "rate.internal_write",
+  // Estimate versions (M10-04): creation and approval are the only transitions.
+  "estimate.version_create",
+  "estimate.approve",
   "module.enable",
   "module.disable",
   // Provider connections and deferred reads.
@@ -88,6 +91,7 @@ export const AUDIT_ENTITY_TYPES = [
   "BUSINESS_EXPENSE",
   "COST_IMPORT",
   "COST_ENTRY",
+  "ESTIMATE",
   "MODULE",
   "INTEGRATION",
   "OPERATION",

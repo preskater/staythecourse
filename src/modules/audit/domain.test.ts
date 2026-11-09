@@ -133,6 +133,8 @@ describe("AUDIT_ACTIONS", () => {
       "rate.write",
       "rate.billing_write",
       "rate.internal_write",
+      "estimate.version_create",
+      "estimate.approve",
       "module.enable",
       "module.disable",
       "integration.connect",
