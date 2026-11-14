@@ -13,6 +13,7 @@ import { requireUser } from "@/lib/auth/guard";
 import { formatInstant } from "@/lib/dates";
 import { readSearchParam, type SearchParamsInput } from "@/lib/search-params";
 import { hasModule } from "@/modules/catalog/catalog";
+import { viewerOf } from "@/modules/identity/scope";
 import { STALE_AFTER_HOURS } from "@/modules/integrations/domain";
 import {
   normalizeSearchQuery,
@@ -55,7 +56,7 @@ export default async function SearchPage({
 
   const [results, provider] = await Promise.all([
     query && kinds.length > 0
-      ? searchAll({ workspaceId: user.workspace.id, query, kinds })
+      ? searchAll({ viewer: viewerOf(user), query, kinds })
       : null,
     query && development ? getProviderSearchState(user.workspace.id) : null,
   ]);

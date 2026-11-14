@@ -17,6 +17,7 @@ import {
   upsertAiBudget,
 } from "@/modules/ai-costs/repository";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
+import { viewerOf } from "@/modules/identity/scope";
 
 /**
  * Server Actions for AI budgets (M12-03).
@@ -60,7 +61,7 @@ export async function saveAiBudgetAction(values: unknown): Promise<ActionResult>
     metadata: { dimension: parsed.data.dimension, currency: parsed.data.currency, replaced: !saved.created },
   });
   // The budget is saved: a failed re-evaluation is logged, and the next pass catches up.
-  await refreshAlerts(user.workspace.id).catch((error) => unexpectedResult("refreshAlerts", error));
+  await refreshAlerts(viewerOf(user)).catch((error) => unexpectedResult("refreshAlerts", error));
 
   refreshPages();
   return {
@@ -94,7 +95,7 @@ export async function deleteAiBudgetAction(values: unknown): Promise<ActionResul
     outcome: "SUCCESS",
   });
   // The budget is saved: a failed re-evaluation is logged, and the next pass catches up.
-  await refreshAlerts(user.workspace.id).catch((error) => unexpectedResult("refreshAlerts", error));
+  await refreshAlerts(viewerOf(user)).catch((error) => unexpectedResult("refreshAlerts", error));
 
   refreshPages();
   return { status: "ok" };

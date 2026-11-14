@@ -2,6 +2,8 @@ import Decimal from "decimal.js";
 import { z } from "zod";
 import { parseMonthKey, toDateOnlyString } from "@/lib/dates";
 import { toDecimalString, type Currency } from "@/lib/money";
+import type { RecordScope } from "@/modules/identity/scope";
+import { RECORD_SCOPES } from "@/modules/identity/scope";
 import {
   amount,
   currencyCode,
@@ -65,6 +67,12 @@ export type TransactionRecord = {
   reconciledAt: Date | null;
   /** Instant the row was written, distinct from `operationDate` (a calendar day). */
   createdAt: Date;
+  /** Who may read and edit this row (M8-02). */
+  scope: RecordScope;
+  /** Whether the session that read the row may edit it; a read-only row is not. */
+  canEdit: boolean;
+  /** Whether the session created the row and may therefore change its scope. */
+  canChangeScope: boolean;
 };
 
 export type AccountSummary = {
@@ -148,6 +156,8 @@ export const accountInputSchema = z.object({
     (value) => value === null || value.greaterThanOrEqualTo(0),
     "Le seuil de solde bas ne peut pas être négatif.",
   ),
+  /** New rows are private unless the creator deliberately shares them. */
+  scope: z.enum(RECORD_SCOPES).default("PRIVATE"),
 });
 
 export type AccountInput = z.input<typeof accountInputSchema>;
@@ -171,6 +181,8 @@ export type ValidatedCategoryInput = z.output<typeof categoryInputSchema>;
  */
 export const accountUpdateSchema = accountInputSchema.extend({
   id: z.string().trim().min(1, "Identifiant manquant."),
+  /** Absent means "unchanged"; only the creator may actually move the scope. */
+  scope: z.enum(RECORD_SCOPES).optional(),
 });
 
 /** Payload of an archive or a restore: the row, and the state the owner wants. */
@@ -226,6 +238,8 @@ export const transactionInputSchema = z.object({
   currency: currencyCode,
   operationDate: requiredDate,
   notes: optionalText(2000, "Les notes sont limitées à 2000 caractères."),
+  /** New rows are private unless the creator deliberately shares them. */
+  scope: z.enum(RECORD_SCOPES).default("PRIVATE"),
 });
 
 export type TransactionInput = z.input<typeof transactionInputSchema>;
@@ -254,6 +268,8 @@ export type ValidatedTransactionForm = z.output<typeof transactionFormSchema>;
  */
 export const transactionUpdateSchema = transactionFormSchema.extend({
   id: z.string().trim().min(1, "Identifiant manquant."),
+  /** Absent means "unchanged"; only the creator may actually move the scope. */
+  scope: z.enum(RECORD_SCOPES).optional(),
 });
 
 export type TransactionUpdateValues = z.input<typeof transactionUpdateSchema>;
@@ -321,6 +337,10 @@ export type TransactionFormInitialValues = {
   /** `YYYY-MM-DD`, the only form a date input understands. */
   operationDate: string;
   notes: string;
+  /** Who may read and edit the row; the form disables its controls when it may not. */
+  scope: RecordScope;
+  canEdit: boolean;
+  canChangeScope: boolean;
 };
 
 /**
@@ -343,6 +363,9 @@ export function toTransactionFormInitialValues(
     amount: toDecimalString(record.amount),
     operationDate: toDateOnlyString(record.operationDate),
     notes: record.notes ?? "",
+    scope: record.scope,
+    canEdit: record.canEdit,
+    canChangeScope: record.canChangeScope,
   };
 }
 
@@ -389,6 +412,10 @@ export type BudgetRecord = {
   currency: Currency;
   /** Planned amount, always positive. */
   amount: Decimal;
+  /** Who may read and edit this row (M8-02). */
+  scope: RecordScope;
+  canEdit: boolean;
+  canChangeScope: boolean;
 };
 
 /** Identity of a budget row: what the uniqueness rule compares. */
@@ -473,6 +500,8 @@ export const budgetInputSchema = z.object({
   month: budgetMonthSchema,
   currency: currencyCode,
   amount: budgetAmount,
+  /** New rows are private unless the creator deliberately shares them. */
+  scope: z.enum(RECORD_SCOPES).default("PRIVATE"),
 });
 
 export type BudgetInput = z.input<typeof budgetInputSchema>;
@@ -481,6 +510,8 @@ export type ValidatedBudgetInput = z.output<typeof budgetInputSchema>;
 /** Creation fields plus the identifier of the row being replaced. */
 export const budgetUpdateSchema = budgetInputSchema.extend({
   id: z.string().trim().min(1, "Identifiant manquant."),
+  /** Absent means "unchanged"; only the creator may actually move the scope. */
+  scope: z.enum(RECORD_SCOPES).optional(),
 });
 
 /** Which month receives a copy of the previous month's budgets. */
@@ -505,6 +536,10 @@ export type BudgetFormInitialValues = {
   month: string;
   currency: Currency;
   amount: string;
+  /** Who may read and edit the row; the form disables its controls when it may not. */
+  scope: RecordScope;
+  canEdit: boolean;
+  canChangeScope: boolean;
 };
 
 export function toBudgetFormInitialValues(record: BudgetRecord): BudgetFormInitialValues {
@@ -514,5 +549,8 @@ export function toBudgetFormInitialValues(record: BudgetRecord): BudgetFormIniti
     month: budgetMonthKey(record.year, record.month),
     currency: record.currency,
     amount: toDecimalString(record.amount),
+    scope: record.scope,
+    canEdit: record.canEdit,
+    canChangeScope: record.canChangeScope,
   };
 }

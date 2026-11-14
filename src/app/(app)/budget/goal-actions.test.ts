@@ -91,7 +91,7 @@ describe("createGoalAction", () => {
     const result = await createGoalAction({ ...VALID_PAYLOAD, accountId: "account-1" });
 
     expect(result).toEqual({ status: "ok" });
-    expect(findAccountMock).toHaveBeenCalledWith(OWNER.workspace.id, "account-1");
+    expect(findAccountMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, "account-1");
 
     const written = createGoalMock.mock.calls[0][0] as {
       currentAmount: Decimal | null;
@@ -172,7 +172,10 @@ describe("updateGoalAction", () => {
 
     expect(result).toEqual({ status: "ok" });
     expect(updateGoalMock).toHaveBeenCalledTimes(1);
-    expect(updateGoalMock.mock.calls[0][0]).toBe(OWNER.workspace.id);
+    expect(updateGoalMock.mock.calls[0][0]).toEqual({
+      workspaceId: OWNER.workspace.id,
+      userId: OWNER.id,
+    });
     expect(updateGoalMock.mock.calls[0][1]).toBe("goal-1");
 
     const written = updateGoalMock.mock.calls[0][2] as { status: string; accountId: string | null };
@@ -204,7 +207,7 @@ describe("deleteGoalAction", () => {
     const result = await deleteGoalAction({ id: "goal-1" });
 
     expect(result).toEqual({ status: "ok" });
-    expect(deleteGoalMock).toHaveBeenCalledWith(OWNER.workspace.id, "goal-1");
+    expect(deleteGoalMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, "goal-1");
   });
 
   it("answers not-found for a goal that is already gone", async () => {

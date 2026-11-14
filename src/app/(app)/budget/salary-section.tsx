@@ -7,6 +7,7 @@ import {
   toDateOnlyString,
 } from "@/lib/dates";
 import { formatMoney, toDecimalString } from "@/lib/money";
+import type { Viewer } from "@/modules/identity/scope";
 import {
   computeSalarySummary,
   monthCalendarCells,
@@ -45,13 +46,14 @@ function formatHours(value: Decimal): string {
  * month by month, like the operations.
  */
 export async function SalarySection({
-  workspaceId,
+  viewer,
   monthKey,
 }: {
-  workspaceId: string;
+  viewer: Viewer;
   /** `YYYY-MM`, the month shared by every tab. */
   monthKey: string;
 }) {
+  const workspaceId = viewer.workspaceId;
   const { year, month } = parseMonthKey(monthKey);
   const range = monthRange(year, month);
   const monthLabel = formatMonthLabel(year, month);
@@ -60,8 +62,8 @@ export async function SalarySection({
     findSalarySetting(workspaceId),
     listSalaryRates(workspaceId),
     listWorkDays(workspaceId, { from: range.start, to: range.end }),
-    listAccounts(workspaceId),
-    findTransactionByExternalRef(workspaceId, salaryBookingRef(year, month)),
+    listAccounts(viewer),
+    findTransactionByExternalRef(viewer, salaryBookingRef(year, month)),
   ]);
 
   const rate = resolveSalaryRate(rates, year, month);

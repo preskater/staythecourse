@@ -97,7 +97,7 @@ describe("search page", () => {
     const html = await render({ q: "loyer" });
 
     expect(searchAllMock).toHaveBeenCalledWith({
-      workspaceId: "ws-owner",
+      viewer: { workspaceId: "ws-owner", userId: "owner-1" },
       query: "loyer",
       kinds: ["transaction", "account", "property", "project", "issue", "milestone"],
     });
@@ -163,7 +163,7 @@ describe("search page", () => {
     await render({ q: "loyer" });
 
     expect(searchAllMock).toHaveBeenCalledWith({
-      workspaceId: "ws-owner",
+      viewer: { workspaceId: "ws-owner", userId: "owner-1" },
       query: "loyer",
       kinds: ["transaction", "account"],
     });

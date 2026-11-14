@@ -69,7 +69,7 @@ describe("dismissAlertAction", () => {
 
     expect(result).toEqual({ status: "ok" });
     expect(dismissAlertMock).toHaveBeenCalledTimes(1);
-    expect(dismissAlertMock.mock.calls[0][0]).toBe(OWNER.workspace.id);
+    expect(dismissAlertMock.mock.calls[0][0]).toEqual({ workspaceId: OWNER.workspace.id, userId: OWNER.id });
     expect(dismissAlertMock.mock.calls[0][1]).toBe("alert-1");
     expect(dismissAlertMock.mock.calls[0][2]).toBeInstanceOf(Date);
     expect(revalidatePathMock).toHaveBeenCalledWith("/alerts");
@@ -155,7 +155,7 @@ describe("saveAlertRulesAction", () => {
 
     expect(configs[4].thresholdDays).toBe(2);
     expect(configs[5].thresholdDays).toBe(0);
-    expect(refreshAlertsMock).toHaveBeenCalledWith(OWNER.workspace.id);
+    expect(refreshAlertsMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id });
   });
 
   it("accepts clearing a threshold: the default applies again", async () => {

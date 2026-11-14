@@ -1,10 +1,15 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { FormFeedback, SubmitButton, useRecordedAction } from "@/components/forms";
 import { Field, inputClass } from "@/components/ui";
 import { SUPPORTED_CURRENCIES } from "@/lib/money";
+import {
+  RECORD_SCOPES,
+  RECORD_SCOPE_HINTS,
+  RECORD_SCOPE_LABELS,
+} from "@/modules/identity/scope";
 import {
   ACCOUNT_TYPES,
   accountInputSchema,
@@ -35,8 +40,10 @@ export function AccountForm() {
       type: "CHECKING",
       currency: "EUR",
       lowBalanceThreshold: "",
+      scope: "PRIVATE",
     },
   });
+  const selectedScope = useWatch({ control: form.control, name: "scope" });
   const { result, submit } = useRecordedAction(form, createAccountAction);
   const { errors, isSubmitting } = form.formState;
 
@@ -66,6 +73,21 @@ export function AccountForm() {
           {SUPPORTED_CURRENCIES.map((currency) => (
             <option key={currency} value={currency}>
               {currency}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      <Field
+        label="Partage"
+        htmlFor="account-scope"
+        error={errors.scope?.message}
+        hint={RECORD_SCOPE_HINTS[selectedScope ?? "PRIVATE"]}
+      >
+        <select id="account-scope" className={inputClass} {...form.register("scope")}>
+          {RECORD_SCOPES.map((scope) => (
+            <option key={scope} value={scope}>
+              {RECORD_SCOPE_LABELS[scope]}
             </option>
           ))}
         </select>

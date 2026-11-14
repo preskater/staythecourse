@@ -150,6 +150,7 @@ describe("readSituationSummary", () => {
   it("reads a module only when it is active, and says why a section is missing", async () => {
     const summary = await readSituationSummary({
       workspace: BUDGET_ONLY,
+      userId: "user-fictitious",
       params: { scope: "all", monthKey: "2026-11", horizon: 2 },
       now: NOW,
     });
@@ -169,6 +170,7 @@ describe("readSituationSummary", () => {
   it("narrows the document to the budget when scope=finance, without reading the rest", async () => {
     const summary = await readSituationSummary({
       workspace: ALL_MODULES,
+      userId: "user-fictitious",
       params: { scope: "finance", monthKey: "2026-11", horizon: 2 },
       now: NOW,
     });
@@ -200,6 +202,7 @@ describe("readSituationSummary", () => {
 
     const summary = await readSituationSummary({
       workspace: BUDGET_ONLY,
+      userId: "user-fictitious",
       params: { scope: "finance", monthKey: "2026-11", horizon: 1 },
       now: NOW,
     });
@@ -235,6 +238,7 @@ describe("readSituationSummary", () => {
 
     const summary = await readSituationSummary({
       workspace: BUDGET_ONLY,
+      userId: "user-fictitious",
       params: { scope: "finance", monthKey: "2026-11", horizon: 1 },
       now: NOW,
     });
@@ -286,6 +290,7 @@ describe("readSituationSummary", () => {
 
     const summary = await readSituationSummary({
       workspace: BUDGET_ONLY,
+      userId: "user-fictitious",
       params: { scope: "finance", monthKey: "2026-11", horizon: 1 },
       now: NOW,
     });
@@ -319,6 +324,7 @@ describe("readSituationSummary", () => {
 
     const summary = await readSituationSummary({
       workspace: BUDGET_ONLY,
+      userId: "user-fictitious",
       params: { scope: "finance", monthKey: "2026-11", horizon: 1 },
       now: NOW,
     });
@@ -349,6 +355,7 @@ describe("readSituationSummary", () => {
 
     const simulated = await readSituationSummary({
       workspace: BUDGET_ONLY,
+      userId: "user-fictitious",
       params: { scope: "finance", monthKey: "2026-11", horizon: 1 },
       now: NOW,
     });
@@ -379,6 +386,7 @@ describe("readSituationSummary", () => {
 
     const booked = await readSituationSummary({
       workspace: BUDGET_ONLY,
+      userId: "user-fictitious",
       params: { scope: "finance", monthKey: "2026-11", horizon: 1 },
       now: NOW,
     });
@@ -424,11 +432,13 @@ describe("readSituationSummary", () => {
 
     const financeOnly = await readSituationSummary({
       workspace: ALL_MODULES,
+      userId: "user-fictitious",
       params: { scope: "finance", monthKey: "2026-11", horizon: 1 },
       now: NOW,
     });
     const everything = await readSituationSummary({
       workspace: ALL_MODULES,
+      userId: "user-fictitious",
       params: { scope: "all", monthKey: "2026-11", horizon: 1 },
       now: NOW,
     });
@@ -459,6 +469,7 @@ describe("readSituationSummary", () => {
 
     const summary = await readSituationSummary({
       workspace: BUDGET_ONLY,
+      userId: "user-fictitious",
       params: { scope: "finance", monthKey: "2026-11", horizon: 1 },
       now: NOW,
     });

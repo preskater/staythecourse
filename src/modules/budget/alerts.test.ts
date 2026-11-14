@@ -274,6 +274,9 @@ function transaction(overrides: Partial<TransactionRecord> = {}): TransactionRec
     transferGroupId: null,
     reconciledAt: null,
     createdAt: new Date(Date.UTC(2026, 9, 3, 8, 0)),
+    scope: overrides.scope ?? "PRIVATE",
+    canEdit: overrides.canEdit ?? true,
+    canChangeScope: overrides.canChangeScope ?? true,
     ...overrides,
   };
 }

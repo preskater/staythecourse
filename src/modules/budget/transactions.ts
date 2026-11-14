@@ -1,4 +1,5 @@
 import { rejectedResult, type ActionResult } from "@/lib/actions";
+import type { RecordScope, Viewer } from "@/modules/identity/scope";
 import {
   assertAmountMatchesType,
   categoryMismatchReason,
@@ -18,12 +19,12 @@ import { findAccount, findCategory } from "./repository";
  * endpoint, because only a session may supply the owner identifier it takes.
  */
 export async function resolveTransactionInput(
-  workspaceId: string,
-  input: ValidatedTransactionForm,
+  viewer: Viewer,
+  input: Omit<ValidatedTransactionForm, "scope"> & { scope?: RecordScope },
 ): Promise<{ ok: true; account: AccountSummary } | { ok: false; result: ActionResult }> {
-  // The account is owned by the user, and it is what determines the currency:
+  // The account is visible to the viewer, and it is what determines the currency:
   // the form deliberately carries no currency field.
-  const account = await findAccount(workspaceId, input.accountId);
+  const account = await findAccount(viewer, input.accountId);
   if (!account) {
     return { ok: false, result: rejectedResult("accountId", "Compte introuvable.") };
   }
@@ -32,7 +33,7 @@ export async function resolveTransactionInput(
   // replayed by hand: the rule is enforced here too, or an expense would sit on an
   // income category and be counted in the wrong place by every report.
   const category: CategorySummary | null = input.categoryId
-    ? await findCategory(workspaceId, input.categoryId)
+    ? await findCategory(viewer.workspaceId, input.categoryId)
     : null;
 
   if (input.categoryId && !category) {

@@ -27,6 +27,9 @@ function transaction(
     transferGroupId: overrides.transferGroupId ?? null,
     reconciledAt: overrides.reconciledAt ?? null,
     createdAt: new Date(Date.UTC(2026, 9, 5)),
+    scope: "PRIVATE",
+    canEdit: true,
+    canChangeScope: true,
   };
 }
 

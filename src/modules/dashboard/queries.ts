@@ -6,6 +6,7 @@ import {
   parseMonthKey,
 } from "@/lib/dates";
 import { DEFAULT_CURRENCY } from "@/lib/money";
+import type { Viewer } from "@/modules/identity/scope";
 import {
   describeAlert,
   isAlertVisible,
@@ -100,7 +101,7 @@ export type DashboardOverview = {
 };
 
 export async function getDashboardOverview(
-  workspaceId: string,
+  viewer: Viewer,
   options: { modules: readonly ModuleKey[]; now?: Date },
 ): Promise<DashboardOverview> {
   const now = options.now ?? new Date();
@@ -112,13 +113,13 @@ export async function getDashboardOverview(
     options.modules.includes(key) ? query() : Promise.resolve(null);
 
   const [budgetSections, propertyCount, connections, aiCosts, alerts] = await Promise.all([
-    read("budget", () => readBudgetSections(workspaceId, { year, month, range })),
-    read("real-estate", () => countProperties(workspaceId)),
-    read("development", () => listConnections(workspaceId)),
-    read("ai-costs", () => summarizeUnallocatedCosts(workspaceId)),
+    read("budget", () => readBudgetSections(viewer, { year, month, range })),
+    read("real-estate", () => countProperties(viewer.workspaceId)),
+    read("development", () => listConnections(viewer.workspaceId)),
+    read("ai-costs", () => summarizeUnallocatedCosts(viewer.workspaceId)),
     // The stored episodes: the page runs the evaluation pass before this read, so the
     // banner shows what the engine just found, not what it found last time.
-    listAlerts(workspaceId),
+    listAlerts(viewer),
   ]);
 
   return {
@@ -153,21 +154,21 @@ export async function getDashboardOverview(
 }
 
 async function readBudgetSections(
-  workspaceId: string,
+  viewer: Viewer,
   { year, month, range }: { year: number; month: number; range: ReturnType<typeof monthRange> },
 ): Promise<{ budget: DashboardBudgetSummary; budgetTracking: DashboardBudgetTracking }> {
   const [monthTransactions, transactionCount, accounts, monthBudgets, monthSeries, cumulativeByCurrency] =
     await Promise.all([
-      listTransactions(workspaceId, { from: range.start, to: range.end }),
-      countTransactions(workspaceId),
-      listAccounts(workspaceId),
-      listBudgets(workspaceId, { year, month }),
+      listTransactions(viewer, { from: range.start, to: range.end }),
+      countTransactions(viewer),
+      listAccounts(viewer),
+      listBudgets(viewer, { year, month }),
       // The same read as the 'Suivi' tab, so both screens compare the budgets to the same
       // transactions; reaching the bound is reported through `truncated`.
-      listTransactionsForSeries(workspaceId, { from: range.start, to: range.end }),
+      listTransactionsForSeries(viewer, { from: range.start, to: range.end }),
       // The all-time signed total, aggregated in the database: reading rows to add them up
       // would stop at the page bound and call a truncated sum "the balance".
-      sumTransactionsByCurrency(workspaceId),
+      sumTransactionsByCurrency(viewer),
     ]);
 
   const budgetTotals = summariseBudgetReport(

@@ -14,6 +14,7 @@ import {
 import { requireUser } from "@/lib/auth/guard";
 import { ModuleDisabled } from "@/components/module-disabled";
 import { hasModule } from "@/modules/catalog/catalog";
+import { viewerOf } from "@/modules/identity/scope";
 import { formatDateOnly, toDateOnlyString } from "@/lib/dates";
 import { formatMoney, type Currency } from "@/lib/money";
 import type Decimal from "decimal.js";
@@ -130,7 +131,7 @@ export default async function PropertyDetailPage({
   if (!hasModule(user.workspace, "real-estate")) {
     return <ModuleDisabled moduleKey="real-estate" workspace={user.workspace} />;
   }
-  const property = await getPropertyDetail(user.workspace.id, id);
+  const property = await getPropertyDetail(viewerOf(user), id);
 
   if (!property) {
     notFound();

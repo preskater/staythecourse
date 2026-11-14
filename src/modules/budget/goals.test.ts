@@ -24,6 +24,9 @@ function goal(overrides: Partial<GoalRecord> = {}): GoalRecord {
     currentAmount: null,
     accountId: null,
     accountName: null,
+    scope: overrides.scope ?? "PRIVATE",
+    canEdit: overrides.canEdit ?? true,
+    canChangeScope: overrides.canChangeScope ?? true,
     ...overrides,
   };
 }
