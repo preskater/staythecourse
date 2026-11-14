@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth/guard";
 import { ModuleDisabled } from "@/components/module-disabled";
 import { hasModule } from "@/modules/catalog/catalog";
 import { listAccounts } from "@/modules/budget/repository";
+import { viewerOf } from "@/modules/identity/scope";
 import { CsvImporter } from "./csv-importer";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ export default async function BudgetImportPage() {
   if (!hasModule(user.workspace, "budget")) {
     return <ModuleDisabled moduleKey="budget" workspace={user.workspace} />;
   }
-  const accounts = await listAccounts(user.workspace.id);
+  const accounts = await listAccounts(viewerOf(user));
 
   return (
     <>

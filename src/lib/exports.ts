@@ -24,8 +24,9 @@ import {
   readAccountBalance,
   sumGoalContributions,
 } from "@/modules/budget/repository";
+import type { SessionUser } from "@/lib/auth/guard";
 import type { ModuleKey } from "@/modules/catalog/catalog";
-import type { ActiveWorkspace } from "@/modules/identity/workspace";
+import { viewerOf } from "@/modules/identity/scope";
 import { listProperties } from "@/modules/real-estate/repository";
 
 /**
@@ -215,7 +216,7 @@ const TRANSACTION_COLUMNS: CsvColumn<TransactionRow>[] = [
  * matches what the screen showed.
  */
 export async function exportTransactions(
-  workspace: ActiveWorkspace,
+  user: SessionUser,
   params: URLSearchParams,
 ): Promise<ExportFile> {
   const window = readWindow(params);
@@ -262,7 +263,7 @@ export async function exportTransactions(
   const rawReconciled = params.get("reconciled");
 
   const { rows: transactions, truncated } = boundRows(
-    await listTransactions(workspace.id, {
+    await listTransactions(viewerOf(user), {
       ...bounds,
       accountId: params.get("account") ?? undefined,
       categoryId: params.get("category") ?? undefined,
@@ -359,13 +360,13 @@ const PROPERTY_COLUMNS: CsvColumn<PropertyRow>[] = [
  * totals of each property, window or not.
  */
 export async function exportProperties(
-  workspace: ActiveWorkspace,
+  user: SessionUser,
   params: URLSearchParams,
 ): Promise<ExportFile> {
   const window = readWindow(params);
 
   const { rows: properties, truncated } = boundRows(
-    await listProperties(workspace.id, {
+    await listProperties(viewerOf(user), {
       from: window.from,
       to: window.to,
       take: READ_LIMIT,
@@ -447,7 +448,7 @@ function monthOfInclusiveEnd(exclusiveEnd: Date): { year: number; month: number 
  * month, not per day. Only one side is enough; the missing side is unbounded.
  */
 export async function exportBudgets(
-  workspace: ActiveWorkspace,
+  user: SessionUser,
   params: URLSearchParams,
 ): Promise<ExportFile> {
   const window = readWindow(params);
@@ -463,7 +464,7 @@ export async function exportBudgets(
       : undefined;
 
     const { rows: budgets, truncated } = boundRows(
-      await listBudgetsInRange(workspace.id, {
+      await listBudgetsInRange(viewerOf(user), {
         from: fromMonth,
         to: toMonth,
         take: READ_LIMIT,
@@ -499,7 +500,7 @@ export async function exportBudgets(
   const monthKey = isValidMonthKey(monthParam) ? monthParam : currentMonthKey();
   const { year, month } = parseMonthKey(monthKey);
 
-  const budgets = await listBudgets(workspace.id, { year, month });
+  const budgets = await listBudgets(viewerOf(user), { year, month });
 
   const rows: BudgetRow[] = budgets.map((budget) => ({
     month: monthKey,
@@ -589,7 +590,7 @@ function numericCells(progress: GoalProgress): Pick<
  * amount is written as an empty cell, never as a zero.
  */
 export async function exportGoals(
-  workspace: ActiveWorkspace,
+  user: SessionUser,
   params: URLSearchParams,
 ): Promise<ExportFile> {
   const window = readWindow(params);
@@ -597,7 +598,7 @@ export async function exportGoals(
   const status = GOAL_STATUSES.find((value) => value === rawStatus);
 
   const { rows: goals, truncated } = boundRows(
-    await listGoals(workspace.id, {
+    await listGoals(viewerOf(user), {
       status,
       from: window.from,
       to: window.to,
@@ -621,13 +622,13 @@ export async function exportGoals(
     Promise.all(
       accountIds.map(async (accountId) => {
         const { transactionCount, balance } = await readAccountBalance(
-          workspace.id,
+          viewerOf(user),
           accountId,
         );
         return [accountId, transactionCount === 0 ? null : balance] as const;
       }),
     ),
-    sumGoalContributions(workspace.id),
+    sumGoalContributions(viewerOf(user)),
   ]);
   const balanceByAccount = new Map(balances);
 
@@ -699,21 +700,21 @@ const ALERT_COLUMNS: CsvColumn<AlertRow>[] = [
  * recomputed from the stored inputs by the same `describeAlert` the screen uses.
  */
 export async function exportAlerts(
-  workspace: ActiveWorkspace,
+  user: SessionUser,
   params: URLSearchParams,
 ): Promise<ExportFile> {
   const window = readWindow(params);
   const rawStatus = params.get("status");
   const status = ALERT_STATUSES.find((value) => value === rawStatus);
 
-  const alerts = await listAlerts(workspace.id, {
+  const alerts = await listAlerts(viewerOf(user), {
     status,
     from: window.from,
     to: window.to,
     take: READ_LIMIT,
   });
 
-  const visible = alerts.filter((alert) => isAlertVisible(alert.kind, workspace.modules));
+  const visible = alerts.filter((alert) => isAlertVisible(alert.kind, user.workspace.modules));
   const rows: AlertRow[] = visible.slice(0, EXPORT_ROW_LIMIT).map((alert) => ({
     kind: alert.kind,
     status: alert.status,
@@ -745,19 +746,19 @@ export async function exportAlerts(
 
 export async function buildExport(
   entity: ExportEntity,
-  workspace: ActiveWorkspace,
+  user: SessionUser,
   params: URLSearchParams,
 ): Promise<ExportFile> {
   switch (entity) {
     case "transactions":
-      return exportTransactions(workspace, params);
+      return exportTransactions(user, params);
     case "properties":
-      return exportProperties(workspace, params);
+      return exportProperties(user, params);
     case "budgets":
-      return exportBudgets(workspace, params);
+      return exportBudgets(user, params);
     case "goals":
-      return exportGoals(workspace, params);
+      return exportGoals(user, params);
     case "alerts":
-      return exportAlerts(workspace, params);
+      return exportAlerts(user, params);
   }
 }

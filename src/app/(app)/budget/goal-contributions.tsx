@@ -29,6 +29,7 @@ export function GoalContributions({
   totalLabel,
   truncated,
   today,
+  canEdit,
 }: {
   goalId: string;
   /** Latest contributions, already formatted and bounded by the server. */
@@ -41,6 +42,8 @@ export function GoalContributions({
   truncated: boolean;
   /** `YYYY-MM-DD` default for the date input. */
   today: string;
+  /** False for another member's read-only goal: the log stays readable, not writable. */
+  canEdit: boolean;
 }) {
   const router = useRouter();
   const [amount, setAmount] = useState("");
@@ -94,6 +97,12 @@ export function GoalContributions({
       </summary>
 
       <div className="mt-2 flex flex-col gap-3">
+        {!canEdit ? (
+          <Notice tone="info">
+            Objectif en lecture seule : les contributions restent consultables, seul son
+            créateur peut en ajouter ou en supprimer.
+          </Notice>
+        ) : (
         <div className="flex flex-wrap items-end gap-2">
           <label className="flex flex-col gap-1 text-xs">
             <span className="font-medium">Montant</span>
@@ -126,6 +135,7 @@ export function GoalContributions({
             {pending ? "..." : "Ajouter la contribution"}
           </button>
         </div>
+        )}
 
         {message ? (
           <Notice tone={message.tone === "error" ? "error" : "info"}>{message.text}</Notice>
@@ -165,7 +175,9 @@ export function GoalContributions({
                     </td>
                     <td className={tdClass}>{contribution.note ?? "—"}</td>
                     <td className={tdClass}>
-                      {confirmingId === contribution.id ? (
+                      {!canEdit ? (
+                        <span className="text-zinc-400">—</span>
+                      ) : confirmingId === contribution.id ? (
                         <span className="flex items-center gap-1">
                           <span>Supprimer ?</span>
                           <button

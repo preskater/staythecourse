@@ -9,6 +9,7 @@ import {
 } from "@/lib/actions";
 import { requirePermission } from "@/lib/auth/guard";
 import { recordIdInput } from "@/lib/validation";
+import { viewerOf } from "@/modules/identity/scope";
 import {
   ALERT_KINDS,
   alertRulesInputSchema,
@@ -113,7 +114,7 @@ export async function dismissAlertAction(values: unknown): Promise<ActionResult>
   }
 
   try {
-    const dismissed = await dismissAlert(user.workspace.id, parsed.data.id, new Date());
+    const dismissed = await dismissAlert(viewerOf(user), parsed.data.id, new Date());
     if (!dismissed) {
       return rejectedResult(
         "id",
@@ -147,7 +148,7 @@ export async function saveAlertRulesAction(values: unknown): Promise<ActionResul
   const configs = toRuleConfigs(parsed.data);
   try {
     await saveAlertRules(user.workspace.id, configs);
-    await refreshAlerts(user.workspace.id);
+    await refreshAlerts(viewerOf(user));
   } catch (error) {
     return unexpectedResult("saveAlertRules", error);
   }

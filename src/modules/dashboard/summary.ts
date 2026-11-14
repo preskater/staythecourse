@@ -77,6 +77,7 @@ import {
   type IntegrationProvider,
 } from "@/modules/integrations/domain";
 import { listConnections } from "@/modules/integrations/repository";
+import type { Viewer } from "@/modules/identity/scope";
 import type { ActiveWorkspace, WorkspaceKind } from "@/modules/identity/workspace";
 import type { BillingModel, ProjectStatus } from "@/modules/micro-business/domain";
 import { listProjects, listRevenueDocuments } from "@/modules/micro-business/repository";
@@ -574,10 +575,11 @@ function totalsByCurrency(transactions: readonly TransactionRecord[]): MonthlyTo
  * Reads only the budget module's tables; the caller checks that the module is active.
  */
 async function readFinance(
-  workspaceId: string,
+  viewer: Viewer,
   input: { monthKey: string; horizonKeys: string[]; now: Date; truncated: SummarySectionKey[] },
 ): Promise<SummaryFinance> {
   const { monthKey, horizonKeys, now, truncated } = input;
+  const { workspaceId } = viewer;
   const { year, month } = parseMonthKey(monthKey);
   const range = monthRange(year, month);
   const firstHorizon = parseMonthKey(horizonKeys[0]);
@@ -602,14 +604,14 @@ async function readFinance(
     recordedBefore,
     horizonRecorded,
   ] = await Promise.all([
-    listAccounts(workspaceId),
-    listAccountBalanceTotals(workspaceId),
-    listTransactions(workspaceId, {
+    listAccounts(viewer),
+    listAccountBalanceTotals(viewer),
+    listTransactions(viewer, {
       from: range.start,
       to: range.end,
       take: TRANSACTION_READ_LIMIT,
     }),
-    listBudgets(workspaceId, { year, month }),
+    listBudgets(viewer, { year, month }),
     listRecurringEntries(workspaceId),
     // The decisions of the whole window, reference month included: a confirmed or
     // skipped occurrence must not be presented as still waiting.
@@ -623,15 +625,15 @@ async function readFinance(
       salaryMonths.map((key) => {
         const parsed = parseMonthKey(key);
         return findTransactionByExternalRef(
-          workspaceId,
+          viewer,
           salaryBookingRef(parsed.year, parsed.month),
         );
       }),
     ),
-    listGoals(workspaceId, { take: SUMMARY_TABLE_LIMIT + 1 }),
-    sumGoalContributions(workspaceId),
-    sumTransactionsByCurrency(workspaceId, { before: horizonStart }),
-    listTransactionsForSeries(workspaceId, { from: horizonStart, to: horizonEnd }),
+    listGoals(viewer, { take: SUMMARY_TABLE_LIMIT + 1 }),
+    sumGoalContributions(viewer),
+    sumTransactionsByCurrency(viewer, { before: horizonStart }),
+    listTransactionsForSeries(viewer, { from: horizonStart, to: horizonEnd }),
   ]);
 
   const currencyByAccount = new Map(accounts.map((account) => [account.id, account.currency]));
@@ -846,7 +848,7 @@ async function readFinance(
   const goalBalances = new Map(
     await Promise.all(
       goalAccountIds.map(async (accountId) => {
-        const { transactionCount, balance } = await readAccountBalance(workspaceId, accountId);
+        const { transactionCount, balance } = await readAccountBalance(viewer, accountId);
         return [accountId, transactionCount === 0 ? null : balance] as const;
       }),
     ),
@@ -902,13 +904,13 @@ async function readFinance(
 
 /** The real-estate block: the assets, their financing and what is still owed to them. */
 async function readRealEstate(
-  workspaceId: string,
+  viewer: Viewer,
   input: { horizonEndDay: Date; truncated: SummarySectionKey[] },
 ): Promise<SummaryRealEstate> {
   const [properties, loans, due] = await Promise.all([
-    listProperties(workspaceId, { take: SUMMARY_TABLE_LIMIT + 1 }),
-    listLoans(workspaceId),
-    listDueCashflows(workspaceId, { until: input.horizonEndDay }),
+    listProperties(viewer, { take: SUMMARY_TABLE_LIMIT + 1 }),
+    listLoans(viewer.workspaceId),
+    listDueCashflows(viewer, { until: input.horizonEndDay }),
   ]);
 
   const propertyNames = new Map(properties.map((property) => [property.id, property.name]));
@@ -1037,11 +1039,14 @@ async function readMicroBusiness(
 /** Builds the whole document model for one workspace. */
 export async function readSituationSummary(input: {
   workspace: ActiveWorkspace;
+  /** The signed-in member: private rows of other members stay out of the document. */
+  userId: string;
   params: SummaryParams;
   now?: Date;
 }): Promise<SituationSummary> {
   const now = input.now ?? new Date();
   const { workspace, params } = input;
+  const viewer: Viewer = { workspaceId: workspace.id, userId: input.userId };
   const { year, month } = parseMonthKey(params.monthKey);
   const horizonKeys = monthKeysFrom(shiftMonthKey(params.monthKey, 1), params.horizon);
   const lastHorizon = parseMonthKey(horizonKeys[horizonKeys.length - 1]);
@@ -1086,10 +1091,10 @@ export async function readSituationSummary(input: {
 
   const [finance, realEstate, microBusiness, connections] = await Promise.all([
     scoped("budget")
-      ? readFinance(workspace.id, { monthKey: params.monthKey, horizonKeys, now, truncated })
+      ? readFinance(viewer, { monthKey: params.monthKey, horizonKeys, now, truncated })
       : Promise.resolve(null),
     scoped("real-estate")
-      ? readRealEstate(workspace.id, { horizonEndDay, truncated })
+      ? readRealEstate(viewer, { horizonEndDay, truncated })
       : Promise.resolve(null),
     scoped("micro-business")
       ? readMicroBusiness(workspace.id, { now, truncated })
@@ -1100,7 +1105,7 @@ export async function readSituationSummary(input: {
   // Alerts are module-filtered twice: an inactive module's alert is never shown (like the
   // dashboard banner and the alerts export), and `scope=finance` also drops the ones whose
   // rule reads another module — a budget-only document must not carry a property warning.
-  const alerts = await listAlerts(workspace.id, {
+  const alerts = await listAlerts(viewer, {
     status: "ACTIVE",
     take: SUMMARY_TABLE_LIMIT + 1,
   });

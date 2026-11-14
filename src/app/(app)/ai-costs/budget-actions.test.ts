@@ -49,7 +49,7 @@ describe("saveAiBudgetAction", () => {
         metadata: { dimension: "provider", currency: "EUR", replaced: false },
       }),
     );
-    expect(refreshAlertsMock).toHaveBeenCalledWith("ws-1");
+    expect(refreshAlertsMock).toHaveBeenCalledWith({ workspaceId: "ws-1", userId: "owner-1" });
   });
 
   it("writes nothing for an invalid budget", async () => {

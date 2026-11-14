@@ -100,7 +100,7 @@ describe("GET /api/export/goals", () => {
 
     expect(response.status).toBe(200);
     expect(requireApiAccessMock).toHaveBeenCalledWith("export", "budget");
-    expect(listGoalsMock).toHaveBeenCalledWith(OWNER.workspace.id, {
+    expect(listGoalsMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       status: undefined,
       from: undefined,
       to: undefined,
@@ -129,7 +129,7 @@ describe("GET /api/export/goals", () => {
 
     const response = await GET(new Request("http://test.local/api/export/goals"));
 
-    expect(readAccountBalanceMock).toHaveBeenCalledWith(OWNER.workspace.id, "account-1");
+    expect(readAccountBalanceMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, "account-1");
 
     const lines = await bodyOf(response);
     expect(lines[1]).toBe(
@@ -189,7 +189,7 @@ describe("GET /api/export/goals", () => {
     const filtered = await bodyOf(
       await GET(new Request("http://test.local/api/export/goals?status=ACHIEVED")),
     );
-    expect(listGoalsMock).toHaveBeenLastCalledWith(OWNER.workspace.id, {
+    expect(listGoalsMock).toHaveBeenLastCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       status: "ACHIEVED",
       from: undefined,
       to: undefined,
@@ -199,7 +199,7 @@ describe("GET /api/export/goals", () => {
     expect(filtered[1]).toContain("Prêt auto");
 
     await GET(new Request("http://test.local/api/export/goals?status=active"));
-    expect(listGoalsMock).toHaveBeenLastCalledWith(OWNER.workspace.id, {
+    expect(listGoalsMock).toHaveBeenLastCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       status: undefined,
       from: undefined,
       to: undefined,
@@ -212,7 +212,7 @@ describe("GET /api/export/goals", () => {
       new Request("http://test.local/api/export/goals?from=2027-01-01&to=2027-12-31"),
     );
 
-    expect(listGoalsMock).toHaveBeenLastCalledWith(OWNER.workspace.id, {
+    expect(listGoalsMock).toHaveBeenLastCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       status: undefined,
       from: new Date(Date.UTC(2027, 0, 1)),
       to: new Date(Date.UTC(2028, 0, 1)),

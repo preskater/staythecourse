@@ -145,6 +145,7 @@ describe("GET /api/export/summary", () => {
 
     expect(readSituationSummaryMock).toHaveBeenCalledWith({
       workspace: OWNER.workspace,
+      userId: OWNER.id,
       params: expect.objectContaining({ scope: "finance", horizon: 3 }),
     });
     expect(response.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");

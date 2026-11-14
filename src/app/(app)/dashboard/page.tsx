@@ -17,6 +17,7 @@ import { describeBudgetVariance } from "@/modules/budget/report";
 import { listAccounts, listCategories, listLabelHistory } from "@/modules/budget/repository";
 import { buildLabelSuggestions } from "@/modules/budget/suggestions";
 import { getDashboardOverview } from "@/modules/dashboard/queries";
+import { viewerOf } from "@/modules/identity/scope";
 import { QuickTransactionCard } from "../budget/quick-transaction-card";
 
 // Personal financial data must never be served from a static cache.
@@ -28,16 +29,16 @@ export default async function DashboardPage() {
 	// One bounded evaluation pass before reading anything: the warnings below describe the
 	// data of this visit, and the pass never writes to the ledger. The alert page runs the
 	// same pass, so both screens tell the same story.
-	await refreshAlerts(user.workspace.id);
+	await refreshAlerts(viewerOf(user));
 
 	// Only the active modules are read and shown; the others leave no card behind.
 	const budgetActive = user.workspace.modules.includes("budget");
 	const [overview, accounts, categories, labelHistory] = await Promise.all([
-		getDashboardOverview(user.workspace.id, { modules: user.workspace.modules }),
+		getDashboardOverview(viewerOf(user), { modules: user.workspace.modules }),
 		// The quick entry reads the same lists as the budget page's form, from the owner's data.
-		budgetActive ? listAccounts(user.workspace.id) : [],
+		budgetActive ? listAccounts(viewerOf(user)) : [],
 		budgetActive ? listCategories(user.workspace.id) : [],
-		budgetActive ? listLabelHistory(user.workspace.id) : [],
+		budgetActive ? listLabelHistory(viewerOf(user)) : [],
 	]);
 
 	const { alerts, budget, budgetTracking, realEstate, integrations, aiCosts, monthKey, monthLabel } =

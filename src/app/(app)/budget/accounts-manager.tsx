@@ -3,8 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Notice, inputClass, submitClass, tdClass } from "@/components/ui";
+import { ScopeBadge } from "@/components/scope-badge";
 import Decimal from "decimal.js";
 import { ACCOUNT_TYPE_LABELS, type AccountType } from "@/modules/budget/domain";
+import {
+  RECORD_SCOPES,
+  RECORD_SCOPE_LABELS,
+  type RecordScope,
+} from "@/modules/identity/scope";
 import {
   formatMoney,
   SUPPORTED_CURRENCIES,
@@ -31,6 +37,11 @@ export type ManagedAccount = {
   lowBalanceThreshold: string | null;
   archived: boolean;
   transactionCount: number;
+  scope: RecordScope;
+  /** The session may edit this row; a read-only account of another member may not. */
+  canEdit: boolean;
+  /** Only the creator moves the row between scopes. */
+  canChangeScope: boolean;
 };
 
 type Draft = {
@@ -38,6 +49,7 @@ type Draft = {
   type: AccountType;
   currency: Currency;
   lowBalanceThreshold: string;
+  scope: RecordScope;
 };
 
 export function AccountsManager({ accounts }: { accounts: ManagedAccount[] }) {
@@ -118,6 +130,9 @@ export function AccountsManager({ accounts }: { accounts: ManagedAccount[] }) {
               Devise
             </th>
             <th scope="col" className="border-b border-zinc-200 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+              Partage
+            </th>
+            <th scope="col" className="border-b border-zinc-200 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
               Seuil de solde bas
             </th>
             <th scope="col" className="border-b border-zinc-200 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
@@ -190,10 +205,29 @@ export function AccountsManager({ accounts }: { accounts: ManagedAccount[] }) {
                   )}
                   {editing && account.transactionCount > 0 ? (
                     <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                      Devise verrouillée : le compte porte {account.transactionCount} opération
-                      {account.transactionCount > 1 ? "s" : ""}, et rien n&apos;est converti.
+                      Devise verrouillée : le compte porte des opérations, et rien n&apos;est converti.
                     </p>
                   ) : null}
+                </td>
+                <td className={tdClass}>
+                  {editing && account.canChangeScope ? (
+                    <select
+                      className={inputClass}
+                      aria-label={`Partage du compte ${account.name}`}
+                      value={draft.scope}
+                      onChange={(event) =>
+                        setDraft({ ...draft, scope: event.target.value as RecordScope })
+                      }
+                    >
+                      {RECORD_SCOPES.map((scope) => (
+                        <option key={scope} value={scope}>
+                          {RECORD_SCOPE_LABELS[scope]}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <ScopeBadge scope={account.scope} />
+                  )}
                 </td>
                 <td className={tdClass}>
                   {editing ? (
@@ -261,6 +295,10 @@ export function AccountsManager({ accounts }: { accounts: ManagedAccount[] }) {
                           Annuler
                         </button>
                       </>
+                    ) : !account.canEdit ? (
+                      <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                        Lecture seule — seul son créateur peut la modifier.
+                      </span>
                     ) : (
                       <>
                         <button
@@ -272,6 +310,7 @@ export function AccountsManager({ accounts }: { accounts: ManagedAccount[] }) {
                               currency: account.currency,
                               lowBalanceThreshold:
                                 account.lowBalanceThreshold ?? "",
+                              scope: account.scope,
                             });
                             setEditingId(account.id);
                             setMessages((current) => ({ ...current, [account.id]: undefined }));
