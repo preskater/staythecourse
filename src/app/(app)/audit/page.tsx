@@ -78,6 +78,10 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "bank.access_refused": "Accès bancaire refusé",
   "bank.link_account": "Compte bancaire lié",
   "bank.unlink_account": "Compte bancaire délié",
+  "ai_connection.connect": "Clé IA connectée",
+  "ai_connection.rotate": "Clé IA remplacée",
+  "ai_connection.validate": "Clé IA testée",
+  "ai_connection.revoke": "Clé IA révoquée",
   "backup.run": "Sauvegarde",
   "restore.run": "Restauration",
 };
