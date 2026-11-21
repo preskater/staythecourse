@@ -1,4 +1,3 @@
-import Link from "next/link";
 import {
   Badge,
   Card,
@@ -27,6 +26,7 @@ import {
   type EstimateVersionStatus,
 } from "@/modules/micro-business/estimates";
 import { listEstimateVersions, listProjects } from "@/modules/micro-business/repository";
+import { MicroBusinessTabs } from "../micro-business-tabs";
 import { ApproveEstimateButton } from "./approve-estimate-button";
 import { EstimateForm } from "./estimate-form";
 
@@ -113,12 +113,9 @@ export default async function EstimatesPage({
       <PageHeader
         title="Devis"
         description="Devis initial, révisions et demandes de changement. Une version n'est jamais modifiée : approuver remplace la précédente, et toute comparaison est recalculée à partir des lignes enregistrées. Les montants sont signés et la devise est celle du projet."
-        actions={
-          <Link href="/micro-business" className="text-xs underline">
-            ← Micro-entreprise
-          </Link>
-        }
       />
+
+      <MicroBusinessTabs current="/micro-business/estimates" />
 
       {canManage ? null : (
         <Notice tone="info">
