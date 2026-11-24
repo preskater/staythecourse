@@ -1,0 +1,122 @@
+/**
+ * finAPI configuration (M20-01).
+ *
+ * The bank feature is optional: with no `FINAPI_*` variable set, `getFinApiConfig`
+ * returns `null`, no bank route or action is exposed, and the application starts
+ * normally. A partial or invalid configuration is an operator mistake and fails
+ * loudly on first use — never by silently showing a "not configured" page — while
+ * still keeping the application startable, because this module is only loaded by
+ * the bank code.
+ *
+ * Values are read server-side only. Nothing here is exported to the client bundle.
+ */
+
+export const FINAPI_VARIABLES = [
+  "FINAPI_CLIENT_ID",
+  "FINAPI_CLIENT_SECRET",
+  "FINAPI_BASE_URL",
+  "FINAPI_REDIRECT_URL",
+] as const;
+
+export type FinApiConfig = Readonly<{
+  clientId: string;
+  clientSecret: string;
+  /** Access API origin (and optional path prefix), without a trailing slash. HTTPS only. */
+  baseUrl: string;
+  /** Callback URL registered with finAPI; absolute, no query or fragment. */
+  redirectUrl: string;
+}>;
+
+export class FinApiConfigError extends Error {
+  constructor(reason: string) {
+    super(`finAPI configuration is invalid: ${reason}`);
+    this.name = "FinApiConfigError";
+  }
+}
+
+/**
+ * Reads the configuration from an env-like object.
+ *
+ * - no variable at all: the feature is disabled, `null` is returned;
+ * - some but not all: the missing names are reported (never a value);
+ * - all present but malformed: the field and the reason are reported.
+ */
+export function readFinApiConfig(
+  env: Record<string, string | undefined> = process.env,
+): FinApiConfig | null {
+  const values = Object.fromEntries(
+    FINAPI_VARIABLES.map((name) => [name, env[name]?.trim() ?? ""]),
+  ) as Record<(typeof FINAPI_VARIABLES)[number], string>;
+
+  if (FINAPI_VARIABLES.every((name) => values[name] === "")) {
+    return null;
+  }
+
+  const missing = FINAPI_VARIABLES.filter((name) => values[name] === "");
+  if (missing.length > 0) {
+    throw new FinApiConfigError(
+      `partially configured; missing ${missing.join(", ")}`,
+    );
+  }
+
+  return {
+    clientId: values.FINAPI_CLIENT_ID,
+    clientSecret: values.FINAPI_CLIENT_SECRET,
+    baseUrl: parseBaseUrl(values.FINAPI_BASE_URL),
+    redirectUrl: parseRedirectUrl(values.FINAPI_REDIRECT_URL),
+  };
+}
+
+/** Server-only accessor; callers must treat `null` as "feature disabled". */
+export function getFinApiConfig(): FinApiConfig | null {
+  if (typeof window !== "undefined") {
+    throw new Error(
+      "getFinApiConfig() was called in the browser. finAPI configuration must never reach a client component.",
+    );
+  }
+
+  return readFinApiConfig(process.env);
+}
+
+function parseBaseUrl(value: string): string {
+  const url = parseUrl("FINAPI_BASE_URL", value);
+
+  if (url.protocol !== "https:") {
+    throw new FinApiConfigError("FINAPI_BASE_URL must use HTTPS");
+  }
+
+  if (url.search !== "" || url.hash !== "") {
+    throw new FinApiConfigError("FINAPI_BASE_URL must not carry a query or a fragment");
+  }
+
+  return `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+}
+
+function parseRedirectUrl(value: string): string {
+  const url = parseUrl("FINAPI_REDIRECT_URL", value);
+
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new FinApiConfigError("FINAPI_REDIRECT_URL must be an HTTP(S) URL");
+  }
+
+  if (url.search !== "" || url.hash !== "") {
+    throw new FinApiConfigError("FINAPI_REDIRECT_URL must not carry a query or a fragment");
+  }
+
+  return url.toString();
+}
+
+function parseUrl(name: string, value: string): URL {
+  try {
+    const url = new URL(value);
+    if (url.username !== "" || url.password !== "") {
+      throw new FinApiConfigError(`${name} must not embed credentials`);
+    }
+    return url;
+  } catch (error) {
+    if (error instanceof FinApiConfigError) {
+      throw error;
+    }
+    throw new FinApiConfigError(`${name} is not a valid URL`);
+  }
+}
