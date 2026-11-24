@@ -74,6 +74,11 @@ export const AUDIT_ACTIONS = [
   // Provider connections and deferred reads.
   "integration.connect",
   "integration.sync",
+  // Bank connections (M20-02). IDs, statuses and counts only: no IBAN, no label.
+  "bank.connect",
+  "bank.reauthorize",
+  "bank.disconnect",
+  "bank.access_refused",
   // Operator procedures, recorded by a server-side job rather than the browser.
   "backup.run",
   "restore.run",
@@ -111,6 +116,7 @@ export const AUDIT_ENTITY_TYPES = [
   "AI_SUBSCRIPTION",
   "INVITATION",
   "INTEGRATION",
+  "BANK_CONNECTION",
   "OPERATION",
 ] as const;
 

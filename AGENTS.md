@@ -62,20 +62,21 @@ Do not create all these folders empty. Follow the conventions actually present i
 3. Personal budget: manual accounts, transactions, categories, income, expenses, filters, monthly totals and an editable spreadsheet view.
 4. Real estate: properties, expenses, rental income where relevant, due dates and notes. Do not assume that all properties are rented.
 5. GitHub and GitLab connections: display the authorised projects and a few useful indicators; start read-only.
-6. Export of personal data in a reusable format, at minimum CSV for transactions and properties.
+6. Read-only bank connections through finAPI Access and its hosted Web Form (AIS only; no payment, no bank credential).
+7. Export of personal data in a reusable format, at minimum CSV for transactions and properties.
 
 ### Out of initial scope
 
-- Automatic bank connection, payment, official accounting or automated tax advice.
+- Payment initiation, official accounting or automated tax advice. Bank data access is the read-only finAPI AIS connector (M20), with the owner's hosted consent.
 - Multi-tenant deployment, public sharing of the dashboard or management of a complete team.
 - Automatic writing to GitHub or GitLab, unless an explicitly validated later need arises.
 - AI, financial recommendations or complex aggregation before having reliable data.
 
-A bank connector or company data must never be added merely in anticipation: clarify authorisations, responsibilities and security needs first.
+A bank connector or company data must never be added merely in anticipation: clarify authorisations, responsibilities and security needs first. The finAPI AIS connector is an explicit decision (M20); any extension beyond read-only still requires that clarification.
 
 ## Modules and data
 
-Define clear business boundaries: `identity`, `budget`, `real-estate`, `integrations`, `dashboard`. A suggestion for the initial model:
+Define clear business boundaries: `identity`, `budget`, `real-estate`, `integrations`, `bank`, `dashboard`. A suggestion for the initial model:
 
 - `Transaction`: identifier, date, label, amount in an exact monetary unit, currency, category, account, type and optional notes.
 - `Account`: a manually tracked account, name, type and currency; do not store unnecessary banking credentials.
@@ -96,6 +97,18 @@ These names are indicative: keep the model minimal and let it evolve with real u
 - Test integrations with simulated responses; do not require real tokens in tests.
 
 Deferred synchronisations must run server-side through a mechanism suited to the chosen deployment: scheduled task or lightweight worker if necessary. Do not start permanent loops in the web process assuming it will always stay alive. Make synchronisations re-runnable without creating duplicates.
+
+## Bank integration (finAPI, M20)
+
+Read-only account information (AIS) only: no payment initiation, no standing order, no write to a bank.
+
+- The owner authorises on finAPI's hosted Web Form. The application never receives bank credentials, TANs or SCA challenges, and never stores them.
+- Store only the external connection identifier, the bank display name, masked account identifiers, currency and the booking data actually displayed. No full IBAN, BIC, account-holder identity, statement, attachment or raw payload.
+- The application-managed finAPI user identity is encrypted with `INTEGRATION_ENCRYPTION_KEY` and never returned to the browser, logged, audited or put in an error message.
+- An authorisation state is unguessable, single-use, short-lived, bound to the session, user, workspace and action, and persisted. The server callback has no browser session: validate the state and the hosted-form identifier, answer quickly and never import transactions inline. The browser return requires a session and redirects only to an allowlisted path, never a caller-supplied `returnTo`.
+- Disconnect revokes the connection at finAPI, clears the stored identity and preserves already imported transactions.
+- Module key `bank`; audit codes `bank.*`; no secret, account identifier, transaction label or amount in logs, audit metadata, errors or client bundles.
+- Tests inject a fake `fetch`: they never call finAPI and never require a real token. The operator procedure is `docs/operations/bank-connections.md`.
 
 ## Security and privacy
 

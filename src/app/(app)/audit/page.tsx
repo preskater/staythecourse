@@ -71,6 +71,10 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "workspace.ownership_transfer": "Propriété transférée",
   "integration.connect": "Connexion d'intégration",
   "integration.sync": "Synchronisation",
+  "bank.connect": "Connexion bancaire",
+  "bank.reauthorize": "Réautorisation bancaire",
+  "bank.disconnect": "Déconnexion bancaire",
+  "bank.access_refused": "Accès bancaire refusé",
   "backup.run": "Sauvegarde",
   "restore.run": "Restauration",
 };
@@ -95,6 +99,7 @@ const ENTITY_LABELS: Record<AuditEntityType, string> = {
   AI_SUBSCRIPTION: "Abonnement IA",
   INVITATION: "Invitation",
   INTEGRATION: "Intégration",
+  BANK_CONNECTION: "Connexion bancaire",
   OPERATION: "Opération système",
 };
 

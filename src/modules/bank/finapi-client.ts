@@ -76,6 +76,25 @@ export type FinApiBankList = {
   truncated: boolean;
 };
 
+/** A hosted Web Form 2.0 created for a connection import or update. */
+export type FinApiWebForm = {
+  id: string;
+  url: string;
+  status: string;
+  expiresAt: Date | null;
+  bankConnectionId: string | null;
+};
+
+/** The subset of a finAPI bank connection the dashboard stores. */
+export type FinApiBankConnection = {
+  externalId: string;
+  bankId: string | null;
+  bankName: string | null;
+  /** Raw finAPI status; mapped to the local enum by the bank domain. */
+  status: string | null;
+  authorisationExpiresAt: Date | null;
+};
+
 export type ListBanksInput = {
   search?: string;
   maxPages?: number;
@@ -85,6 +104,34 @@ export type ListBanksInput = {
 
 export type FinApiClient = {
   listBanks(input?: ListBanksInput): Promise<FinApiBankList>;
+  getBank(bankId: string): Promise<FinApiBank>;
+  /** Creates an application-managed finAPI user identity (client token). */
+  createUser(input: { username: string; password: string; email?: string }): Promise<void>;
+  /** Obtains a user token with the password grant; never cached. */
+  createUserToken(input: { username: string; password: string }): Promise<string>;
+  createBankConnectionImportWebForm(input: {
+    userToken: string;
+    bankId: string;
+    bankConnectionName?: string;
+    callbackUrl: string;
+    redirectUrl: string;
+    maxDaysForDownload?: number;
+  }): Promise<FinApiWebForm>;
+  createBankConnectionUpdateWebForm(input: {
+    userToken: string;
+    bankConnectionId: string;
+    callbackUrl: string;
+    redirectUrl: string;
+  }): Promise<FinApiWebForm>;
+  getWebForm(input: { userToken: string; webFormId: string }): Promise<FinApiWebForm>;
+  getBankConnection(input: {
+    userToken: string;
+    externalConnectionId: string;
+  }): Promise<FinApiBankConnection>;
+  deleteBankConnection(input: {
+    userToken: string;
+    externalConnectionId: string;
+  }): Promise<void>;
 };
 
 export type FinApiClientOptions = {
@@ -123,6 +170,29 @@ const bankSchema = z.object({
 const bankPageSchema = z.object({
   banks: z.array(bankSchema),
   paging: pagingSchema,
+});
+
+const userTokenResponseSchema = z.object({
+  access_token: z.string().min(1),
+});
+
+/** The user-creation response is not needed beyond a successful call. */
+const createdUserSchema = z.record(z.string(), z.unknown());
+
+const webFormSchema = z.object({
+  id: z.string().min(1),
+  url: z.string().min(1),
+  status: z.string().min(1),
+  expiresAt: z.string().nullish(),
+  bankConnectionId: z.union([z.string(), z.number()]).nullish(),
+});
+
+const bankConnectionSchema = z.object({
+  id: z.union([z.string(), z.number()]),
+  bankId: z.union([z.string(), z.number()]).nullish(),
+  bankName: z.string().nullish(),
+  status: z.string().nullish(),
+  expiresAt: z.string().nullish(),
 });
 
 export function createFinApiClient(options: FinApiClientOptions): FinApiClient {
@@ -207,47 +277,80 @@ export function createFinApiClient(options: FinApiClientOptions): FinApiClient {
   /**
    * Sends one authenticated request. A 401 with a token that came from the cache means
    * the token expired between two calls: it is discarded and the request is replayed
-   * once. A 401 on a token just acquired is final — retrying would only repeat it.
+   * once. A 401 on a token just acquired, or on a caller-supplied user token, is final.
    */
   async function send(
+    origin: string,
     path: string,
     init: RequestInit,
+    userToken?: string,
   ): Promise<Response> {
+    if (origin !== config.baseUrl && origin !== config.webFormBaseUrl) {
+      throw new FinApiError("INVALID_RESPONSE", "Origine finAPI invalide.");
+    }
     if (!path.startsWith("/") || path.startsWith("//")) {
       throw new FinApiError("INVALID_RESPONSE", "Chemin finAPI invalide.");
     }
 
-    const token = await accessToken();
+    let tokenValue: string;
+    let fromCache = false;
+
+    if (userToken !== undefined) {
+      tokenValue = userToken;
+    } else {
+      const token = await accessToken();
+      tokenValue = token.value;
+      fromCache = token.cached;
+    }
+
     const headers = new Headers(init.headers);
-    headers.set("authorization", `Bearer ${token.value}`);
+    headers.set("authorization", `Bearer ${tokenValue}`);
     headers.set("accept", "application/json");
 
-    const response = await fetchWithNetworkMapping(`${config.baseUrl}${path}`, {
+    const response = await fetchWithNetworkMapping(`${origin}${path}`, {
       ...init,
       headers,
       cache: "no-store",
     });
 
-    if (response.status === 401 && token.cached) {
+    if (response.status === 401 && fromCache) {
       cachedToken = null;
-      return send(path, init);
+      return send(origin, path, init);
     }
 
     return response;
   }
 
   async function requestJson<T>(
+    origin: string,
     path: string,
     schema: z.ZodType<T>,
     init: RequestInit,
+    userToken?: string,
   ): Promise<T> {
-    const response = await send(path, init);
+    const response = await send(origin, path, init, userToken);
 
     if (!response.ok) {
       throw classifyFinApiError(response);
     }
 
     return readJson(response, schema, maxResponseBytes);
+  }
+
+  async function requestOk(
+    origin: string,
+    path: string,
+    init: RequestInit,
+    userToken?: string,
+  ): Promise<void> {
+    const response = await send(origin, path, init, userToken);
+
+    if (!response.ok) {
+      throw classifyFinApiError(response);
+    }
+
+    // The body is not needed and must not be buffered.
+    await response.body?.cancel();
   }
 
   return {
@@ -277,6 +380,7 @@ export function createFinApiClient(options: FinApiClientOptions): FinApiClient {
         }
 
         const payload = await requestJson(
+          config.baseUrl,
           `/api/v2/banks?${query.toString()}`,
           bankPageSchema,
           { method: "GET", signal: input.signal },
@@ -294,6 +398,144 @@ export function createFinApiClient(options: FinApiClientOptions): FinApiClient {
       }
 
       return { banks, pagesRead, truncated };
+    },
+
+    async getBank(bankId) {
+      const bank = await requestJson(
+        config.baseUrl,
+        `/api/v2/banks/${encodeURIComponent(bankId)}`,
+        bankSchema,
+        { method: "GET" },
+      );
+
+      return normaliseBank(bank);
+    },
+
+    async createUser(input) {
+      await requestJson(config.baseUrl, "/api/v2/users", createdUserSchema, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          id: input.username,
+          password: input.password,
+          ...(input.email ? { email: input.email } : {}),
+        }),
+      });
+    },
+
+    async createUserToken(input) {
+      const response = await fetchWithNetworkMapping(
+        `${config.baseUrl}/api/v2/oauth/token`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            accept: "application/json",
+          },
+          body: new URLSearchParams({
+            grant_type: "password",
+            client_id: config.clientId,
+            client_secret: config.clientSecret,
+            username: input.username,
+            password: input.password,
+          }).toString(),
+          cache: "no-store",
+        },
+      );
+
+      if (!response.ok) {
+        throw classifyFinApiError(response);
+      }
+
+      const payload = await readJson(
+        response,
+        userTokenResponseSchema,
+        maxResponseBytes,
+      );
+
+      return payload.access_token;
+    },
+
+    async createBankConnectionImportWebForm(input) {
+      const body: Record<string, unknown> = {
+        bank: { id: bankIdValue(input.bankId) },
+        callbacks: { finalised: absoluteHttpUrl(input.callbackUrl) },
+        redirectUrl: absoluteHttpUrl(input.redirectUrl),
+      };
+
+      if (input.bankConnectionName) {
+        body.bankConnectionName = input.bankConnectionName;
+      }
+      if (input.maxDaysForDownload !== undefined) {
+        body.maxDaysForDownload = input.maxDaysForDownload;
+      }
+
+      const form = await requestJson(
+        config.webFormBaseUrl,
+        "/api/webForms/bankConnectionImport",
+        webFormSchema,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+        input.userToken,
+      );
+
+      return normaliseWebForm(form);
+    },
+
+    async createBankConnectionUpdateWebForm(input) {
+      const form = await requestJson(
+        config.webFormBaseUrl,
+        "/api/webForms/bankConnectionUpdate",
+        webFormSchema,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            bankConnectionId: bankIdValue(input.bankConnectionId),
+            callbacks: { finalised: absoluteHttpUrl(input.callbackUrl) },
+            redirectUrl: absoluteHttpUrl(input.redirectUrl),
+          }),
+        },
+        input.userToken,
+      );
+
+      return normaliseWebForm(form);
+    },
+
+    async getWebForm(input) {
+      const form = await requestJson(
+        config.webFormBaseUrl,
+        `/api/webForms/${encodeURIComponent(input.webFormId)}`,
+        webFormSchema,
+        { method: "GET" },
+        input.userToken,
+      );
+
+      return normaliseWebForm(form);
+    },
+
+    async getBankConnection(input) {
+      const connection = await requestJson(
+        config.baseUrl,
+        `/api/v2/bankConnections/${encodeURIComponent(input.externalConnectionId)}`,
+        bankConnectionSchema,
+        { method: "GET" },
+        input.userToken,
+      );
+
+      return normaliseBankConnection(connection);
+    },
+
+    async deleteBankConnection(input) {
+      await requestOk(
+        config.baseUrl,
+        `/api/v2/bankConnections/${encodeURIComponent(input.externalConnectionId)}`,
+        { method: "DELETE" },
+        input.userToken,
+      );
     },
   };
 }
@@ -339,6 +581,64 @@ function normaliseBank(bank: z.infer<typeof bankSchema>): FinApiBank {
     bic: bank.bic ?? null,
     city: bank.city ?? null,
   };
+}
+
+function normaliseWebForm(form: z.infer<typeof webFormSchema>): FinApiWebForm {
+  return {
+    id: form.id,
+    url: absoluteHttpUrl(form.url),
+    status: form.status,
+    expiresAt: parseOptionalInstant(form.expiresAt),
+    bankConnectionId:
+      form.bankConnectionId === null || form.bankConnectionId === undefined
+        ? null
+        : String(form.bankConnectionId),
+  };
+}
+
+function normaliseBankConnection(
+  connection: z.infer<typeof bankConnectionSchema>,
+): FinApiBankConnection {
+  return {
+    externalId: String(connection.id),
+    bankId:
+      connection.bankId === null || connection.bankId === undefined
+        ? null
+        : String(connection.bankId),
+    bankName: connection.bankName ?? null,
+    status: connection.status ?? null,
+    authorisationExpiresAt: parseOptionalInstant(connection.expiresAt),
+  };
+}
+
+/** finAPI bank and connection identifiers are numeric; the wire form accepts both. */
+function bankIdValue(value: string): number | string {
+  return /^\d+$/.test(value) ? Number(value) : value;
+}
+
+function absoluteHttpUrl(value: string): string {
+  let url: URL;
+
+  try {
+    url = new URL(value);
+  } catch {
+    throw new FinApiError("INVALID_RESPONSE", "URL finAPI invalide.");
+  }
+
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new FinApiError("INVALID_RESPONSE", "URL finAPI invalide.");
+  }
+
+  return url.toString();
+}
+
+function parseOptionalInstant(value: string | null | undefined): Date | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 async function readJson<T>(

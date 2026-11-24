@@ -150,6 +150,10 @@ describe("AUDIT_ACTIONS", () => {
       "workspace.ownership_transfer",
       "integration.connect",
       "integration.sync",
+      "bank.connect",
+      "bank.reauthorize",
+      "bank.disconnect",
+      "bank.access_refused",
       "backup.run",
       "restore.run",
     ]);

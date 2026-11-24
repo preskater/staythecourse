@@ -23,8 +23,12 @@ export type FinApiConfig = Readonly<{
   clientSecret: string;
   /** Access API origin (and optional path prefix), without a trailing slash. HTTPS only. */
   baseUrl: string;
-  /** Callback URL registered with finAPI; absolute, no query or fragment. */
+  /** Hosted Web Form 2.0 origin, without a trailing slash. HTTPS only. */
+  webFormBaseUrl: string;
+  /** Public callback registered with finAPI for server-to-server notifications. */
   redirectUrl: string;
+  /** Application origin the browser returns to, used for the post-form redirect. */
+  appBaseUrl: string;
 }>;
 
 export class FinApiConfigError extends Error {
@@ -59,11 +63,15 @@ export function readFinApiConfig(
     );
   }
 
+  const baseUrl = parseBaseUrl(values.FINAPI_BASE_URL);
+
   return {
     clientId: values.FINAPI_CLIENT_ID,
     clientSecret: values.FINAPI_CLIENT_SECRET,
-    baseUrl: parseBaseUrl(values.FINAPI_BASE_URL),
+    baseUrl,
+    webFormBaseUrl: parseWebFormBaseUrl(env.FINAPI_WEB_FORM_BASE_URL, baseUrl),
     redirectUrl: parseRedirectUrl(values.FINAPI_REDIRECT_URL),
+    appBaseUrl: parseAppBaseUrl(env.AUTH_URL),
   };
 }
 
@@ -79,14 +87,66 @@ export function getFinApiConfig(): FinApiConfig | null {
 }
 
 function parseBaseUrl(value: string): string {
-  const url = parseUrl("FINAPI_BASE_URL", value);
+  return parseHttpsBaseUrl("FINAPI_BASE_URL", value);
+}
 
-  if (url.protocol !== "https:") {
-    throw new FinApiConfigError("FINAPI_BASE_URL must use HTTPS");
+/** finAPI documents separate hosted-form hosts for sandbox and production. */
+const WEB_FORM_BASE_URLS: Record<string, string> = {
+  "sandbox.finapi.io": "https://webform-sandbox.finapi.io",
+  "live.finapi.io": "https://webform-live.finapi.io",
+};
+
+function parseWebFormBaseUrl(
+  override: string | undefined,
+  baseUrl: string,
+): string {
+  const value = override?.trim();
+
+  if (value) {
+    return parseHttpsBaseUrl("FINAPI_WEB_FORM_BASE_URL", value);
+  }
+
+  const host = new URL(baseUrl).hostname;
+  const derived = WEB_FORM_BASE_URLS[host];
+
+  if (!derived) {
+    throw new FinApiConfigError(
+      "FINAPI_WEB_FORM_BASE_URL is required when FINAPI_BASE_URL is not sandbox.finapi.io or live.finapi.io",
+    );
+  }
+
+  return derived;
+}
+
+function parseAppBaseUrl(value: string | undefined): string {
+  if (value === undefined || value.trim() === "") {
+    throw new FinApiConfigError(
+      "AUTH_URL is required to build the post-authorisation return URL",
+    );
+  }
+
+  const url = parseUrl("AUTH_URL", value.trim());
+
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new FinApiConfigError("AUTH_URL must be an HTTP(S) URL");
   }
 
   if (url.search !== "" || url.hash !== "") {
-    throw new FinApiConfigError("FINAPI_BASE_URL must not carry a query or a fragment");
+    throw new FinApiConfigError("AUTH_URL must not carry a query or a fragment");
+  }
+
+  return `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+}
+
+function parseHttpsBaseUrl(name: string, value: string): string {
+  const url = parseUrl(name, value);
+
+  if (url.protocol !== "https:") {
+    throw new FinApiConfigError(`${name} must use HTTPS`);
+  }
+
+  if (url.search !== "" || url.hash !== "") {
+    throw new FinApiConfigError(`${name} must not carry a query or a fragment`);
   }
 
   return `${url.origin}${url.pathname}`.replace(/\/+$/, "");

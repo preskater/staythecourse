@@ -232,8 +232,12 @@ Working today:
   repository answers 304 and is not rewritten, and the page shows when each was
   checked versus changed. GitLab stays on project metadata, on purpose — pipelines
   included.
-- Global search (`/search`, with its field in the header of every page): one bounded
-  query across transactions, accounts, properties, projects, issues and milestones,
+- Bank connections (M20-02): read-only finAPI Access through a hosted Web Form 2.0.
+  Bank credentials and SCA never reach the application; an encrypted finAPI user
+  identity and a single-use 30-minute state drive the lifecycle, with a
+  server-to-server callback, a session-bound browser return, reauthorisation and
+  revocation. Transaction import and the `/budget/bank` mapping page are M20-03/M20-04.
+- Global search (`/search`, with its field in the header of every page): one bounded  query across transactions, accounts, properties, projects, issues and milestones,
   grouped by type, with the `/` shortcut. Only the modules active in the workspace are
   searched, every read is owner-scoped, each type is limited to five rows (the page
   says when more exist and links to the module), and provider results come from the
@@ -250,8 +254,11 @@ Not implemented yet:
   categories all can).
 - A scheduler entry point for automatic synchronisation (the function exists and
   is idempotent; the trigger is not shipped).
-- Bank connection, payments, accounting, tax advice — permanently out of scope (the
-  CSV import is manual on purpose).
+- Bank transaction import and the `/budget/bank` account-mapping page (M20-03/M20-04).
+  The connection lifecycle, reauthorisation and revocation exist, but a PENDING or
+  CONNECTED connection does not import anything yet.
+- Payments, accounting, tax advice — permanently out of scope (the CSV import stays
+  manual for accounts the bank connector does not cover).
 - Document storage.
 
 ## Prerequisites
@@ -443,7 +450,11 @@ the fictitious values. The ones that matter most:
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string. Server only. |
 | `AUTH_SECRET` | Signs the session JWT; 32 characters minimum (`openssl rand -base64 32`). |
-| `INTEGRATION_ENCRYPTION_KEY` | AES-256-GCM key protecting provider tokens at rest: 32 bytes, base64 encoded. |
+| `INTEGRATION_ENCRYPTION_KEY` | AES-256-GCM key protecting provider tokens at rest: 32 bytes, base64 encoded. It also protects the finAPI user identity. |
+| `FINAPI_CLIENT_ID`, `FINAPI_CLIENT_SECRET` | finAPI app-client credentials. Leave every `FINAPI_*` variable unset to disable the bank feature. |
+| `FINAPI_BASE_URL` | finAPI Access origin, HTTPS only (`https://sandbox.finapi.io` or `https://live.finapi.io`). |
+| `FINAPI_WEB_FORM_BASE_URL` | Hosted Web Form origin; optional for the two known finAPI hosts, required for a proxy or custom host. |
+| `FINAPI_REDIRECT_URL` | Public server-to-server bank callback; the single-use state is appended per attempt. |
 | `AUTH_URL` | The public origin, needed behind the proxy. It must equal the address you browse — see [The proxy and the address you browse](#the-proxy-and-the-address-you-browse). |
 | `AUTH_TRUST_HOST` | Auth.js host trust; the compose stack sets `true`. |
 | `SEED_OWNER_EMAIL`, `SEED_OWNER_PASSWORD`, `SEED_OWNER_NAME` | Create the initial account. Other accounts join through an invitation; there is no public sign-up. |

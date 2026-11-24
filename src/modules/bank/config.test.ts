@@ -9,8 +9,9 @@ import { FinApiConfigError, readFinApiConfig } from "./config";
 const VALID = {
   FINAPI_CLIENT_ID: "fictitious-client-id",
   FINAPI_CLIENT_SECRET: "fictitious-client-secret",
-  FINAPI_BASE_URL: "https://sandbox.finapi.example",
+  FINAPI_BASE_URL: "https://sandbox.finapi.io",
   FINAPI_REDIRECT_URL: "https://dashboard.example.test/api/bank/callback",
+  AUTH_URL: "https://dashboard.example.test",
 };
 
 describe("readFinApiConfig", () => {
@@ -24,24 +25,62 @@ describe("readFinApiConfig", () => {
     ).toBeNull();
   });
 
-  it("parses a complete configuration and normalises the base URL", () => {
+  it("parses a complete configuration and derives the hosted form origin", () => {
     const config = readFinApiConfig({
       ...VALID,
-      FINAPI_BASE_URL: "https://sandbox.finapi.example/",
+      FINAPI_BASE_URL: "https://sandbox.finapi.io/",
     });
 
     expect(config).toEqual({
       clientId: "fictitious-client-id",
       clientSecret: "fictitious-client-secret",
-      baseUrl: "https://sandbox.finapi.example",
+      baseUrl: "https://sandbox.finapi.io",
+      webFormBaseUrl: "https://webform-sandbox.finapi.io",
       redirectUrl: "https://dashboard.example.test/api/bank/callback",
+      appBaseUrl: "https://dashboard.example.test",
     });
+  });
+
+  it("derives the production hosted form origin", () => {
+    expect(
+      readFinApiConfig({
+        ...VALID,
+        FINAPI_BASE_URL: "https://live.finapi.io",
+      })?.webFormBaseUrl,
+    ).toBe("https://webform-live.finapi.io");
+  });
+
+  it("accepts an explicit hosted form origin", () => {
+    expect(
+      readFinApiConfig({
+        ...VALID,
+        FINAPI_BASE_URL: "https://proxy.example.test/finapi/",
+        FINAPI_WEB_FORM_BASE_URL: "https://forms.example.test/",
+      })?.webFormBaseUrl,
+    ).toBe("https://forms.example.test");
+  });
+
+  it("requires the hosted form origin when the API origin is custom", () => {
+    expect(() =>
+      readFinApiConfig({
+        ...VALID,
+        FINAPI_BASE_URL: "https://proxy.example.test/finapi",
+      }),
+    ).toThrow(/FINAPI_WEB_FORM_BASE_URL is required/);
+  });
+
+  it("requires AUTH_URL for the browser return", () => {
+    const withoutAuthUrl: Record<string, string> = { ...VALID };
+    delete withoutAuthUrl.AUTH_URL;
+
+    expect(() => readFinApiConfig(withoutAuthUrl)).toThrow(/AUTH_URL is required/);
   });
 
   it("keeps an explicit base path prefix", () => {
     const config = readFinApiConfig({
       ...VALID,
       FINAPI_BASE_URL: "https://proxy.example.test/finapi/",
+      FINAPI_WEB_FORM_BASE_URL: "https://forms.example.test/",
     });
 
     expect(config?.baseUrl).toBe("https://proxy.example.test/finapi");
