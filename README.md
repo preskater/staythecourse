@@ -260,8 +260,11 @@ Not implemented yet:
   categories all can).
 - A scheduler entry point for automatic synchronisation (the function exists and
   is idempotent; the trigger is not shipped).
-- Bank synchronisation is not scheduled, and the « Synchroniser » action on
-  `/budget/bank` is disabled until M20-05; the import algorithm itself is implemented.
+- Bank synchronisation runs only when triggered: the « Synchroniser » action on
+  `/budget/bank` (60-second cooldown) or `npm run bank:sync` called by an external
+  scheduler. No cron/systemd unit is shipped, and the web process runs no loop. Each
+  connection is capped at four finAPI updates per day; a 401/451 stops it until
+  reauthorisation.
 - Payments, accounting, tax advice — permanently out of scope (the CSV import stays
   manual for accounts the bank connector does not cover).
 - Document storage.
@@ -493,6 +496,7 @@ secret must never be added to that block.
 | `npm run db:verify-seed` | Check a fresh or throwaway database has one owner, one personal `OWNER` workspace and the selected modules, after running the seed twice |
 | `npm run db:cleanup` | Delete synchronisation runs older than 90 days (keeps the latest success per connection) and audit events older than 365 days |
 | `npm run audit:operation -- backup.run SUCCESS` | Record an operator backup/restore in the audit trail |
+| `npm run bank:sync` | One bounded scheduled bank pass: connections not attempted today, run sequentially. Wire it to cron/systemd at most once a day |
 | `npm run db:studio` | Browse the database |
 
 ## Project structure
@@ -555,6 +559,16 @@ repositories it did not read — their data is unknown, never zero.
 Transient failures (network errors, HTTP 429, HTTP 5xx, a spent GitHub quota) are
 retried with bounded backoff; authentication, permission and not-found refusals are
 final. The number of retries is kept on the run.
+
+Bank synchronisation is a separate job (M20-04/M20-05). `npm run bank:sync` processes
+at most 100 eligible connections one at a time, skips any connection already attempted
+today (UTC), and prints a JSON summary of statuses and counters. It is idempotent and
+safe to re-run; a manual « Synchroniser » on `/budget/bank` shares the provider limits:
+a 60-second cooldown and at most four updates per connection per UTC day. A 401/451
+marks the connection « Réautorisation requise » and stops further runs until the owner
+reauthorises. The command must be called by an external scheduler; the web process
+never runs a loop. The operator procedure is
+[`docs/operations/bank-connections.md`](docs/operations/bank-connections.md).
 
 Run history is kept for 90 days (`SYNC_RUN_RETENTION_DAYS`), except the most recent
 successful run of each connection, and audit events for 365 days

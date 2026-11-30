@@ -16,6 +16,8 @@ const listIgnoredRefsMock = vi.fn();
 const listTransactionsByExternalRefMock = vi.fn();
 const listDuplicateCandidatesMock = vi.fn();
 const createImportedTransactionsMock = vi.fn();
+const markConnectionStatusMock = vi.fn();
+const recordAuditEventSafelyMock = vi.fn();
 
 vi.mock("./config", () => ({
   getFinApiConfig: () => getFinApiConfigMock(),
@@ -43,6 +45,13 @@ vi.mock("./repository", () => ({
     listDuplicateCandidatesMock(...args),
   createImportedTransactions: (...args: unknown[]) =>
     createImportedTransactionsMock(...args),
+  markConnectionStatus: (...args: unknown[]) =>
+    markConnectionStatusMock(...args),
+}));
+
+vi.mock("@/modules/audit/repository", () => ({
+  recordAuditEventSafely: (...args: unknown[]) =>
+    recordAuditEventSafelyMock(...args),
 }));
 
 const { bankTransactionRef, synchroniseBankConnection } = await import("./sync");
@@ -141,7 +150,7 @@ beforeEach(() => {
   createFinApiClientMock.mockReset().mockReturnValue(client);
   findConnectionForWorkspaceMock.mockReset().mockResolvedValue(connection());
   listBankLinksForSyncMock.mockReset().mockResolvedValue([link()]);
-  claimBankSyncMock.mockReset().mockResolvedValue(true);
+  claimBankSyncMock.mockReset().mockResolvedValue({ status: "CLAIMED" });
   releaseBankSyncMock.mockReset().mockResolvedValue(undefined);
   finishBankSyncMock.mockReset().mockResolvedValue(undefined);
   listIgnoredRefsMock.mockReset().mockResolvedValue(new Set());
@@ -152,6 +161,8 @@ beforeEach(() => {
   createImportedTransactionsMock
     .mockReset()
     .mockImplementation(async (rows: unknown[]) => rows.length);
+  markConnectionStatusMock.mockReset().mockResolvedValue(undefined);
+  recordAuditEventSafelyMock.mockReset().mockResolvedValue(undefined);
 });
 
 function run() {
@@ -377,7 +388,7 @@ describe("synchroniseBankConnection — rejected rows", () => {
 
 describe("synchroniseBankConnection — run guards and failures", () => {
   it("skips when another run holds the connection", async () => {
-    claimBankSyncMock.mockResolvedValue(false);
+    claimBankSyncMock.mockResolvedValue({ status: "RUNNING" });
 
     await expect(run()).resolves.toEqual({
       status: "SKIPPED",
@@ -391,7 +402,7 @@ describe("synchroniseBankConnection — run guards and failures", () => {
     await expect(run()).resolves.toEqual({ status: "SKIPPED", reason: "NO_MAPPING" });
 
     findConnectionForWorkspaceMock.mockResolvedValue(
-      connection({ status: "REAUTH_REQUIRED" }),
+      connection({ status: "DISCONNECTED" }),
     );
     await expect(run()).resolves.toEqual({
       status: "SKIPPED",
@@ -434,6 +445,111 @@ describe("synchroniseBankConnection — run guards and failures", () => {
 
     expect(result).toMatchObject({ status: "FAILED", code: "UNAUTHORIZED" });
     expect(releaseBankSyncMock).toHaveBeenCalledWith("conn-1");
+  });
+});
+
+describe("synchroniseBankConnection — trigger limits and reauthorisation", () => {
+  it("applies the manual cooldown and reports it", async () => {
+    claimBankSyncMock.mockResolvedValue({ status: "COOLDOWN" });
+
+    const result = await synchroniseBankConnection({
+      workspaceId: "ws-1",
+      connectionId: "conn-1",
+      dependencies: { now: NOW, trigger: "manual", actorId: "user-1" },
+    });
+
+    expect(result).toEqual({ status: "SKIPPED", reason: "REFRESH_COOLDOWN" });
+    expect(claimBankSyncMock).toHaveBeenCalledWith("conn-1", NOW, {
+      cooldownMs: 60_000,
+    });
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("passes no cooldown for a scheduled run", async () => {
+    await synchroniseBankConnection({
+      workspaceId: "ws-1",
+      connectionId: "conn-1",
+      dependencies: { now: NOW, trigger: "scheduled", actorId: null },
+    });
+
+    expect(claimBankSyncMock).toHaveBeenCalledWith("conn-1", NOW, {
+      cooldownMs: undefined,
+    });
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "bank.sync",
+        outcome: "SUCCESS",
+        metadata: expect.objectContaining({ trigger: "scheduled" }),
+      }),
+    );
+  });
+
+  it("reports the four-per-day provider cap", async () => {
+    claimBankSyncMock.mockResolvedValue({ status: "DAILY_LIMIT" });
+
+    await expect(run()).resolves.toEqual({
+      status: "SKIPPED",
+      reason: "DAILY_LIMIT",
+    });
+  });
+
+  it("does not claim a connection already waiting for reauthorisation", async () => {
+    findConnectionForWorkspaceMock.mockResolvedValue(
+      connection({ status: "REAUTH_REQUIRED" }),
+    );
+
+    await expect(run()).resolves.toEqual({
+      status: "SKIPPED",
+      reason: "REAUTH_REQUIRED",
+    });
+    expect(claimBankSyncMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("marks the connection REAUTH_REQUIRED on a 401 and stops the other accounts", async () => {
+    listBankLinksForSyncMock.mockResolvedValue([
+      link(),
+      link({ id: "link-2", accountId: "acc-2", externalAccountId: "9002" }),
+    ]);
+    client.listTransactions.mockRejectedValue(
+      new FinApiError("UNAUTHORIZED", "refus"),
+    );
+
+    const result = await run();
+
+    expect(result).toMatchObject({ status: "PARTIAL", code: "UNAUTHORIZED" });
+    expect(client.listTransactions).toHaveBeenCalledTimes(1);
+    expect(markConnectionStatusMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectionId: "conn-1",
+        status: "REAUTH_REQUIRED",
+        lastSyncError: "UNAUTHORIZED",
+      }),
+    );
+    expect(finishBankSyncMock).toHaveBeenCalledWith(
+      expect.objectContaining({ lastSyncError: "UNAUTHORIZED" }),
+    );
+  });
+
+  it("audits a completed run with counters and no label", async () => {
+    const result = await run();
+
+    expect(result.status).toBe("SYNCHRONISED");
+    const [audit] = recordAuditEventSafelyMock.mock.calls[0] as [
+      {
+        action: string;
+        outcome: string;
+        metadata: Record<string, unknown>;
+      },
+    ];
+    expect(audit.action).toBe("bank.sync");
+    expect(audit.outcome).toBe("SUCCESS");
+    expect(audit.metadata).toMatchObject({
+      trigger: "scheduled",
+      status: "SYNCHRONISED",
+      created: 1,
+    });
+    expect(JSON.stringify(audit)).not.toContain("Marchand");
   });
 });
 

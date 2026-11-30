@@ -29,6 +29,7 @@ import { listBankConnectionsWithLinks } from "@/modules/bank/repository";
 import {
   disconnectBankConnectionAction,
   reauthorizeBankConnectionAction,
+  syncBankConnectionAction,
 } from "../bank-actions";
 import { BankAccountMapping } from "./bank-account-mapping";
 import { BankConnect } from "./bank-connect";
@@ -66,7 +67,55 @@ const BANK_NOTICES: Record<
   },
   sync_error: {
     tone: "error",
-    text: "La dernière synchronisation a échoué. Consultez la dernière erreur de la connexion.",
+    text: "La synchronisation a échoué. Consultez la dernière erreur de la connexion.",
+  },
+  sync_ok: {
+    tone: "info",
+    text: "Synchronisation terminée. Les compteurs de la dernière exécution sont affichés sur la connexion.",
+  },
+  sync_partial: {
+    tone: "warning",
+    text: "Synchronisation partielle : certaines opérations n'ont pas pu être lues. Consultez la dernière erreur.",
+  },
+  sync_running: {
+    tone: "warning",
+    text: "Une synchronisation est déjà en cours pour cette connexion.",
+  },
+  sync_refresh_cooldown: {
+    tone: "warning",
+    text: "Patientez une minute avant de relancer une synchronisation manuelle.",
+  },
+  sync_daily_limit: {
+    tone: "warning",
+    text: "La limite de quatre synchronisations bancaires par jour est atteinte.",
+  },
+  sync_reauth_required: {
+    tone: "warning",
+    text: "Cette connexion doit être réautorisée avant de pouvoir se synchroniser.",
+  },
+  sync_no_mapping: {
+    tone: "warning",
+    text: "Aucun compte bancaire n'est lié : la synchronisation n'a rien à importer.",
+  },
+  sync_not_connected: {
+    tone: "warning",
+    text: "Cette connexion bancaire n'est pas active.",
+  },
+  sync_not_found: {
+    tone: "warning",
+    text: "Connexion bancaire introuvable.",
+  },
+  sync_not_configured: {
+    tone: "warning",
+    text: "La connexion bancaire n'est pas configurée sur ce serveur.",
+  },
+  sync_identity_unreadable: {
+    tone: "warning",
+    text: "L'identité finAPI de cette connexion est illisible : reconnectez la banque.",
+  },
+  sync_invalid: {
+    tone: "warning",
+    text: "Demande de synchronisation invalide.",
   },
 };
 
@@ -242,6 +291,22 @@ export default async function BankPage({
                       </div>
                     </dl>
 
+                    {connection.lastRunCounters ? (
+                      <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                        Dernière exécution : {connection.lastRunCounters.fetched}{" "}
+                        récupérée(s), {connection.lastRunCounters.created} créée(s),{" "}
+                        {connection.lastRunCounters.skippedDuplicates} doublon(s),{" "}
+                        {connection.lastRunCounters.skippedPending} en attente,{" "}
+                        {connection.lastRunCounters.skippedIgnored} supprimée(s)
+                        localement, {connection.lastRunCounters.rejected} rejetée(s),{" "}
+                        {connection.lastRunCounters.failed} échec(s),{" "}
+                        {connection.lastRunCounters.changed} modifiée(s) à la banque.
+                        {connection.lastRunCounters.duplicateScanTruncated
+                          ? " La vérification des doublons a atteint sa limite : des doublons manuels peuvent subsister."
+                          : ""}
+                      </p>
+                    ) : null}
+
                     <div className="flex flex-wrap items-center gap-2">
                       {canReauthorize(state) ? (
                         <form action={reauthorizeBankConnectionAction}>
@@ -256,14 +321,27 @@ export default async function BankPage({
                         </form>
                       ) : null}
 
-                      <button
-                        type="button"
-                        disabled
-                        className={secondaryButtonClass}
-                        title="La synchronisation manuelle arrive avec M20-05."
-                      >
-                        Synchroniser
-                      </button>
+                      {state === "CONNECTED_NEVER_SYNCED" || state === "SYNCED" ? (
+                        <form action={syncBankConnectionAction}>
+                          <input
+                            type="hidden"
+                            name="connectionId"
+                            value={connection.id}
+                          />
+                          <button type="submit" className={secondaryButtonClass}>
+                            Synchroniser
+                          </button>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className={secondaryButtonClass}
+                          title="Réautorisez ou reconnectez la banque avant de synchroniser."
+                        >
+                          Synchroniser
+                        </button>
+                      )}
 
                       {state !== "DISCONNECTED" ? (
                         <form action={disconnectBankConnectionAction}>

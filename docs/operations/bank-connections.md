@@ -4,11 +4,9 @@ Read-only account information (AIS) through finAPI Access and hosted Web Form 2.
 The application never receives bank credentials, TANs or SCA challenges, and never
 writes to a bank.
 
-**Status:** the connection lifecycle (M20-02), account mapping (M20-03) and idempotent
-transaction import (M20-04) exist. The scheduler and manual synchronisation action
-(M20-05) and the final hardening (M20-06) are not shipped yet; the « Synchroniser »
-button on the page is disabled. A mapped connection can be synchronised by the
-server-side function until the action lands.
+**Status:** the connection lifecycle (M20-02), account mapping (M20-03), idempotent
+transaction import (M20-04) and the manual/scheduled triggers with finAPI limits
+(M20-05) exist. The final hardening (M20-06) is not shipped yet.
 
 ## Prerequisites
 
@@ -132,6 +130,56 @@ Known limitation: a transfer between two linked accounts arrives as two booked r
 is counted as an income and an expense. The monthly balance stays correct, but
 income/expense totals overstate transfer volume until the two rows are linked manually.
 
+#### Manual refresh
+
+The « Synchroniser » button on `/budget/bank` is available for `CONNECTED` connections.
+It applies a **60-second cooldown** per connection and shares the finAPI cap of **four
+provider updates per connection per UTC day**. The page reports the outcome and shows
+the counters of the last run. A connection waiting for reauthorisation cannot be
+synchronised: « Réautoriser » comes first.
+
+#### Scheduled job
+
+`npm run bank:sync` (entry point: `src/jobs/bank-sync.ts`) runs one bounded pass:
+
+- at most 100 eligible connections, one at a time;
+- only `CONNECTED` connections not already attempted today (UTC); a manual refresh
+  today therefore skips the scheduled pass for that connection;
+- the same four-per-day cap and reauth stop as a manual run;
+- a JSON summary of statuses and counters only — no label, IBAN or secret.
+
+Wire it to cron at most once a day, for example:
+
+```cron
+15 6 * * * cd /srv/staythecourse && /usr/bin/npm run bank:sync >> /var/log/staythecourse-bank-sync.log 2>&1
+```
+
+Or a systemd timer (adjust paths and user):
+
+```ini
+# /etc/systemd/system/staythecourse-bank-sync.service
+[Unit]
+Description=staythecourse bank synchronisation
+[Service]
+Type=oneshot
+User=staythecourse
+WorkingDirectory=/srv/staythecourse
+EnvironmentFile=/srv/staythecourse/.env
+ExecStart=/usr/bin/npm run bank:sync
+
+# /etc/systemd/system/staythecourse-bank-sync.timer
+[Unit]
+Description=Daily staythecourse bank synchronisation
+[Timer]
+OnCalendar=*-*-* 06:15:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+`systemctl enable --now staythecourse-bank-sync.timer`. The command is idempotent and
+safe to re-run; the web process never starts a loop.
+
 ### 6. Disconnect
 
 `disconnectBankConnectionAction` revokes the connection at finAPI, deletes the stored
@@ -164,12 +212,13 @@ considered already revoked. As a last resort, revoke it in the finAPI dashboard.
   finAPI user may remain. Clean it in the finAPI dashboard.
 - A duplicate start for the same bank can leave a `PENDING`/`ERROR` row; the first
   completed connection wins and the duplicate is marked `DUPLICATE_CONNECTION`.
-- No scheduler or manual « Synchroniser » action yet (M20-05); the import function is
-  server-side only for now.
+- The scheduled job requires an external cron/systemd trigger; no unit is shipped.
 - A transfer between two linked accounts imports as separate income and expense rows.
+- A manual refresh is limited to one per minute and four provider updates per
+  connection per UTC day.
 - Mapping a connection is manual and per account; an unmapped account imports nothing.
 - The connection page is `/budget/bank`; the display states, masking and mapping are
-  M20-03, the import algorithm is M20-04.
+  M20-03, the import algorithm is M20-04, the manual/scheduled triggers are M20-05.
 
 ## Verification
 
@@ -195,7 +244,21 @@ TAN `123456`) in callback-only mode:
   new internal account; `bank.link_account` recorded `SUCCESS` with mode and status only;
 - two consecutive imports created 1 188 booked sandbox rows and then 0, with the second
   run counting the same 1 188 as duplicates; `lastSyncedAt` advanced and
-  `lastRunCounters` was persisted.
+  `lastRunCounters` was persisted;
+- a manual refresh succeeded and an immediate second manual refresh returned
+  `REFRESH_COOLDOWN`;
+- `npm run bank:sync` ran the scheduled pass and then returned `[]` on a second call
+  the same day, proving the daily cadence;
+- `bank.sync` audit entries carried the trigger and counts only.
+
+## Deployment order
+
+1. Back up the database.
+2. Run `npm run db:deploy`.
+3. Set the `FINAPI_*` secrets and `AUTH_URL` in the deployment environment.
+4. Deploy the application.
+5. Enable the scheduler (`npm run bank:sync` via cron/systemd), at most once a day.
+6. Validate with the smoke procedure above, then watch the first scheduled run.
 
 Some sandbox banks are not usable for this flow: `GAD Test` (`10081`) rejects `demo`
 as an alias (`FGW 9800`). Use the documented test banks in the operator script instead.

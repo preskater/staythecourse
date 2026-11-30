@@ -273,3 +273,12 @@ export type BankSyncCounters = {
 
 /** A run older than this can be taken over (crashed process). */
 export const BANK_SYNC_TAKEOVER_MINUTES = 10;
+
+/** finAPI allows at most four background updates per connection per day. */
+export const BANK_MAX_UPDATES_PER_DAY = 4;
+
+/** A manual refresh cannot be repeated within this window. */
+export const BANK_MANUAL_SYNC_COOLDOWN_SECONDS = 60;
+
+/** One scheduled pass processes at most this many connections. */
+export const BANK_SCHEDULED_CONNECTION_LIMIT = 100;

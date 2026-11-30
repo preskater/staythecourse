@@ -5,7 +5,11 @@ import {
   IMPORT_REF_MAX,
   normaliseLabelForDuplicate,
 } from "@/modules/budget/import";
-import type { BankSyncCounters } from "./domain";
+import { recordAuditEventSafely } from "@/modules/audit/repository";
+import {
+  BANK_MANUAL_SYNC_COOLDOWN_SECONDS,
+  type BankSyncCounters,
+} from "./domain";
 import { getFinApiConfig } from "./config";
 import {
   createFinApiClient,
@@ -22,6 +26,7 @@ import {
   listDuplicateCandidates,
   listIgnoredRefs,
   listTransactionsByExternalRef,
+  markConnectionStatus,
   releaseBankSync,
   type BankSyncLink,
   type ImportedTransactionInput,
@@ -50,7 +55,10 @@ export type BankSyncSkipReason =
   | "NO_MAPPING"
   | "SKIPPED_RUNNING"
   | "NOT_CONFIGURED"
-  | "IDENTITY_UNREADABLE";
+  | "IDENTITY_UNREADABLE"
+  | "REAUTH_REQUIRED"
+  | "DAILY_LIMIT"
+  | "REFRESH_COOLDOWN";
 
 export type BankSyncResult =
   | {
@@ -67,6 +75,10 @@ export type BankSyncDependencies = {
   now?: Date;
   /** Injected by tests: no real network call. */
   fetchImpl?: typeof fetch;
+  /** Who triggered the run: a manual refresh or the daily job. */
+  trigger?: "manual" | "scheduled";
+  /** Signed-in owner for a manual run; `null` for the job. */
+  actorId?: string | null;
 };
 
 type PreparedTransaction = {
@@ -358,12 +370,53 @@ async function syncAccount(input: {
  * Runs one synchronisation for one connection. The caller supplies the workspace
  * scope; a foreign connection is indistinguishable from an unknown one.
  */
+async function auditRun(input: {
+  connection: { id: string; workspaceId: string };
+  trigger: "manual" | "scheduled";
+  actorId: string | null;
+  status: "SYNCHRONISED" | "PARTIAL" | "FAILED";
+  code?: string | null;
+  counters: BankSyncCounters;
+}): Promise<void> {
+  await recordAuditEventSafely({
+    workspaceId: input.connection.workspaceId,
+    actorId: input.actorId,
+    action: "bank.sync",
+    entityType: "BANK_CONNECTION",
+    entityId: input.connection.id,
+    outcome: input.status === "FAILED" ? "FAILED" : "SUCCESS",
+    metadata: {
+      trigger: input.trigger,
+      status: input.status,
+      ...(input.code ? { code: input.code } : {}),
+      fetched: input.counters.fetched,
+      created: input.counters.created,
+      skippedDuplicates: input.counters.skippedDuplicates,
+      skippedPending: input.counters.skippedPending,
+      skippedIgnored: input.counters.skippedIgnored,
+      rejected: input.counters.rejected,
+      failed: input.counters.failed,
+      changed: input.counters.changed,
+    },
+  });
+}
+
+/**
+ * Runs one synchronisation for one connection. The caller supplies the workspace
+ * scope; a foreign connection is indistinguishable from an unknown one.
+ *
+ * A manual run (`trigger: "manual"`) gets a short cooldown; any run is capped at four
+ * provider updates per UTC day. A 401/451 from finAPI marks the connection
+ * `REAUTH_REQUIRED` and stops the remaining accounts until the owner reauthorises.
+ */
 export async function synchroniseBankConnection(input: {
   workspaceId: string;
   connectionId: string;
   dependencies?: BankSyncDependencies;
 }): Promise<BankSyncResult> {
   const now = input.dependencies?.now ?? new Date();
+  const trigger = input.dependencies?.trigger ?? "scheduled";
+  const actorId = input.dependencies?.actorId ?? null;
 
   const connection = await findConnectionForWorkspace(
     input.workspaceId,
@@ -372,6 +425,10 @@ export async function synchroniseBankConnection(input: {
 
   if (!connection) {
     return { status: "SKIPPED", reason: "NOT_FOUND" };
+  }
+
+  if (connection.status === "REAUTH_REQUIRED") {
+    return { status: "SKIPPED", reason: "REAUTH_REQUIRED" };
   }
 
   if (connection.status !== "CONNECTED") {
@@ -392,8 +449,24 @@ export async function synchroniseBankConnection(input: {
     return { status: "SKIPPED", reason: "NOT_CONFIGURED" };
   }
 
-  if (!(await claimBankSync(connection.id, now))) {
-    return { status: "SKIPPED", reason: "SKIPPED_RUNNING" };
+  const claim = await claimBankSync(connection.id, now, {
+    cooldownMs:
+      trigger === "manual"
+        ? BANK_MANUAL_SYNC_COOLDOWN_SECONDS * 1000
+        : undefined,
+  });
+
+  if (claim.status !== "CLAIMED") {
+    const reason: BankSyncSkipReason =
+      claim.status === "RUNNING"
+        ? "SKIPPED_RUNNING"
+        : claim.status === "COOLDOWN"
+          ? "REFRESH_COOLDOWN"
+          : claim.status === "DAILY_LIMIT"
+            ? "DAILY_LIMIT"
+            : "NOT_CONNECTED";
+
+    return { status: "SKIPPED", reason };
   }
 
   const counters = emptyBankSyncCounters();
@@ -410,6 +483,14 @@ export async function synchroniseBankConnection(input: {
         lastSyncError: code,
         counters,
       });
+      await auditRun({
+        connection,
+        trigger,
+        actorId,
+        status: "FAILED",
+        code,
+        counters,
+      });
       return { status: "FAILED", code, counters };
     }
 
@@ -421,6 +502,7 @@ export async function synchroniseBankConnection(input: {
 
     let anyFailure = false;
     let firstFailure: string | null = null;
+    let reauthRequired = false;
 
     for (const link of links) {
       const outcome = await syncAccount({
@@ -435,13 +517,37 @@ export async function synchroniseBankConnection(input: {
       if (outcome.failedCode) {
         anyFailure = true;
         firstFailure ??= outcome.failedCode;
+
+        if (
+          outcome.failedCode === "UNAUTHORIZED" ||
+          outcome.failedCode === "REAUTH_REQUIRED"
+        ) {
+          reauthRequired = true;
+          break;
+        }
       }
+    }
+
+    if (reauthRequired) {
+      await markConnectionStatus({
+        connectionId: connection.id,
+        status: "REAUTH_REQUIRED",
+        lastSyncError: firstFailure,
+      });
     }
 
     if (anyFailure) {
       await finishBankSync({
         connectionId: connection.id,
         lastSyncError: firstFailure ?? "PARTIAL",
+        counters,
+      });
+      await auditRun({
+        connection,
+        trigger,
+        actorId,
+        status: "PARTIAL",
+        code: firstFailure,
         counters,
       });
       return {
@@ -457,6 +563,13 @@ export async function synchroniseBankConnection(input: {
       lastSyncError: null,
       counters,
     });
+    await auditRun({
+      connection,
+      trigger,
+      actorId,
+      status: "SYNCHRONISED",
+      counters,
+    });
 
     return { status: "SYNCHRONISED", counters, lastSyncedAt: now };
   } catch (error) {
@@ -466,6 +579,14 @@ export async function synchroniseBankConnection(input: {
       lastSyncError: code,
       counters,
     }).catch(() => undefined);
+    await auditRun({
+      connection,
+      trigger,
+      actorId,
+      status: "FAILED",
+      code,
+      counters,
+    });
     return { status: "FAILED", code, counters };
   } finally {
     await releaseBankSync(connection.id).catch(() => undefined);

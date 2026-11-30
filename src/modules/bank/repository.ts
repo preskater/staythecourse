@@ -1,9 +1,12 @@
 import { decodeEncryptionKey, decryptSecret, encryptSecret } from "@/lib/crypto";
 import { getPrisma } from "@/lib/db";
 import { getServerEnv } from "@/lib/env";
+import { parseDateOnly, toDateOnlyString } from "@/lib/dates";
 import type { AccountType } from "@/modules/budget/domain";
 import { IMPORT_SCAN_LIMIT } from "@/modules/budget/import";
 import {
+  BANK_MAX_UPDATES_PER_DAY,
+  BANK_SCHEDULED_CONNECTION_LIMIT,
   BANK_SYNC_TAKEOVER_MINUTES,
   type BankAuthorizationAction,
   type BankConnectionStatus,
@@ -32,6 +35,8 @@ export type BankConnectionRecord = {
   authorisationExpiresAt: Date | null;
   lastSyncedAt: Date | null;
   lastSyncError: string | null;
+  lastAttemptAt: Date | null;
+  lastRunCounters: BankSyncCounters | null;
 };
 
 export type BankConnectionWithIdentity = BankConnectionRecord & {
@@ -76,6 +81,8 @@ type ConnectionRow = {
   authorisationExpiresAt: Date | null;
   lastSyncedAt: Date | null;
   lastSyncError: string | null;
+  lastAttemptAt: Date | null;
+  lastRunCounters: unknown;
   identity: { usernameCiphertext: string; passwordCiphertext: string } | null;
 };
 
@@ -88,6 +95,8 @@ const connectionSelect = {
   authorisationExpiresAt: true,
   lastSyncedAt: true,
   lastSyncError: true,
+  lastAttemptAt: true,
+  lastRunCounters: true,
   identity: {
     select: { usernameCiphertext: true, passwordCiphertext: true },
   },
@@ -107,6 +116,8 @@ function toConnection(row: ConnectionRow): BankConnectionWithIdentity {
     authorisationExpiresAt: row.authorisationExpiresAt,
     lastSyncedAt: row.lastSyncedAt,
     lastSyncError: row.lastSyncError,
+    lastAttemptAt: row.lastAttemptAt,
+    lastRunCounters: (row.lastRunCounters as BankSyncCounters | null) ?? null,
     identity: decryptIdentity(row.identity),
   };
 }
@@ -374,6 +385,8 @@ export async function listBankConnectionsWithLinks(
       authorisationExpiresAt: true,
       lastSyncedAt: true,
       lastSyncError: true,
+      lastAttemptAt: true,
+      lastRunCounters: true,
       accountLinks: {
         select: {
           id: true,
@@ -557,31 +570,124 @@ export async function listBankLinksForSync(
   }));
 }
 
+export type BankSyncClaim =
+  | { status: "CLAIMED" }
+  | { status: "RUNNING" }
+  | { status: "DAILY_LIMIT" }
+  | { status: "COOLDOWN" }
+  | { status: "NOT_CONNECTED" };
+
 /**
- * Atomic per-connection run claim. A crashed run older than the takeover window can be
- * replaced; a live concurrent run makes the second attempt skip.
+ * Atomic per-connection run claim (M20-05).
+ *
+ * - a live concurrent run makes the second attempt skip;
+ * - a crashed run older than the takeover window can be replaced;
+ * - a manual refresh within `cooldownMs` is refused;
+ * - at most four provider updates per UTC calendar day are allowed.
  */
 export async function claimBankSync(
   connectionId: string,
   now: Date = new Date(),
-): Promise<boolean> {
+  options: { cooldownMs?: number } = {},
+): Promise<BankSyncClaim> {
   const staleBefore = new Date(
     now.getTime() - BANK_SYNC_TAKEOVER_MINUTES * 60_000,
   );
+  const todayString = toDateOnlyString(now);
+  const today = parseDateOnly(todayString);
 
-  const claimed = await getPrisma().bankConnection.updateMany({
-    where: {
-      id: connectionId,
-      status: "CONNECTED",
-      OR: [
-        { syncStartedAt: null },
-        { syncStartedAt: { lt: staleBefore } },
-      ],
-    },
-    data: { syncStartedAt: now },
+  return getPrisma().$transaction(async (tx) => {
+    const row = await tx.bankConnection.findUnique({
+      where: { id: connectionId },
+      select: {
+        status: true,
+        syncStartedAt: true,
+        lastAttemptAt: true,
+        syncAttemptDate: true,
+        syncAttemptsCount: true,
+      },
+    });
+
+    if (!row || row.status !== "CONNECTED") {
+      return { status: "NOT_CONNECTED" };
+    }
+
+    if (row.syncStartedAt !== null && row.syncStartedAt >= staleBefore) {
+      return { status: "RUNNING" };
+    }
+
+    if (
+      options.cooldownMs !== undefined &&
+      row.lastAttemptAt !== null &&
+      now.getTime() - row.lastAttemptAt.getTime() < options.cooldownMs
+    ) {
+      return { status: "COOLDOWN" };
+    }
+
+    const sameDay =
+      row.syncAttemptDate !== null &&
+      toDateOnlyString(row.syncAttemptDate) === todayString;
+    const attempts = sameDay ? row.syncAttemptsCount : 0;
+
+    if (attempts >= BANK_MAX_UPDATES_PER_DAY) {
+      return { status: "DAILY_LIMIT" };
+    }
+
+    const claimed = await tx.bankConnection.updateMany({
+      where: {
+        id: connectionId,
+        status: "CONNECTED",
+        OR: [
+          { syncStartedAt: null },
+          { syncStartedAt: { lt: staleBefore } },
+        ],
+      },
+      data: {
+        syncStartedAt: now,
+        lastAttemptAt: now,
+        syncAttemptDate: today,
+        syncAttemptsCount: attempts + 1,
+      },
+    });
+
+    return { status: claimed.count === 1 ? "CLAIMED" : "RUNNING" };
+  });
+}
+
+/** The job needs the workspace scope without a browser session. */
+export async function findConnectionWorkspace(
+  connectionId: string,
+): Promise<{ id: string; workspaceId: string } | null> {
+  const row = await getPrisma().bankConnection.findUnique({
+    where: { id: connectionId },
+    select: { id: true, workspaceId: true },
   });
 
-  return claimed.count === 1;
+  return row ?? null;
+}
+
+/**
+ * Connections eligible for the daily scheduled pass: connected, and not already
+ * attempted today (UTC). A manual run today also skips the scheduled run.
+ */
+export async function listConnectionsForScheduledSync(
+  now: Date = new Date(),
+  limit: number = BANK_SCHEDULED_CONNECTION_LIMIT,
+): Promise<{ id: string; workspaceId: string }[]> {
+  const today = parseDateOnly(toDateOnlyString(now));
+
+  return getPrisma().bankConnection.findMany({
+    where: {
+      status: "CONNECTED",
+      OR: [
+        { syncAttemptDate: null },
+        { syncAttemptDate: { lt: today } },
+      ],
+    },
+    select: { id: true, workspaceId: true },
+    orderBy: { createdAt: "asc" },
+    take: limit,
+  });
 }
 
 export async function releaseBankSync(connectionId: string): Promise<void> {

@@ -7,6 +7,7 @@ import { decryptSecret, encryptSecret } from "@/lib/crypto";
  */
 const connectionCreate = vi.fn();
 const connectionFindFirst = vi.fn();
+const connectionFindUnique = vi.fn();
 const connectionFindMany = vi.fn();
 const connectionUpdate = vi.fn();
 const connectionUpdateMany = vi.fn();
@@ -35,6 +36,7 @@ const prisma = {
   bankConnection: {
     create: (...args: unknown[]) => connectionCreate(...args),
     findFirst: (...args: unknown[]) => connectionFindFirst(...args),
+    findUnique: (...args: unknown[]) => connectionFindUnique(...args),
     findMany: (...args: unknown[]) => connectionFindMany(...args),
     update: (...args: unknown[]) => connectionUpdate(...args),
     updateMany: (...args: unknown[]) => connectionUpdateMany(...args),
@@ -88,11 +90,13 @@ const {
   finaliseConnection,
   findAccountForLink,
   findConnectionForWorkspace,
+  findConnectionWorkspace,
   findLinkForWorkspace,
   findStateForCallback,
   finishBankSync,
   listBankConnectionsWithLinks,
   listBankLinksForSync,
+  listConnectionsForScheduledSync,
   listDuplicateCandidates,
   listIgnoredRefs,
   listTransactionsByExternalRef,
@@ -144,6 +148,7 @@ function stateRow(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   connectionCreate.mockReset().mockResolvedValue({ id: "conn-1" });
   connectionFindFirst.mockReset().mockResolvedValue(null);
+  connectionFindUnique.mockReset().mockResolvedValue(null);
   connectionFindMany.mockReset().mockResolvedValue([]);
   connectionUpdate.mockReset().mockResolvedValue({ id: "conn-1" });
   identityDeleteMany.mockReset().mockResolvedValue({ count: 1 });
@@ -530,27 +535,146 @@ describe("bank sync persistence", () => {
     duplicateScanTruncated: false,
   };
 
-  it("claims a run atomically with a stale takeover window", async () => {
-    const now = new Date("2026-11-30T10:00:00Z");
+  const now = new Date("2026-11-30T10:00:00Z");
 
-    await expect(claimBankSync("conn-1", now)).resolves.toBe(true);
+  function claimRow(overrides: Record<string, unknown> = {}) {
+    return {
+      status: "CONNECTED",
+      syncStartedAt: null,
+      lastAttemptAt: null,
+      syncAttemptDate: null,
+      syncAttemptsCount: 0,
+      ...overrides,
+    };
+  }
 
-    const [call] = connectionUpdateMany.mock.calls[0] as [
-      { where: { OR: Array<Record<string, unknown>> }; data: unknown },
-    ];
-    expect(call.where).toMatchObject({ id: "conn-1", status: "CONNECTED" });
-    expect(call.where.OR[0]).toEqual({ syncStartedAt: null });
-    expect(call.where.OR[1]).toEqual({
-      syncStartedAt: { lt: new Date("2026-11-30T09:50:00Z") },
+  it("claims a run atomically and records the daily attempt", async () => {
+    connectionFindUnique.mockResolvedValue(claimRow());
+
+    await expect(claimBankSync("conn-1", now)).resolves.toEqual({
+      status: "CLAIMED",
     });
-    expect(call.data).toEqual({ syncStartedAt: now });
+
+    expect(connectionUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: "conn-1",
+        status: "CONNECTED",
+        OR: [
+          { syncStartedAt: null },
+          { syncStartedAt: { lt: new Date("2026-11-30T09:50:00Z") } },
+        ],
+      },
+      data: {
+        syncStartedAt: now,
+        lastAttemptAt: now,
+        syncAttemptDate: new Date("2026-11-30T00:00:00Z"),
+        syncAttemptsCount: 1,
+      },
+    });
   });
 
-  it("reports a lost claim without starting a run", async () => {
+  it("reports a live run without starting another", async () => {
+    connectionFindUnique.mockResolvedValue(
+      claimRow({ syncStartedAt: new Date("2026-11-30T09:59:00Z") }),
+    );
+
+    await expect(claimBankSync("conn-1", now)).resolves.toEqual({
+      status: "RUNNING",
+    });
+    expect(connectionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("takes over a stale run and keeps counting the day evenly", async () => {
+    connectionFindUnique.mockResolvedValue(
+      claimRow({
+        syncStartedAt: new Date("2026-11-30T09:40:00Z"),
+        syncAttemptDate: new Date("2026-11-30T00:00:00Z"),
+        syncAttemptsCount: 2,
+      }),
+    );
+
+    await expect(claimBankSync("conn-1", now)).resolves.toEqual({
+      status: "CLAIMED",
+    });
+
+    const [call] = connectionUpdateMany.mock.calls[0] as [
+      { data: { syncAttemptsCount: number } },
+    ];
+    expect(call.data.syncAttemptsCount).toBe(3);
+  });
+
+  it("refuses a manual refresh inside the cooldown", async () => {
+    connectionFindUnique.mockResolvedValue(
+      claimRow({ lastAttemptAt: new Date("2026-11-30T09:59:30Z") }),
+    );
+
+    await expect(
+      claimBankSync("conn-1", now, { cooldownMs: 60_000 }),
+    ).resolves.toEqual({ status: "COOLDOWN" });
+    expect(connectionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses a fifth provider update on the same UTC day", async () => {
+    connectionFindUnique.mockResolvedValue(
+      claimRow({
+        syncAttemptDate: new Date("2026-11-30T00:00:00Z"),
+        syncAttemptsCount: 4,
+      }),
+    );
+
+    await expect(claimBankSync("conn-1", now)).resolves.toEqual({
+      status: "DAILY_LIMIT",
+    });
+    expect(connectionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses a lost update and reports the run as running", async () => {
+    connectionFindUnique.mockResolvedValue(claimRow());
     connectionUpdateMany.mockResolvedValue({ count: 0 });
 
-    await expect(claimBankSync("conn-1")).resolves.toBe(false);
-    expect(connectionUpdate).not.toHaveBeenCalled();
+    await expect(claimBankSync("conn-1", now)).resolves.toEqual({
+      status: "RUNNING",
+    });
+  });
+
+  it("refuses a connection that is no longer connected", async () => {
+    connectionFindUnique.mockResolvedValue(claimRow({ status: "ERROR" }));
+
+    await expect(claimBankSync("conn-1", now)).resolves.toEqual({
+      status: "NOT_CONNECTED",
+    });
+  });
+
+  it("lists only connections not attempted today for the scheduled pass", async () => {
+    connectionFindMany.mockResolvedValue([{ id: "conn-1", workspaceId: "ws-1" }]);
+
+    await expect(listConnectionsForScheduledSync(now, 10)).resolves.toEqual([
+      { id: "conn-1", workspaceId: "ws-1" },
+    ]);
+    expect(connectionFindMany).toHaveBeenCalledWith({
+      where: {
+        status: "CONNECTED",
+        OR: [
+          { syncAttemptDate: null },
+          { syncAttemptDate: { lt: new Date("2026-11-30T00:00:00Z") } },
+        ],
+      },
+      select: { id: true, workspaceId: true },
+      orderBy: { createdAt: "asc" },
+      take: 10,
+    });
+  });
+
+  it("finds a connection's workspace for the job", async () => {
+    connectionFindUnique.mockResolvedValue({
+      id: "conn-1",
+      workspaceId: "ws-1",
+    });
+
+    await expect(findConnectionWorkspace("conn-1")).resolves.toEqual({
+      id: "conn-1",
+      workspaceId: "ws-1",
+    });
   });
 
   it("finishes a run with its counters and clears the guard", async () => {

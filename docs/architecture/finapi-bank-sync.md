@@ -1,12 +1,12 @@
 # finAPI bank synchronisation — contract and lifecycle
 
-**Status: connection lifecycle, account mapping and idempotent import implemented
-(M20-02/M20-03/M20-04).** Sandbox client credentials were validated on 2026-11-25 and
-the full hosted flow on 2026-11-30: the connection finalised `CONNECTED`, an external
-account was mapped, and two consecutive imports created 1 188 rows then 0 duplicates.
-The trial mandator is `UNLICENSED`; the callback-only mode below is what was validated.
-The scheduler and manual synchronisation action (M20-05) and the final hardening
-(M20-06) are not shipped yet.
+**Status: connection lifecycle, account mapping, idempotent import and the
+manual/scheduled triggers with finAPI limits implemented (M20-02 to M20-05).** Sandbox
+client credentials were validated on 2026-11-25 and the full hosted flow on
+2026-11-30: the connection finalised `CONNECTED`, an external account was mapped, and
+two consecutive imports created 1 188 rows then 0 duplicates. The trial mandator is
+`UNLICENSED`; the callback-only mode below is what was validated. The final hardening
+(M20-06) is not shipped yet.
 
 **Sandbox license finding (2026-11-30):** the trial mandator is `UNLICENSED` and
 finAPI answers `422 INVALID_REDIRECT_URL` when a `redirectUrl` is sent. The hosted form
@@ -156,6 +156,23 @@ transactions and is imported as a separate income and expense. The monthly balan
 correct, but income/expense totals overstate transfer volume until the owner links the
 two rows manually.
 
+## Manual and scheduled runs (M20-05)
+
+- The `/budget/bank` action runs one connection for the signed-in owner. It applies a
+  60-second cooldown and shares the four-updates-per-day cap.
+- `npm run bank:sync` (`src/jobs/bank-sync.ts`) is the external-scheduler entry point.
+  It processes at most 100 `CONNECTED` connections not already attempted today (UTC),
+  one at a time, and prints a JSON summary of statuses and counters. A manual refresh
+  today skips the scheduled pass for that connection.
+- No PSU metadata is sent for a background update, and no extra personal data is
+  collected: the trade-off is that background syncs count as ordinary provider updates,
+  hence the four-per-day cap. If finAPI reports `UNAUTHORIZED`/`REAUTH_REQUIRED`, the
+  connection is marked `REAUTH_REQUIRED` and excluded from future runs until the owner
+  reauthorises.
+- The number of attempts is an atomic claim (`syncAttemptDate`, `syncAttemptsCount`), so
+  two processes cannot exceed the cap or run the same connection concurrently.
+- `bank.sync` audit entries carry the trigger, status and counts only.
+
 ## Client boundaries (M20-01/M20-02)
 
 `src/modules/bank/finapi-client.ts`:
@@ -208,10 +225,12 @@ the failure is local instead of a finAPI `400 redirectUrl`.
 - An `UNLICENSED` mandator cannot use the browser redirect: with
   `FINAPI_WEB_FORM_REDIRECT=false`, the owner must return to the application manually
   after completing the hosted form; the server callback still finalises the connection.
-- No transaction is imported until a mapping exists and a run is triggered; scheduling
-  and the manual action are M20-05.
+- No transaction is imported until a mapping exists and a run is triggered; the
+  scheduler is an external cron/systemd trigger, not a loop in the web process.
 - A transfer between two linked accounts imports as separate income and expense rows
   (the monthly balance stays correct).
+- A manual refresh is limited to one per minute and four provider updates per connection
+  per UTC day.
 - The 30-minute state TTL is shorter than some bank flows: a form completed later is
   ignored and the connection stays PENDING.
 - If the local write fails after the finAPI identity and form are created, an unused

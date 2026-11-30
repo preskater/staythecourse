@@ -108,6 +108,8 @@ function connection(
     authorisationExpiresAt: null,
     lastSyncedAt: null,
     lastSyncError: null,
+    lastAttemptAt: null,
+    lastRunCounters: null,
     identity: { username: "stc_user", password: "fictitious-password" },
     ...overrides,
   };

@@ -2164,6 +2164,11 @@ model BankConnection {
   /// Atomic per-connection run guard. Cleared when the run finishes; a stale value
   /// older than the takeover window can be replaced (M20-04).
   syncStartedAt          DateTime?            @db.Timestamptz(3)
+  /// Instant of the last attempt, manual or scheduled (diagnostics and cooldown).
+  lastAttemptAt          DateTime?            @db.Timestamptz(3)
+  /// UTC calendar day and count of provider updates, capped at four per day (M20-05).
+  syncAttemptDate        DateTime?            @db.Date
+  syncAttemptsCount      Int                  @default(0)
   createdAt              DateTime             @default(now()) @db.Timestamptz(3)
   updatedAt              DateTime             @updatedAt @db.Timestamptz(3)
 

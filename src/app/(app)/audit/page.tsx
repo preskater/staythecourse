@@ -74,6 +74,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "bank.connect": "Connexion bancaire",
   "bank.reauthorize": "Réautorisation bancaire",
   "bank.disconnect": "Déconnexion bancaire",
+  "bank.sync": "Synchronisation bancaire",
   "bank.access_refused": "Accès bancaire refusé",
   "bank.link_account": "Compte bancaire lié",
   "bank.unlink_account": "Compte bancaire délié",

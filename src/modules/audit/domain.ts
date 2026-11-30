@@ -78,6 +78,7 @@ export const AUDIT_ACTIONS = [
   "bank.connect",
   "bank.reauthorize",
   "bank.disconnect",
+  "bank.sync",
   "bank.access_refused",
   "bank.link_account",
   "bank.unlink_account",

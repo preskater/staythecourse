@@ -19,6 +19,10 @@ import {
   type BankSearchResult,
 } from "@/modules/bank/connection-service";
 import {
+  synchroniseBankConnection,
+  type BankSyncResult,
+} from "@/modules/bank/sync";
+import {
   BANK_RETURN_PATH,
   bankAccountMappingSchema,
 } from "@/modules/bank/domain";
@@ -169,4 +173,56 @@ export async function unmapBankAccountAction(linkId: unknown): Promise<ActionRes
   }
 
   return result;
+}
+
+function syncNoticeKey(result: BankSyncResult): string {
+  if (result.status === "SYNCHRONISED") {
+    return "sync_ok";
+  }
+  if (result.status === "PARTIAL") {
+    return "sync_partial";
+  }
+  if (result.status === "FAILED") {
+    return "sync_error";
+  }
+
+  switch (result.reason) {
+    case "NOT_FOUND":
+      return "sync_not_found";
+    case "NOT_CONNECTED":
+      return "sync_not_connected";
+    case "REAUTH_REQUIRED":
+      return "sync_reauth_required";
+    case "NO_MAPPING":
+      return "sync_no_mapping";
+    case "SKIPPED_RUNNING":
+      return "sync_running";
+    case "NOT_CONFIGURED":
+      return "sync_not_configured";
+    case "IDENTITY_UNREADABLE":
+      return "sync_identity_unreadable";
+    case "DAILY_LIMIT":
+      return "sync_daily_limit";
+    case "REFRESH_COOLDOWN":
+      return "sync_refresh_cooldown";
+  }
+}
+
+/** Manual refresh. The service applies the cooldown and the daily provider cap. */
+export async function syncBankConnectionAction(formData: FormData): Promise<void> {
+  const user = await requireModule("budget", "write");
+  const connectionId = connectionIdSchema.safeParse(formData.get("connectionId"));
+
+  if (!connectionId.success) {
+    redirect(`${BANK_RETURN_PATH}?bank=sync_invalid`);
+  }
+
+  const result = await synchroniseBankConnection({
+    workspaceId: user.workspace.id,
+    connectionId: connectionId.data,
+    dependencies: { trigger: "manual", actorId: user.id },
+  });
+
+  revalidatePath(BANK_RETURN_PATH);
+  redirect(`${BANK_RETURN_PATH}?bank=${syncNoticeKey(result)}`);
 }

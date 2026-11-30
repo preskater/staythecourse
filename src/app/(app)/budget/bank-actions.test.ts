@@ -7,6 +7,7 @@ const disconnectBankConnectionMock = vi.fn();
 const searchBanksMock = vi.fn();
 const mapBankAccountMock = vi.fn();
 const unmapBankAccountMock = vi.fn();
+const synchroniseBankConnectionMock = vi.fn();
 const redirectMock = vi.fn();
 const revalidatePathMock = vi.fn();
 
@@ -23,6 +24,11 @@ vi.mock("@/modules/bank/connection-service", () => ({
   searchBanks: (...args: unknown[]) => searchBanksMock(...args),
   mapBankAccount: (...args: unknown[]) => mapBankAccountMock(...args),
   unmapBankAccount: (...args: unknown[]) => unmapBankAccountMock(...args),
+}));
+
+vi.mock("@/modules/bank/sync", () => ({
+  synchroniseBankConnection: (...args: unknown[]) =>
+    synchroniseBankConnectionMock(...args),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -42,6 +48,7 @@ const {
   reauthorizeBankConnectionAction,
   searchBanksAction,
   startBankConnectionAction,
+  syncBankConnectionAction,
   unmapBankAccountAction,
 } = await import("./bank-actions");
 
@@ -81,6 +88,11 @@ beforeEach(() => {
     .mockResolvedValue({ status: "ok", banks: [{ externalId: "280001", name: "Banque Fictive" }] });
   mapBankAccountMock.mockReset().mockResolvedValue({ status: "ok" });
   unmapBankAccountMock.mockReset().mockResolvedValue({ status: "ok" });
+  synchroniseBankConnectionMock.mockReset().mockResolvedValue({
+    status: "SYNCHRONISED",
+    counters: {},
+    lastSyncedAt: new Date(),
+  });
   redirectMock.mockReset();
   revalidatePathMock.mockReset();
 });
@@ -274,5 +286,74 @@ describe("unmapBankAccountAction", () => {
 
     expect(result.status).toBe("invalid");
     expect(unmapBankAccountMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("syncBankConnectionAction", () => {
+  it("runs a manual refresh and reports success", async () => {
+    await expect(
+      syncBankConnectionAction(form({ connectionId: "conn-1" })),
+    ).rejects.toThrow("redirect:/budget/bank?bank=sync_ok");
+
+    expect(synchroniseBankConnectionMock).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      connectionId: "conn-1",
+      dependencies: { trigger: "manual", actorId: "user-1" },
+    });
+    expect(revalidatePathMock).toHaveBeenCalledWith("/budget/bank");
+  });
+
+  it("distinguishes partial and failed outcomes", async () => {
+    synchroniseBankConnectionMock.mockResolvedValueOnce({
+      status: "PARTIAL",
+      code: "NETWORK",
+      counters: {},
+    });
+    await expect(
+      syncBankConnectionAction(form({ connectionId: "conn-1" })),
+    ).rejects.toThrow("redirect:/budget/bank?bank=sync_partial");
+
+    synchroniseBankConnectionMock.mockResolvedValueOnce({
+      status: "FAILED",
+      code: "UNAUTHORIZED",
+      counters: {},
+    });
+    await expect(
+      syncBankConnectionAction(form({ connectionId: "conn-1" })),
+    ).rejects.toThrow("redirect:/budget/bank?bank=sync_error");
+  });
+
+  it("maps the cooldown and daily limit skips", async () => {
+    synchroniseBankConnectionMock.mockResolvedValueOnce({
+      status: "SKIPPED",
+      reason: "REFRESH_COOLDOWN",
+    });
+    await expect(
+      syncBankConnectionAction(form({ connectionId: "conn-1" })),
+    ).rejects.toThrow("redirect:/budget/bank?bank=sync_refresh_cooldown");
+
+    synchroniseBankConnectionMock.mockResolvedValueOnce({
+      status: "SKIPPED",
+      reason: "DAILY_LIMIT",
+    });
+    await expect(
+      syncBankConnectionAction(form({ connectionId: "conn-1" })),
+    ).rejects.toThrow("redirect:/budget/bank?bank=sync_daily_limit");
+  });
+
+  it("refuses an empty connection identifier", async () => {
+    await expect(syncBankConnectionAction(form({}))).rejects.toThrow(
+      "redirect:/budget/bank?bank=sync_invalid",
+    );
+    expect(synchroniseBankConnectionMock).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing when the guard refuses the session", async () => {
+    requireModuleMock.mockRejectedValue(new Error("not-found"));
+
+    await expect(
+      syncBankConnectionAction(form({ connectionId: "conn-1" })),
+    ).rejects.toThrow("not-found");
+    expect(synchroniseBankConnectionMock).not.toHaveBeenCalled();
   });
 });
