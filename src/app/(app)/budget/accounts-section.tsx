@@ -136,6 +136,14 @@ export async function AccountsSection({
       <Card
         title={`Soldes et projection — fin ${monthLabel}`}
         description="Solde enregistré : somme signée des opérations du compte. Seuil de solde bas : montant à conserver, défini dans la gestion des comptes ; « Automatique » utilise un mois de dépenses suggéré par la simulation. Solde projeté : solde enregistré + échéances du mois affiché encore en attente de décision. Le salaire simulé non enregistré n'est attribué à aucun compte : il reste dans Prévisions."
+        actions={
+          <Link
+            href="/budget/bank"
+            className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+          >
+            Connexion bancaire
+          </Link>
+        }
       >
         {rows.length === 0 ? (
           <EmptyState

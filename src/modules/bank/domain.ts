@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ACCOUNT_TYPES, type AccountType } from "@/modules/budget/domain";
 
 /**
  * Bank synchronisation vocabulary and pure rules (M20-02).
@@ -28,8 +29,8 @@ export const BANK_AUTHORIZATION_TTL_MINUTES = 30;
 /** The callback is a small JSON notification; anything larger is refused. */
 export const BANK_CALLBACK_BODY_MAX_BYTES = 16 * 1024;
 
-/** Where the browser lands after the hosted form. M20-03 moves it to /budget/bank. */
-export const BANK_RETURN_PATH = "/budget";
+/** Where the browser lands after the hosted form and after bank actions. */
+export const BANK_RETURN_PATH = "/budget/bank";
 
 export const BANK_CALLBACK_STATUSES = [
   "COMPLETED",
@@ -139,3 +140,118 @@ export function authorizationUrls(
 
   return { callbackUrl: callback.toString(), returnUrl: returnUrl.toString() };
 }
+
+/* Connection display states (M20-03). */
+
+export const BANK_CONNECTION_DISPLAY_STATES = [
+  "NOT_CONFIGURED",
+  "NOT_CONNECTED",
+  "PENDING",
+  "CONNECTED_NEVER_SYNCED",
+  "SYNCED",
+  "REAUTH_REQUIRED",
+  "SYNC_ERROR",
+  "DISCONNECTED",
+] as const;
+
+export type BankConnectionDisplayState =
+  (typeof BANK_CONNECTION_DISPLAY_STATES)[number];
+
+/** French labels, exactly the states the page distinguishes. */
+export const BANK_CONNECTION_DISPLAY_LABELS: Record<
+  BankConnectionDisplayState,
+  string
+> = {
+  NOT_CONFIGURED: "Connexion bancaire non configurée",
+  NOT_CONNECTED: "Non connectée",
+  PENDING: "Autorisation en cours",
+  CONNECTED_NEVER_SYNCED: "Connectée, jamais synchronisée",
+  SYNCED: "Synchronisée",
+  REAUTH_REQUIRED: "Réautorisation requise",
+  SYNC_ERROR: "Échec de synchronisation",
+  DISCONNECTED: "Déconnectée",
+};
+
+/**
+ * The page's state: configuration first, then the absence of a connection, then the
+ * connection lifecycle. A CONNECTED connection is "never synchronised" until a first
+ * successful run — never "0 imported".
+ */
+export function bankConnectionDisplayState(input: {
+  configured: boolean;
+  status: BankConnectionStatus | null;
+  lastSyncedAt: Date | null;
+}): BankConnectionDisplayState {
+  if (!input.configured) {
+    return "NOT_CONFIGURED";
+  }
+
+  switch (input.status) {
+    case null:
+      return "NOT_CONNECTED";
+    case "PENDING":
+      return "PENDING";
+    case "CONNECTED":
+      return input.lastSyncedAt === null
+        ? "CONNECTED_NEVER_SYNCED"
+        : "SYNCED";
+    case "REAUTH_REQUIRED":
+      return "REAUTH_REQUIRED";
+    case "ERROR":
+      return "SYNC_ERROR";
+    case "DISCONNECTED":
+      return "DISCONNECTED";
+  }
+}
+
+/** Maps a finAPI account type (often human-readable, e.g. "Checking") to the suggestion. */
+export function suggestedAccountType(type: string | null): AccountType {
+  const normalized =
+    type?.trim().toUpperCase().replace(/[\s-]+/g, "_") ?? "";
+
+  switch (normalized) {
+    case "CHECKING":
+    case "CURRENT_ACCOUNT":
+      return "CHECKING";
+    case "SAVINGS":
+    case "SAVINGS_ACCOUNT":
+      return "SAVINGS";
+    case "CREDIT_CARD":
+    case "CREDITCARD":
+      return "CREDIT_CARD";
+    case "CASH":
+      return "CASH";
+    default:
+      return "OTHER";
+  }
+}
+
+/* Account mapping contract (M20-03). */
+
+const connectionIdField = z.string().trim().min(1).max(128);
+const externalAccountIdField = z.string().trim().min(1).max(64);
+
+export const bankAccountMappingSchema = z.discriminatedUnion("mode", [
+  z.object({
+    mode: z.literal("existing"),
+    connectionId: connectionIdField,
+    externalAccountId: externalAccountIdField,
+    accountId: z.string().trim().min(1, "Choisissez un compte.").max(128),
+  }),
+  z.object({
+    mode: z.literal("new"),
+    connectionId: connectionIdField,
+    externalAccountId: externalAccountIdField,
+    name: z
+      .string()
+      .trim()
+      .min(1, "Le nom du compte est requis.")
+      .max(120, "Le nom du compte est limité à 120 caractères."),
+    type: z.enum(ACCOUNT_TYPES),
+  }),
+]);
+
+export type BankAccountMappingInput = z.input<typeof bankAccountMappingSchema>;
+export type ValidatedBankAccountMapping = z.output<
+  typeof bankAccountMappingSchema
+>;

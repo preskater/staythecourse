@@ -4,6 +4,9 @@ const requireModuleMock = vi.fn();
 const startConnectionAuthorizationMock = vi.fn();
 const startReauthorizationMock = vi.fn();
 const disconnectBankConnectionMock = vi.fn();
+const searchBanksMock = vi.fn();
+const mapBankAccountMock = vi.fn();
+const unmapBankAccountMock = vi.fn();
 const redirectMock = vi.fn();
 const revalidatePathMock = vi.fn();
 
@@ -17,6 +20,9 @@ vi.mock("@/modules/bank/connection-service", () => ({
   startReauthorization: (...args: unknown[]) => startReauthorizationMock(...args),
   disconnectBankConnection: (...args: unknown[]) =>
     disconnectBankConnectionMock(...args),
+  searchBanks: (...args: unknown[]) => searchBanksMock(...args),
+  mapBankAccount: (...args: unknown[]) => mapBankAccountMock(...args),
+  unmapBankAccount: (...args: unknown[]) => unmapBankAccountMock(...args),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -32,8 +38,11 @@ vi.mock("next/cache", () => ({
 
 const {
   disconnectBankConnectionAction,
+  mapBankAccountAction,
   reauthorizeBankConnectionAction,
+  searchBanksAction,
   startBankConnectionAction,
+  unmapBankAccountAction,
 } = await import("./bank-actions");
 
 const user = {
@@ -67,6 +76,11 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ status: "ok", url: "https://webform-sandbox.finapi.test/wf/2" });
   disconnectBankConnectionMock.mockReset().mockResolvedValue({ status: "ok" });
+  searchBanksMock
+    .mockReset()
+    .mockResolvedValue({ status: "ok", banks: [{ externalId: "280001", name: "Banque Fictive" }] });
+  mapBankAccountMock.mockReset().mockResolvedValue({ status: "ok" });
+  unmapBankAccountMock.mockReset().mockResolvedValue({ status: "ok" });
   redirectMock.mockReset();
   revalidatePathMock.mockReset();
 });
@@ -88,7 +102,7 @@ describe("startBankConnectionAction", () => {
 
   it("refuses a missing bank identifier before any provider call", async () => {
     await expect(startBankConnectionAction(form({}))).rejects.toThrow(
-      "redirect:/budget?bank=invalid",
+      "redirect:/budget/bank?bank=invalid",
     );
 
     expect(startConnectionAuthorizationMock).not.toHaveBeenCalled();
@@ -102,7 +116,7 @@ describe("startBankConnectionAction", () => {
 
     await expect(
       startBankConnectionAction(form({ bankId: "280001" })),
-    ).rejects.toThrow("redirect:/budget?bank=error");
+    ).rejects.toThrow("redirect:/budget/bank?bank=error");
   });
 
   it("writes nothing when the guard refuses the session", async () => {
@@ -134,7 +148,7 @@ describe("reauthorizeBankConnectionAction", () => {
   it("refuses an empty connection identifier", async () => {
     await expect(
       reauthorizeBankConnectionAction(form({})),
-    ).rejects.toThrow("redirect:/budget?bank=invalid");
+    ).rejects.toThrow("redirect:/budget/bank?bank=invalid");
 
     expect(startReauthorizationMock).not.toHaveBeenCalled();
   });
@@ -144,14 +158,14 @@ describe("disconnectBankConnectionAction", () => {
   it("revokes, refreshes the page data and confirms", async () => {
     await expect(
       disconnectBankConnectionAction(form({ connectionId: "conn-1" })),
-    ).rejects.toThrow("redirect:/budget?bank=disconnected");
+    ).rejects.toThrow("redirect:/budget/bank?bank=disconnected");
 
     expect(disconnectBankConnectionMock).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       userId: "user-1",
       connectionId: "conn-1",
     });
-    expect(revalidatePathMock).toHaveBeenCalledWith("/budget");
+    expect(revalidatePathMock).toHaveBeenCalledWith("/budget/bank");
   });
 
   it("reports a failed revocation without exposing why", async () => {
@@ -162,6 +176,103 @@ describe("disconnectBankConnectionAction", () => {
 
     await expect(
       disconnectBankConnectionAction(form({ connectionId: "conn-1" })),
-    ).rejects.toThrow("redirect:/budget?bank=error");
+    ).rejects.toThrow("redirect:/budget/bank?bank=error");
+  });
+});
+
+describe("searchBanksAction", () => {
+  it("requires the budget read permission and returns safe bank options", async () => {
+    const result = await searchBanksAction("Banque");
+
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "read");
+    expect(searchBanksMock).toHaveBeenCalledWith("Banque");
+    expect(result).toEqual({
+      status: "ok",
+      banks: [{ externalId: "280001", name: "Banque Fictive" }],
+    });
+  });
+
+  it("refuses a too-short query before calling finAPI", async () => {
+    const result = await searchBanksAction("a");
+
+    expect(result.status).toBe("error");
+    expect(searchBanksMock).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing when the guard refuses the session", async () => {
+    requireModuleMock.mockRejectedValue(new Error("not-found"));
+
+    await expect(searchBanksAction("Banque")).rejects.toThrow("not-found");
+    expect(searchBanksMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("mapBankAccountAction", () => {
+  it("validates and scopes the mapping to the session workspace", async () => {
+    const values = {
+      mode: "existing" as const,
+      connectionId: "conn-1",
+      externalAccountId: "ext-1",
+      accountId: "acc-1",
+    };
+
+    const result = await mapBankAccountAction(values);
+
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write");
+    expect(mapBankAccountMock).toHaveBeenCalledWith({
+      ...values,
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+    expect(result).toEqual({ status: "ok" });
+    expect(revalidatePathMock).toHaveBeenCalledWith("/budget/bank");
+  });
+
+  it("returns field errors for an invalid body without calling the service", async () => {
+    const result = await mapBankAccountAction({
+      mode: "existing",
+      connectionId: "conn-1",
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(mapBankAccountMock).not.toHaveBeenCalled();
+  });
+
+  it("does not refresh when the mapping is refused", async () => {
+    mapBankAccountMock.mockResolvedValue({
+      status: "invalid",
+      message: "Devise différente.",
+      fieldErrors: { accountId: ["Devise différente."] },
+    });
+
+    await mapBankAccountAction({
+      mode: "existing",
+      connectionId: "conn-1",
+      externalAccountId: "ext-1",
+      accountId: "acc-1",
+    });
+
+    expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("unmapBankAccountAction", () => {
+  it("unmaps for the session workspace", async () => {
+    const result = await unmapBankAccountAction("link-1");
+
+    expect(unmapBankAccountMock).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      userId: "user-1",
+      linkId: "link-1",
+    });
+    expect(result).toEqual({ status: "ok" });
+    expect(revalidatePathMock).toHaveBeenCalledWith("/budget/bank");
+  });
+
+  it("refuses an empty link id", async () => {
+    const result = await unmapBankAccountAction("");
+
+    expect(result.status).toBe("invalid");
+    expect(unmapBankAccountMock).not.toHaveBeenCalled();
   });
 });

@@ -1,12 +1,11 @@
 # finAPI bank synchronisation — contract and lifecycle
 
-**Status: connection lifecycle implemented (M20-02), contract still to validate in the
-sandbox.** Sandbox client credentials were validated on 2026-11-25: `POST
-/api/v2/oauth/token` with `client_credentials` returns a bearer token with `scope=all`.
-Public documentation confirms that data endpoints use a **user token** and that Web
-Form 2.0 is served from `webform-sandbox.finapi.io` / `webform-live.finapi.io`. The
-contracted callback spelling and the trial's Web Form entitlement still have to be
-confirmed with finAPI onboarding.
+**Status: connection lifecycle and account mapping implemented (M20-02/M20-03).**
+Sandbox client credentials were validated on 2026-11-25 and the full hosted flow on
+2026-11-30: the connection finalised `CONNECTED` and an external account was mapped to a
+new internal account. The trial mandator is `UNLICENSED`; the callback-only mode below
+is what was validated. Transaction import (M20-04), the scheduler (M20-05) and the final
+hardening (M20-06) are not shipped yet.
 
 **Sandbox license finding (2026-11-30):** the trial mandator is `UNLICENSED` and
 finAPI answers `422 INVALID_REDIRECT_URL` when a `redirectUrl` is sent. The hosted form
@@ -15,8 +14,8 @@ license: the flow then finalises through the server callback only, and the owner
 to the application manually. Ask onboarding for a licensed flow before relying on the
 automatic browser return in production.
 
-Transaction import (M20-04), the mapping page (M20-03), the scheduler (M20-05) and the
-final hardening (M20-06) are not shipped yet.
+Transaction import (M20-04), the scheduler (M20-05) and the final hardening (M20-06)
+are not shipped yet.
 
 Scope: read-only account information (AIS). The application never receives bank
 credentials, TANs or SCA challenges, never initiates a payment, and never writes to the
@@ -89,11 +88,38 @@ bank.
 - `BankIdentity`: one per connection; encrypted username and password.
 - `BankAuthorizationState`: the single-use state, its hosted form id, action
   (`CONNECT`/`REAUTHORIZE`), expiry and `usedAt`.
+- `BankAccountLink`: one external account mapped to one internal account, with the
+  masked identifier and the currency. `accountId` is unique (one bank source per
+  internal account) and `(connectionId, externalAccountId)` is unique.
 - No transaction or account relation exists on these rows, so disconnecting or
-  dropping a connection can never delete ledger data.
+  dropping a connection can never delete ledger data. A link is deleted on unmap
+  without touching the internal account or its transactions.
 
-The migration is additive (`20261125120000_add_bank_connections`). Rollback drops the
-three tables and two enums and leaves every other table untouched.
+The migration is additive (`20261125120000_add_bank_connections` and
+`20261130120000_add_bank_account_links`). Rollback drops the four tables and two enums
+and leaves every other table untouched.
+
+## Account mapping (M20-03)
+
+`/budget/bank` lists each connection with one of the display states
+(`Connexion bancaire non configurée`, `Non connectée`, `Autorisation en cours`,
+`Connectée, jamais synchronisée`, `Synchronisée`, `Réautorisation requise`,
+`Échec de synchronisation`, `Déconnectée`). For a connected bank it reads the external
+accounts with the user token; the client masks the IBAN/account number to its last four
+characters before it leaves the server, and the full value is never stored.
+
+Mapping a `BankAccountLink` is a Server Action that re-reads the external account from
+finAPI, then:
+
+- links an existing internal account only if it belongs to the workspace, is not
+  archived and has the same currency — no conversion, ever;
+- or creates a new internal account in the external currency, with the owner-confirmed
+  name and the suggested type;
+- refuses a duplicate link (one bank source per internal account, one mapping per
+  external account).
+
+Unmapping deletes the link only. It never deletes the internal account or its
+transactions.
 
 ## Client boundaries (M20-01/M20-02)
 

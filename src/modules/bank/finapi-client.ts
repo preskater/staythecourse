@@ -76,6 +76,20 @@ export type FinApiBankList = {
   truncated: boolean;
 };
 
+/** One external bank account, already stripped of its full identifier. */
+export type FinApiAccount = {
+  externalId: string;
+  maskedIban: string;
+  currency: string;
+  type: string | null;
+};
+
+export type FinApiAccountList = {
+  accounts: FinApiAccount[];
+  pagesRead: number;
+  truncated: boolean;
+};
+
 /** A hosted Web Form 2.0 created for a connection import or update. */
 export type FinApiWebForm = {
   id: string;
@@ -102,8 +116,18 @@ export type ListBanksInput = {
   signal?: AbortSignal;
 };
 
+export type ListAccountsInput = {
+  userToken: string;
+  /** Restrict to the accounts of one finAPI bank connection. */
+  bankConnectionId?: string;
+  maxPages?: number;
+  pageSize?: number;
+  signal?: AbortSignal;
+};
+
 export type FinApiClient = {
   listBanks(input?: ListBanksInput): Promise<FinApiBankList>;
+  listAccounts(input: ListAccountsInput): Promise<FinApiAccountList>;
   getBank(bankId: string): Promise<FinApiBank>;
   /** Creates an application-managed finAPI user identity (client token). */
   createUser(input: { username: string; password: string; email?: string }): Promise<void>;
@@ -171,6 +195,25 @@ const bankSchema = z.object({
 const bankPageSchema = z.object({
   banks: z.array(bankSchema),
   paging: pagingSchema,
+});
+
+const accountSchema = z.object({
+  id: z.union([z.string(), z.number()]),
+  accountNumber: z.string().nullish(),
+  iban: z.string().nullish(),
+  accountName: z.string().nullish(),
+  /** Observed in the sandbox: "accountCurrency" / "accountType". */
+  accountCurrency: z.string().regex(/^[A-Za-z]{3}$/).nullish(),
+  accountType: z.string().nullish(),
+  /** Documented legacy names, kept as a fallback. */
+  currency: z.string().regex(/^[A-Za-z]{3}$/).nullish(),
+  type: z.string().nullish(),
+});
+
+const accountPageSchema = z.object({
+  accounts: z.array(accountSchema),
+  /** finAPI omits paging when it returns a bounded per-connection list. */
+  paging: pagingSchema.optional(),
 });
 
 const userTokenResponseSchema = z.object({
@@ -407,6 +450,53 @@ export function createFinApiClient(options: FinApiClientOptions): FinApiClient {
       return { banks, pagesRead, truncated };
     },
 
+    async listAccounts(input) {
+      const pageSize = input.pageSize ?? DEFAULT_PAGE_SIZE;
+      const maxPages = input.maxPages ?? DEFAULT_MAX_PAGES;
+
+      if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
+        throw new RangeError(`pageSize must be an integer between 1 and ${MAX_PAGE_SIZE}.`);
+      }
+      if (!Number.isInteger(maxPages) || maxPages < 1) {
+        throw new RangeError("maxPages must be a positive integer.");
+      }
+
+      const accounts: FinApiAccount[] = [];
+      let pagesRead = 0;
+      let truncated = false;
+
+      for (let page = 1; page <= maxPages; page += 1) {
+        const query = new URLSearchParams({
+          page: String(page),
+          perPage: String(pageSize),
+        });
+        if (input.bankConnectionId) {
+          query.set("bankConnectionId", input.bankConnectionId);
+        }
+
+        const payload = await requestJson(
+          config.baseUrl,
+          `/api/v2/accounts?${query.toString()}`,
+          accountPageSchema,
+          { method: "GET", signal: input.signal },
+          input.userToken,
+        );
+
+        pagesRead += 1;
+        accounts.push(...payload.accounts.map(normaliseAccount));
+
+        const pageCount = payload.paging?.pageCount ?? 1;
+        if (page >= pageCount || payload.accounts.length === 0) {
+          break;
+        }
+        if (page === maxPages) {
+          truncated = true;
+        }
+      }
+
+      return { accounts, pagesRead, truncated };
+    },
+
     async getBank(bankId) {
       const bank = await requestJson(
         config.baseUrl,
@@ -592,6 +682,29 @@ function normaliseBank(bank: z.infer<typeof bankSchema>): FinApiBank {
     bic: bank.bic ?? null,
     city: bank.city ?? null,
   };
+}
+
+function normaliseAccount(
+  account: z.infer<typeof accountSchema>,
+): FinApiAccount {
+  const currency = account.accountCurrency ?? account.currency ?? "";
+
+  return {
+    externalId: String(account.id),
+    maskedIban: maskAccountIdentifier(account.iban, account.accountNumber),
+    currency: currency.toUpperCase(),
+    type: account.accountType ?? account.type ?? null,
+  };
+}
+
+/** The full IBAN or account number never leaves the client. */
+function maskAccountIdentifier(
+  iban: string | null | undefined,
+  accountNumber: string | null | undefined,
+): string {
+  const value = (iban ?? accountNumber ?? "").replace(/\s+/g, "");
+
+  return value === "" ? "••••" : `•••• ${value.slice(-4)}`;
 }
 
 function normaliseWebForm(form: z.infer<typeof webFormSchema>): FinApiWebForm {

@@ -232,11 +232,14 @@ Working today:
   repository answers 304 and is not rewritten, and the page shows when each was
   checked versus changed. GitLab stays on project metadata, on purpose — pipelines
   included.
-- Bank connections (M20-02): read-only finAPI Access through a hosted Web Form 2.0.
-  Bank credentials and SCA never reach the application; an encrypted finAPI user
+- Bank connections (M20-02/M20-03): read-only finAPI Access through a hosted Web Form
+  2.0. Bank credentials and SCA never reach the application; an encrypted finAPI user
   identity and a single-use 30-minute state drive the lifecycle, with a
   server-to-server callback, a session-bound browser return, reauthorisation and
-  revocation. Transaction import and the `/budget/bank` mapping page are M20-03/M20-04.
+  revocation. The `/budget/bank` page shows the six connection states, the masked
+  external accounts and maps each one to an existing or newly created internal account
+  (one bank source per internal account, same currency, no conversion). Transaction
+  import is M20-04.
 - Global search (`/search`, with its field in the header of every page): one bounded  query across transactions, accounts, properties, projects, issues and milestones,
   grouped by type, with the `/` shortcut. Only the modules active in the workspace are
   searched, every read is owner-scoped, each type is limited to five rows (the page
@@ -254,9 +257,8 @@ Not implemented yet:
   categories all can).
 - A scheduler entry point for automatic synchronisation (the function exists and
   is idempotent; the trigger is not shipped).
-- Bank transaction import and the `/budget/bank` account-mapping page (M20-03/M20-04).
-  The connection lifecycle, reauthorisation and revocation exist, but a PENDING or
-  CONNECTED connection does not import anything yet.
+- Bank transaction import (M20-04). The `/budget/bank` page maps external accounts to
+  internal ones, but a mapped connection does not import anything yet.
 - Payments, accounting, tax advice — permanently out of scope (the CSV import stays
   manual for accounts the bank connector does not cover).
 - Document storage.

@@ -1,6 +1,7 @@
 import { decodeEncryptionKey, decryptSecret, encryptSecret } from "@/lib/crypto";
 import { getPrisma } from "@/lib/db";
 import { getServerEnv } from "@/lib/env";
+import type { AccountType } from "@/modules/budget/domain";
 import type {
   BankAuthorizationAction,
   BankConnectionStatus,
@@ -45,6 +46,22 @@ export type BankAuthorizationStateRecord = {
   expiresAt: Date;
   usedAt: Date | null;
   connection: BankConnectionWithIdentity;
+};
+
+export type BankAccountLinkRecord = {
+  id: string;
+  connectionId: string;
+  accountId: string;
+  externalAccountId: string;
+  maskedIban: string;
+  currency: string;
+  accountName: string;
+  accountCurrency: string;
+  accountArchived: boolean;
+};
+
+export type BankConnectionListItem = BankConnectionRecord & {
+  links: BankAccountLinkRecord[];
 };
 
 type ConnectionRow = {
@@ -336,4 +353,137 @@ function toState(row: StateRow): BankAuthorizationStateRecord {
     usedAt: row.usedAt,
     connection: toConnection(row.connection),
   };
+}
+
+/** The connection page: connections with their mapped accounts, no identity. */
+export async function listBankConnectionsWithLinks(
+  workspaceId: string,
+): Promise<BankConnectionListItem[]> {
+  const rows = await getPrisma().bankConnection.findMany({
+    where: { workspaceId },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      workspaceId: true,
+      externalConnectionId: true,
+      bankName: true,
+      status: true,
+      authorisationExpiresAt: true,
+      lastSyncedAt: true,
+      lastSyncError: true,
+      accountLinks: {
+        select: {
+          id: true,
+          connectionId: true,
+          accountId: true,
+          externalAccountId: true,
+          maskedIban: true,
+          currency: true,
+          account: {
+            select: { name: true, currency: true, archivedAt: true },
+          },
+        },
+      },
+    },
+  });
+
+  return rows.map(({ accountLinks, ...connection }) => ({
+    ...toConnection({ ...connection, identity: null } as ConnectionRow),
+    links: accountLinks.map((link) => ({
+      id: link.id,
+      connectionId: link.connectionId,
+      accountId: link.accountId,
+      externalAccountId: link.externalAccountId,
+      maskedIban: link.maskedIban,
+      currency: link.currency,
+      accountName: link.account.name,
+      accountCurrency: link.account.currency,
+      accountArchived: link.account.archivedAt !== null,
+    })),
+  }));
+}
+
+/** Internal account candidate for a mapping, workspace-scoped. */
+export async function findAccountForLink(
+  workspaceId: string,
+  accountId: string,
+): Promise<{
+  id: string;
+  name: string;
+  currency: string;
+  archivedAt: Date | null;
+} | null> {
+  const row = await getPrisma().account.findFirst({
+    where: { id: accountId, workspaceId },
+    select: { id: true, name: true, currency: true, archivedAt: true },
+  });
+
+  return row ?? null;
+}
+
+export async function createBankAccountLink(input: {
+  connectionId: string;
+  accountId: string;
+  externalAccountId: string;
+  maskedIban: string;
+  currency: string;
+}): Promise<{ id: string }> {
+  return getPrisma().bankAccountLink.create({
+    data: input,
+    select: { id: true },
+  });
+}
+
+/** Creates the internal account and its bank link in one transaction. */
+export async function createAccountWithLink(input: {
+  workspaceId: string;
+  name: string;
+  type: AccountType;
+  currency: string;
+  connectionId: string;
+  externalAccountId: string;
+  maskedIban: string;
+}): Promise<{ accountId: string; linkId: string }> {
+  return getPrisma().$transaction(async (tx) => {
+    const account = await tx.account.create({
+      data: {
+        workspaceId: input.workspaceId,
+        name: input.name,
+        type: input.type,
+        currency: input.currency,
+      },
+      select: { id: true },
+    });
+
+    const link = await tx.bankAccountLink.create({
+      data: {
+        connectionId: input.connectionId,
+        accountId: account.id,
+        externalAccountId: input.externalAccountId,
+        maskedIban: input.maskedIban,
+        currency: input.currency,
+      },
+      select: { id: true },
+    });
+
+    return { accountId: account.id, linkId: link.id };
+  });
+}
+
+/** A link only when its connection belongs to the workspace. */
+export async function findLinkForWorkspace(
+  workspaceId: string,
+  linkId: string,
+): Promise<{ id: string; connectionId: string; accountId: string } | null> {
+  const row = await getPrisma().bankAccountLink.findFirst({
+    where: { id: linkId, connection: { workspaceId } },
+    select: { id: true, connectionId: true, accountId: true },
+  });
+
+  return row ?? null;
+}
+
+/** Unmapping removes the link only; imported transactions stay on the account. */
+export async function deleteBankAccountLink(linkId: string): Promise<void> {
+  await getPrisma().bankAccountLink.delete({ where: { id: linkId } });
 }

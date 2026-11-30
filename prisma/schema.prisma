@@ -492,6 +492,7 @@ model Account {
   transactions     Transaction[]
   recurringEntries RecurringEntry[]
   goals            Goal[]
+  bankLink         BankAccountLink?
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
@@ -2160,13 +2161,38 @@ model BankConnection {
   createdAt              DateTime             @default(now()) @db.Timestamptz(3)
   updatedAt              DateTime             @updatedAt @db.Timestamptz(3)
 
-  workspace Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  identity  BankIdentity?
-  states    BankAuthorizationState[]
+  workspace    Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  identity     BankIdentity?
+  states       BankAuthorizationState[]
+  accountLinks BankAccountLink[]
 
   @@unique([workspaceId, externalConnectionId])
   @@index([workspaceId])
   @@index([workspaceId, status])
+}
+
+/// One external bank account mapped to one internal budget account (M20-03).
+///
+/// The full IBAN is never stored, only a masked display label. An internal account has
+/// at most one bank source, and an external account is mapped once per connection.
+/// Deleting the link (or the connection) never deletes an imported transaction: the
+/// ledger rows belong to the internal account, not to this row.
+model BankAccountLink {
+  id                String   @id @default(cuid())
+  connectionId      String
+  accountId         String
+  externalAccountId String
+  maskedIban        String
+  currency          String   @db.Char(3)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  connection BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  account    Account        @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalAccountId])
+  @@unique([accountId])
+  @@index([connectionId])
 }
 
 /// The application-managed finAPI user identity that authorises data reads for one

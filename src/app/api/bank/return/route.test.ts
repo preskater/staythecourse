@@ -67,20 +67,20 @@ describe("GET /api/bank/return", () => {
     });
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe(
-      "https://app.test/budget?bank=connected",
+      "https://app.test/budget/bank?bank=connected",
     );
   });
 
   it("refuses a missing, forged or replayed state", async () => {
     const invalid = await GET(request("bad"));
     expect(invalid.headers.get("location")).toBe(
-      "https://app.test/budget?bank=invalid",
+      "https://app.test/budget/bank?bank=invalid",
     );
 
     handleBankReturnMock.mockResolvedValue(null);
     const replayed = await GET(request(STATE));
     expect(replayed.headers.get("location")).toBe(
-      "https://app.test/budget?bank=invalid",
+      "https://app.test/budget/bank?bank=invalid",
     );
   });
 
@@ -92,7 +92,7 @@ describe("GET /api/bank/return", () => {
     const response = await GET(new Request(url));
 
     expect(response.headers.get("location")).toBe(
-      "https://app.test/budget?bank=connected",
+      "https://app.test/budget/bank?bank=connected",
     );
   });
 
@@ -103,7 +103,7 @@ describe("GET /api/bank/return", () => {
 
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe(
-      "https://app.test/budget?bank=invalid",
+      "https://app.test/budget/bank?bank=invalid",
     );
   });
 });

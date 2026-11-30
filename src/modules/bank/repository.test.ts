@@ -7,18 +7,29 @@ import { decryptSecret, encryptSecret } from "@/lib/crypto";
  */
 const connectionCreate = vi.fn();
 const connectionFindFirst = vi.fn();
+const connectionFindMany = vi.fn();
 const connectionUpdate = vi.fn();
 const identityDeleteMany = vi.fn();
 const stateCreate = vi.fn();
 const stateFindFirst = vi.fn();
 const stateUpdateMany = vi.fn();
 const stateFindUnique = vi.fn();
-const transaction = vi.fn(async (operations: unknown[]) => Promise.all(operations));
+const accountFindFirst = vi.fn();
+const accountCreate = vi.fn();
+const linkCreate = vi.fn();
+const linkFindFirst = vi.fn();
+const linkDelete = vi.fn();
+const transaction = vi.fn(async (argument: unknown) =>
+  typeof argument === "function"
+    ? (argument as (tx: unknown) => Promise<unknown>)(prisma)
+    : Promise.all(argument as unknown[]),
+);
 
 const prisma = {
   bankConnection: {
     create: (...args: unknown[]) => connectionCreate(...args),
     findFirst: (...args: unknown[]) => connectionFindFirst(...args),
+    findMany: (...args: unknown[]) => connectionFindMany(...args),
     update: (...args: unknown[]) => connectionUpdate(...args),
   },
   bankIdentity: {
@@ -30,7 +41,16 @@ const prisma = {
     updateMany: (...args: unknown[]) => stateUpdateMany(...args),
     findUnique: (...args: unknown[]) => stateFindUnique(...args),
   },
-  $transaction: (operations: unknown[]) => transaction(operations),
+  account: {
+    create: (...args: unknown[]) => accountCreate(...args),
+    findFirst: (...args: unknown[]) => accountFindFirst(...args),
+  },
+  bankAccountLink: {
+    create: (...args: unknown[]) => linkCreate(...args),
+    findFirst: (...args: unknown[]) => linkFindFirst(...args),
+    delete: (...args: unknown[]) => linkDelete(...args),
+  },
+  $transaction: (argument: unknown) => transaction(argument),
 };
 
 vi.mock("@/lib/db", () => ({ getPrisma: () => prisma }));
@@ -42,11 +62,17 @@ vi.mock("@/lib/env", () => ({
 
 const {
   claimAuthorizationState,
+  createAccountWithLink,
   createAuthorizationState,
+  createBankAccountLink,
   createPendingConnection,
+  deleteBankAccountLink,
   finaliseConnection,
+  findAccountForLink,
   findConnectionForWorkspace,
+  findLinkForWorkspace,
   findStateForCallback,
+  listBankConnectionsWithLinks,
   markConnectionDisconnected,
   markConnectionStatus,
 } = await import("./repository");
@@ -94,12 +120,18 @@ function stateRow(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   connectionCreate.mockReset().mockResolvedValue({ id: "conn-1" });
   connectionFindFirst.mockReset().mockResolvedValue(null);
+  connectionFindMany.mockReset().mockResolvedValue([]);
   connectionUpdate.mockReset().mockResolvedValue({ id: "conn-1" });
   identityDeleteMany.mockReset().mockResolvedValue({ count: 1 });
   stateCreate.mockReset().mockResolvedValue({ id: "state-1" });
   stateFindFirst.mockReset().mockResolvedValue(null);
   stateUpdateMany.mockReset().mockResolvedValue({ count: 1 });
   stateFindUnique.mockReset().mockResolvedValue(stateRow());
+  accountFindFirst.mockReset().mockResolvedValue(null);
+  accountCreate.mockReset().mockResolvedValue({ id: "acc-1" });
+  linkCreate.mockReset().mockResolvedValue({ id: "link-1" });
+  linkFindFirst.mockReset().mockResolvedValue(null);
+  linkDelete.mockReset().mockResolvedValue({ id: "link-1" });
   transaction.mockClear();
 });
 
@@ -308,5 +340,149 @@ describe("status changes", () => {
       where: { id: "conn-1" },
       data: { status: "DISCONNECTED", lastSyncError: null },
     });
+  });
+});
+
+describe("account links", () => {
+  it("lists the workspace connections with their links and no identity", async () => {
+    connectionFindMany.mockResolvedValue([
+      {
+        ...connectionRow({ externalConnectionId: "1234", status: "CONNECTED" }),
+        accountLinks: [
+          {
+            id: "link-1",
+            connectionId: "conn-1",
+            accountId: "acc-1",
+            externalAccountId: "9001",
+            maskedIban: "•••• 3000",
+            currency: "EUR",
+            account: {
+              name: "Compte courant",
+              currency: "EUR",
+              archivedAt: null,
+            },
+          },
+        ],
+      },
+    ]);
+
+    const result = await listBankConnectionsWithLinks("ws-1");
+
+    expect(connectionFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { workspaceId: "ws-1" } }),
+    );
+    expect(result[0].links).toEqual([
+      {
+        id: "link-1",
+        connectionId: "conn-1",
+        accountId: "acc-1",
+        externalAccountId: "9001",
+        maskedIban: "•••• 3000",
+        currency: "EUR",
+        accountName: "Compte courant",
+        accountCurrency: "EUR",
+        accountArchived: false,
+      },
+    ]);
+    // The secret is not part of the connection page read.
+    expect(JSON.stringify(result)).not.toContain("fictitious-password");
+  });
+
+  it("finds an internal account with the workspace scope", async () => {
+    accountFindFirst.mockResolvedValue({
+      id: "acc-1",
+      name: "Compte courant",
+      currency: "EUR",
+      archivedAt: null,
+    });
+
+    const account = await findAccountForLink("ws-1", "acc-1");
+
+    expect(accountFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "acc-1", workspaceId: "ws-1" },
+      }),
+    );
+    expect(account?.currency).toBe("EUR");
+  });
+
+  it("creates a link with the masked identifier and the server-side currency", async () => {
+    await createBankAccountLink({
+      connectionId: "conn-1",
+      accountId: "acc-1",
+      externalAccountId: "9001",
+      maskedIban: "•••• 3000",
+      currency: "EUR",
+    });
+
+    expect(linkCreate).toHaveBeenCalledWith({
+      data: {
+        connectionId: "conn-1",
+        accountId: "acc-1",
+        externalAccountId: "9001",
+        maskedIban: "•••• 3000",
+        currency: "EUR",
+      },
+      select: { id: true },
+    });
+  });
+
+  it("creates a new internal account and its link in one transaction", async () => {
+    const result = await createAccountWithLink({
+      workspaceId: "ws-1",
+      name: "Compte courant",
+      type: "CHECKING",
+      currency: "EUR",
+      connectionId: "conn-1",
+      externalAccountId: "9001",
+      maskedIban: "•••• 3000",
+    });
+
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(accountCreate).toHaveBeenCalledWith({
+      data: {
+        workspaceId: "ws-1",
+        name: "Compte courant",
+        type: "CHECKING",
+        currency: "EUR",
+      },
+      select: { id: true },
+    });
+    expect(linkCreate).toHaveBeenCalledWith({
+      data: {
+        connectionId: "conn-1",
+        accountId: "acc-1",
+        externalAccountId: "9001",
+        maskedIban: "•••• 3000",
+        currency: "EUR",
+      },
+      select: { id: true },
+    });
+    expect(result).toEqual({ accountId: "acc-1", linkId: "link-1" });
+  });
+
+  it("looks a link up through its connection's workspace", async () => {
+    linkFindFirst.mockResolvedValue({
+      id: "link-1",
+      connectionId: "conn-1",
+      accountId: "acc-1",
+    });
+
+    const link = await findLinkForWorkspace("ws-1", "link-1");
+
+    expect(linkFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "link-1", connection: { workspaceId: "ws-1" } },
+      }),
+    );
+    expect(link?.accountId).toBe("acc-1");
+  });
+
+  it("unmaps by deleting the link only", async () => {
+    await deleteBankAccountLink("link-1");
+
+    expect(linkDelete).toHaveBeenCalledWith({ where: { id: "link-1" } });
+    expect(accountCreate).not.toHaveBeenCalled();
+    expect(connectionUpdate).not.toHaveBeenCalled();
   });
 });

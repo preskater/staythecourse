@@ -56,6 +56,9 @@ export type ClientModules = {
   "src/app/(app)/alerts/rules-form.tsx": typeof import("@/app/(app)/alerts/rules-form");
   "src/app/(app)/budget/account-form.tsx": typeof import("@/app/(app)/budget/account-form");
   "src/app/(app)/budget/accounts-manager.tsx": typeof import("@/app/(app)/budget/accounts-manager");
+  "src/app/(app)/budget/bank/bank-account-mapping.tsx": typeof import("@/app/(app)/budget/bank/bank-account-mapping");
+  "src/app/(app)/budget/bank/bank-connect.tsx": typeof import("@/app/(app)/budget/bank/bank-connect");
+  "src/app/(app)/budget/bank/bank-unlink-button.tsx": typeof import("@/app/(app)/budget/bank/bank-unlink-button");
   "src/app/(app)/budget/budget-form.tsx": typeof import("@/app/(app)/budget/budget-form");
   "src/app/(app)/budget/categories-manager.tsx": typeof import("@/app/(app)/budget/categories-manager");
   "src/app/(app)/budget/category-form.tsx": typeof import("@/app/(app)/budget/category-form");

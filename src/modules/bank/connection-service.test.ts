@@ -19,6 +19,11 @@ const claimAuthorizationStateMock = vi.fn();
 const finaliseConnectionMock = vi.fn();
 const markConnectionStatusMock = vi.fn();
 const markConnectionDisconnectedMock = vi.fn();
+const findAccountForLinkMock = vi.fn();
+const createBankAccountLinkMock = vi.fn();
+const createAccountWithLinkMock = vi.fn();
+const findLinkForWorkspaceMock = vi.fn();
+const deleteBankAccountLinkMock = vi.fn();
 const recordAuditEventSafelyMock = vi.fn();
 
 vi.mock("./config", () => ({
@@ -42,6 +47,11 @@ vi.mock("./repository", () => ({
   finaliseConnection: (...args: unknown[]) => finaliseConnectionMock(...args),
   markConnectionStatus: (...args: unknown[]) => markConnectionStatusMock(...args),
   markConnectionDisconnected: (...args: unknown[]) => markConnectionDisconnectedMock(...args),
+  findAccountForLink: (...args: unknown[]) => findAccountForLinkMock(...args),
+  createBankAccountLink: (...args: unknown[]) => createBankAccountLinkMock(...args),
+  createAccountWithLink: (...args: unknown[]) => createAccountWithLinkMock(...args),
+  findLinkForWorkspace: (...args: unknown[]) => findLinkForWorkspaceMock(...args),
+  deleteBankAccountLink: (...args: unknown[]) => deleteBankAccountLinkMock(...args),
 }));
 
 vi.mock("@/modules/audit/repository", () => ({
@@ -52,8 +62,12 @@ const {
   disconnectBankConnection,
   handleBankCallback,
   handleBankReturn,
+  listExternalAccountsForConnection,
+  mapBankAccount,
+  searchBanks,
   startConnectionAuthorization,
   startReauthorization,
+  unmapBankAccount,
 } = await import("./connection-service");
 const { FinApiError } = await import("./finapi-client");
 
@@ -70,6 +84,7 @@ const CONFIG = {
 function fakeClient() {
   return {
     listBanks: vi.fn(),
+    listAccounts: vi.fn(),
     getBank: vi.fn(),
     createUser: vi.fn(),
     createUserToken: vi.fn(),
@@ -130,6 +145,13 @@ beforeEach(() => {
   finaliseConnectionMock.mockReset().mockResolvedValue(undefined);
   markConnectionStatusMock.mockReset().mockResolvedValue(undefined);
   markConnectionDisconnectedMock.mockReset().mockResolvedValue(undefined);
+  findAccountForLinkMock.mockReset().mockResolvedValue(null);
+  createBankAccountLinkMock.mockReset().mockResolvedValue({ id: "link-1" });
+  createAccountWithLinkMock
+    .mockReset()
+    .mockResolvedValue({ accountId: "acc-1", linkId: "link-1" });
+  findLinkForWorkspaceMock.mockReset().mockResolvedValue(null);
+  deleteBankAccountLinkMock.mockReset().mockResolvedValue(undefined);
   recordAuditEventSafelyMock.mockReset().mockResolvedValue(undefined);
 });
 
@@ -620,5 +642,357 @@ describe("disconnectBankConnection", () => {
       }),
     ).resolves.toMatchObject({ status: "error" });
     expect(markConnectionDisconnectedMock).not.toHaveBeenCalled();
+  });
+});
+
+function externalAccount(overrides: Record<string, unknown> = {}) {
+  return {
+    externalId: "9001",
+    maskedIban: "•••• 3000",
+    currency: "EUR",
+    type: "CHECKING",
+    ...overrides,
+  };
+}
+
+describe("listExternalAccountsForConnection", () => {
+  it("returns the accounts with a masked identifier and a suggested type", async () => {
+    findConnectionForWorkspaceMock.mockResolvedValue(
+      connection({ status: "CONNECTED" }),
+    );
+    client.createUserToken.mockResolvedValue("fictitious-user-token");
+    client.listAccounts.mockResolvedValue({
+      accounts: [externalAccount(), externalAccount({ externalId: "9002", type: "SAVINGS" })],
+      pagesRead: 1,
+      truncated: false,
+    });
+
+    const result = await listExternalAccountsForConnection({
+      workspaceId: "ws-1",
+      connectionId: "conn-1",
+    });
+
+    expect(client.listAccounts).toHaveBeenCalledWith({
+      userToken: "fictitious-user-token",
+      bankConnectionId: "1234",
+      pageSize: 100,
+      maxPages: 5,
+    });
+    expect(result).toEqual({
+      status: "ok",
+      accounts: [
+        {
+          externalId: "9001",
+          maskedIban: "•••• 3000",
+          currency: "EUR",
+          suggestedType: "CHECKING",
+        },
+        {
+          externalId: "9002",
+          maskedIban: "•••• 3000",
+          currency: "EUR",
+          suggestedType: "SAVINGS",
+        },
+      ],
+      truncated: false,
+    });
+  });
+
+  it("refuses a connection that is not connected or whose identity is unreadable", async () => {
+    findConnectionForWorkspaceMock.mockResolvedValue(
+      connection({ status: "REAUTH_REQUIRED" }),
+    );
+
+    await expect(
+      listExternalAccountsForConnection({
+        workspaceId: "ws-1",
+        connectionId: "conn-1",
+      }),
+    ).resolves.toEqual({ status: "error", code: "NOT_CONNECTED" });
+    expect(client.createUserToken).not.toHaveBeenCalled();
+
+    findConnectionForWorkspaceMock.mockResolvedValue(
+      connection({ status: "CONNECTED", identity: null }),
+    );
+
+    await expect(
+      listExternalAccountsForConnection({
+        workspaceId: "ws-1",
+        connectionId: "conn-1",
+      }),
+    ).resolves.toEqual({ status: "error", code: "IDENTITY_UNREADABLE" });
+  });
+
+  it("maps a provider failure to a safe code", async () => {
+    findConnectionForWorkspaceMock.mockResolvedValue(
+      connection({ status: "CONNECTED" }),
+    );
+    client.createUserToken.mockResolvedValue("fictitious-user-token");
+    client.listAccounts.mockRejectedValue(
+      new FinApiError("RATE_LIMITED", "quota"),
+    );
+
+    await expect(
+      listExternalAccountsForConnection({
+        workspaceId: "ws-1",
+        connectionId: "conn-1",
+      }),
+    ).resolves.toEqual({ status: "error", code: "RATE_LIMITED" });
+  });
+});
+
+describe("mapBankAccount", () => {
+  beforeEach(() => {
+    findConnectionForWorkspaceMock.mockResolvedValue(
+      connection({ status: "CONNECTED" }),
+    );
+    client.createUserToken.mockResolvedValue("fictitious-user-token");
+    client.listAccounts.mockResolvedValue({
+      accounts: [externalAccount()],
+      pagesRead: 1,
+      truncated: false,
+    });
+    findAccountForLinkMock.mockResolvedValue({
+      id: "acc-1",
+      name: "Compte courant",
+      currency: "EUR",
+      archivedAt: null,
+    });
+  });
+
+  it("links an existing account using the currency and mask read from finAPI", async () => {
+    const result = await mapBankAccount({
+      mode: "existing",
+      connectionId: "conn-1",
+      externalAccountId: "9001",
+      accountId: "acc-1",
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+
+    expect(result).toEqual({ status: "ok", message: "Compte bancaire lié." });
+    expect(createBankAccountLinkMock).toHaveBeenCalledWith({
+      connectionId: "conn-1",
+      accountId: "acc-1",
+      externalAccountId: "9001",
+      maskedIban: "•••• 3000",
+      currency: "EUR",
+    });
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "bank.link_account",
+        outcome: "SUCCESS",
+        metadata: { mode: "existing", status: "CONNECTED" },
+      }),
+    );
+  });
+
+  it("refuses a currency mismatch instead of converting", async () => {
+    findAccountForLinkMock.mockResolvedValue({
+      id: "acc-1",
+      name: "Compte en dollars",
+      currency: "USD",
+      archivedAt: null,
+    });
+
+    const result = await mapBankAccount({
+      mode: "existing",
+      connectionId: "conn-1",
+      externalAccountId: "9001",
+      accountId: "acc-1",
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+
+    expect(result).toMatchObject({
+      status: "invalid",
+      fieldErrors: { accountId: [expect.stringContaining("Aucune conversion")] },
+    });
+    expect(createBankAccountLinkMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "bank.link_account",
+        outcome: "REFUSED",
+        metadata: { mode: "existing", code: "CURRENCY_MISMATCH" },
+      }),
+    );
+  });
+
+  it("refuses an archived internal account", async () => {
+    findAccountForLinkMock.mockResolvedValue({
+      id: "acc-1",
+      name: "Ancien compte",
+      currency: "EUR",
+      archivedAt: new Date(),
+    });
+
+    const result = await mapBankAccount({
+      mode: "existing",
+      connectionId: "conn-1",
+      externalAccountId: "9001",
+      accountId: "acc-1",
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+
+    expect(result).toMatchObject({
+      status: "invalid",
+      fieldErrors: { accountId: [expect.stringContaining("archivé")] },
+    });
+    expect(createBankAccountLinkMock).not.toHaveBeenCalled();
+  });
+
+  it("creates a new account in the external account's currency", async () => {
+    const result = await mapBankAccount({
+      mode: "new",
+      connectionId: "conn-1",
+      externalAccountId: "9001",
+      name: "Compte courant",
+      type: "CHECKING",
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+
+    expect(result).toEqual({ status: "ok", message: "Compte bancaire lié." });
+    expect(createAccountWithLinkMock).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      name: "Compte courant",
+      type: "CHECKING",
+      currency: "EUR",
+      connectionId: "conn-1",
+      externalAccountId: "9001",
+      maskedIban: "•••• 3000",
+    });
+  });
+
+  it("refuses an external account id that finAPI did not return", async () => {
+    const result = await mapBankAccount({
+      mode: "existing",
+      connectionId: "conn-1",
+      externalAccountId: "unknown",
+      accountId: "acc-1",
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+
+    expect(result).toMatchObject({
+      status: "invalid",
+      fieldErrors: { externalAccountId: [expect.any(String)] },
+    });
+    expect(createBankAccountLinkMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a disconnected workspace connection before reading finAPI", async () => {
+    findConnectionForWorkspaceMock.mockResolvedValue(
+      connection({ status: "REAUTH_REQUIRED" }),
+    );
+
+    const result = await mapBankAccount({
+      mode: "existing",
+      connectionId: "conn-1",
+      externalAccountId: "9001",
+      accountId: "acc-1",
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+
+    expect(result).toMatchObject({ status: "invalid" });
+    expect(client.createUserToken).not.toHaveBeenCalled();
+    expect(createBankAccountLinkMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("unmapBankAccount", () => {
+  it("deletes the link only, keeping the account and its transactions", async () => {
+    findLinkForWorkspaceMock.mockResolvedValue({
+      id: "link-1",
+      connectionId: "conn-1",
+      accountId: "acc-1",
+    });
+
+    const result = await unmapBankAccount({
+      workspaceId: "ws-1",
+      userId: "user-1",
+      linkId: "link-1",
+    });
+
+    expect(result).toEqual({
+      status: "ok",
+      message: "Compte délié. Les opérations importées restent enregistrées.",
+    });
+    expect(deleteBankAccountLinkMock).toHaveBeenCalledWith("link-1");
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "bank.unlink_account",
+        outcome: "SUCCESS",
+        metadata: { status: "UNMAPPED" },
+      }),
+    );
+  });
+
+  it("refuses an unknown or cross-workspace link", async () => {
+    const result = await unmapBankAccount({
+      workspaceId: "ws-1",
+      userId: "user-1",
+      linkId: "link-other",
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(deleteBankAccountLinkMock).not.toHaveBeenCalled();
+  });
+
+  it("reports a write failure without deleting anything else", async () => {
+    findLinkForWorkspaceMock.mockResolvedValue({
+      id: "link-1",
+      connectionId: "conn-1",
+      accountId: "acc-1",
+    });
+    deleteBankAccountLinkMock.mockRejectedValue(new Error("database down"));
+
+    const result = await unmapBankAccount({
+      workspaceId: "ws-1",
+      userId: "user-1",
+      linkId: "link-1",
+    });
+
+    expect(result.status).toBe("error");
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "bank.unlink_account",
+        outcome: "FAILED",
+      }),
+    );
+  });
+});
+
+describe("searchBanks", () => {
+  it("returns only identifiers and names", async () => {
+    client.listBanks.mockResolvedValue({
+      banks: [
+        {
+          externalId: "280001",
+          name: "Banque Fictive",
+          bankCode: null,
+          bic: null,
+          city: null,
+        },
+      ],
+      pagesRead: 1,
+      truncated: false,
+    });
+
+    await expect(searchBanks("Banque")).resolves.toEqual({
+      status: "ok",
+      banks: [{ externalId: "280001", name: "Banque Fictive" }],
+    });
+  });
+
+  it("stays disabled when the configuration is absent", async () => {
+    getFinApiConfigMock.mockReturnValue(null);
+
+    await expect(searchBanks("Banque")).resolves.toMatchObject({
+      status: "error",
+    });
+    expect(client.listBanks).not.toHaveBeenCalled();
   });
 });

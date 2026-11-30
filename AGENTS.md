@@ -104,6 +104,7 @@ Read-only account information (AIS) only: no payment initiation, no standing ord
 
 - The owner authorises on finAPI's hosted Web Form. The application never receives bank credentials, TANs or SCA challenges, and never stores them.
 - Store only the external connection identifier, the bank display name, masked account identifiers, currency and the booking data actually displayed. No full IBAN, BIC, account-holder identity, statement, attachment or raw payload.
+- Account mapping is explicit and one-to-one: an internal account has at most one bank source, the currencies must match and are never converted, and unmapping removes the link only. A full IBAN is never stored or rendered, only the masked identifier.
 - The application-managed finAPI user identity is encrypted with `INTEGRATION_ENCRYPTION_KEY` and never returned to the browser, logged, audited or put in an error message.
 - An authorisation state is unguessable, single-use, short-lived, bound to the session, user, workspace and action, and persisted. The server callback has no browser session: validate the state and the hosted-form identifier, answer quickly and never import transactions inline. The browser return requires a session and redirects only to an allowlisted path, never a caller-supplied `returnTo`.
 - Disconnect revokes the connection at finAPI, clears the stored identity and preserves already imported transactions.

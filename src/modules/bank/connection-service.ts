@@ -1,15 +1,25 @@
 import { randomBytes } from "node:crypto";
+import {
+  isUniqueConstraintError,
+  rejectedResult,
+  unexpectedResult,
+  type ActionResult,
+} from "@/lib/actions";
+import { assertCurrency, type Currency } from "@/lib/money";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
+import type { AccountType } from "@/modules/budget/domain";
 import {
   BANK_AUTHORIZATION_TTL_MINUTES,
   BANK_CALLBACK_STATUSES,
   authorizationUrls,
   callbackOutcome,
   mapFinApiConnectionStatus,
+  suggestedAccountType,
   type BankAuthorizationAction,
   type BankCallbackOutcome,
   type BankCallbackPayload,
   type BankCallbackStatus,
+  type ValidatedBankAccountMapping,
 } from "./domain";
 import { getFinApiConfig, type FinApiConfig } from "./config";
 import {
@@ -19,10 +29,15 @@ import {
 } from "./finapi-client";
 import {
   claimAuthorizationState,
+  createAccountWithLink,
   createAuthorizationState,
+  createBankAccountLink,
   createPendingConnection,
+  deleteBankAccountLink,
   finaliseConnection,
+  findAccountForLink,
   findConnectionForWorkspace,
+  findLinkForWorkspace,
   findStateForCallback,
   markConnectionDisconnected,
   markConnectionStatus,
@@ -100,7 +115,13 @@ function actionFor(action: BankAuthorizationAction) {
 async function audit(
   workspaceId: string,
   actorId: string,
-  action: "bank.connect" | "bank.reauthorize" | "bank.disconnect" | "bank.access_refused",
+  action:
+    | "bank.connect"
+    | "bank.reauthorize"
+    | "bank.disconnect"
+    | "bank.access_refused"
+    | "bank.link_account"
+    | "bank.unlink_account",
   entityId: string | null,
   outcome: "SUCCESS" | "REFUSED" | "FAILED",
   metadata: Record<string, string | number | boolean> = {},
@@ -597,4 +618,347 @@ export async function disconnectBankConnection(input: {
   );
 
   return { status: "ok" };
+}
+
+export type BankSearchResult =
+  | { status: "ok"; banks: { externalId: string; name: string }[] }
+  | { status: "error"; message: string };
+
+/** Read-only bank search for the connection page; no credential leaves the server. */
+export async function searchBanks(query: string): Promise<BankSearchResult> {
+  const context = bankContext();
+  if (!context) {
+    return { status: "error", message: NOT_CONFIGURED };
+  }
+
+  try {
+    const result = await context.client.listBanks({
+      search: query,
+      pageSize: 20,
+      maxPages: 1,
+    });
+
+    return {
+      status: "ok",
+      banks: result.banks.map((bank) => ({
+        externalId: bank.externalId,
+        name: bank.name,
+      })),
+    };
+  } catch {
+    return {
+      status: "error",
+      message: "La recherche de banques a échoué. Réessayez dans un instant.",
+    };
+  }
+}
+
+export type ExternalBankAccount = {
+  externalId: string;
+  maskedIban: string;
+  currency: string;
+  suggestedType: AccountType;
+};
+
+export type ExternalAccountsResult =
+  | { status: "ok"; accounts: ExternalBankAccount[]; truncated: boolean }
+  | { status: "error"; code: string };
+
+/** Reads the external accounts of a connected bank, with a masked identifier only. */
+export async function listExternalAccountsForConnection(input: {
+  workspaceId: string;
+  connectionId: string;
+}): Promise<ExternalAccountsResult> {
+  const context = bankContext();
+  if (!context) {
+    return { status: "error", code: "NOT_CONFIGURED" };
+  }
+
+  const connection = await findConnectionForWorkspace(
+    input.workspaceId,
+    input.connectionId,
+  );
+
+  if (!connection) {
+    return { status: "error", code: "NOT_FOUND" };
+  }
+  if (connection.status !== "CONNECTED" || !connection.externalConnectionId) {
+    return { status: "error", code: "NOT_CONNECTED" };
+  }
+  if (!connection.identity) {
+    return { status: "error", code: "IDENTITY_UNREADABLE" };
+  }
+
+  try {
+    const userToken = await context.client.createUserToken(connection.identity);
+    const result = await context.client.listAccounts({
+      userToken,
+      bankConnectionId: connection.externalConnectionId,
+      pageSize: 100,
+      maxPages: 5,
+    });
+
+    return {
+      status: "ok",
+      accounts: result.accounts.map((account) => ({
+        externalId: account.externalId,
+        maskedIban: account.maskedIban,
+        currency: account.currency,
+        suggestedType: suggestedAccountType(account.type),
+      })),
+      truncated: result.truncated,
+    };
+  } catch (error) {
+    return { status: "error", code: errorCode(error) };
+  }
+}
+
+/**
+ * Maps one external account to an existing internal account, or creates one.
+ *
+ * The external account's currency and masked identifier are read from finAPI again, not
+ * taken from the browser. An archived internal account, a currency mismatch and a
+ * duplicate link are refused with a field error; nothing is converted.
+ */
+export async function mapBankAccount(
+  input: ValidatedBankAccountMapping & {
+    workspaceId: string;
+    userId: string;
+  },
+): Promise<ActionResult> {
+  const context = bankContext();
+  if (!context) {
+    return { status: "error", message: NOT_CONFIGURED };
+  }
+
+  const connection = await findConnectionForWorkspace(
+    input.workspaceId,
+    input.connectionId,
+  );
+
+  if (
+    !connection ||
+    connection.status !== "CONNECTED" ||
+    !connection.externalConnectionId ||
+    !connection.identity
+  ) {
+    await audit(
+      input.workspaceId,
+      input.userId,
+      "bank.link_account",
+      connection?.id ?? null,
+      "REFUSED",
+      { mode: input.mode, code: "NOT_CONNECTED" },
+    );
+    return rejectedResult(
+      "connectionId",
+      "Cette connexion bancaire n'est pas disponible. Réautorisez-la ou reconnectez-la.",
+    );
+  }
+
+  let externalAccount: Awaited<
+    ReturnType<FinApiClient["listAccounts"]>
+  >["accounts"][number] | undefined;
+
+  try {
+    const userToken = await context.client.createUserToken(connection.identity);
+    const result = await context.client.listAccounts({
+      userToken,
+      bankConnectionId: connection.externalConnectionId,
+      pageSize: 100,
+      maxPages: 5,
+    });
+    externalAccount = result.accounts.find(
+      (account) => account.externalId === input.externalAccountId,
+    );
+  } catch (error) {
+    const code = errorCode(error);
+    await audit(
+      input.workspaceId,
+      input.userId,
+      "bank.link_account",
+      connection.id,
+      "FAILED",
+      { mode: input.mode, code },
+    );
+    return {
+      status: "error",
+      message: "Les comptes bancaires n'ont pas pu être relus. Réessayez dans un instant.",
+    };
+  }
+
+  if (!externalAccount) {
+    await audit(
+      input.workspaceId,
+      input.userId,
+      "bank.link_account",
+      connection.id,
+      "REFUSED",
+      { mode: input.mode, code: "EXTERNAL_ACCOUNT_NOT_FOUND" },
+    );
+    return rejectedResult(
+      "externalAccountId",
+      "Compte bancaire introuvable : rechargez la page et réessayez.",
+    );
+  }
+
+  let currency: Currency;
+  try {
+    currency = assertCurrency(externalAccount.currency);
+  } catch {
+    await audit(
+      input.workspaceId,
+      input.userId,
+      "bank.link_account",
+      connection.id,
+      "REFUSED",
+      { mode: input.mode, code: "UNSUPPORTED_CURRENCY" },
+    );
+    return rejectedResult(
+      "externalAccountId",
+      "La devise de ce compte bancaire n'est pas prise en charge. Aucune conversion n'est faite.",
+    );
+  }
+
+  try {
+    if (input.mode === "existing") {
+      const account = await findAccountForLink(
+        input.workspaceId,
+        input.accountId,
+      );
+
+      if (!account) {
+        await audit(
+          input.workspaceId,
+          input.userId,
+          "bank.link_account",
+          connection.id,
+          "REFUSED",
+          { mode: "existing", code: "ACCOUNT_NOT_FOUND" },
+        );
+        return rejectedResult("accountId", "Compte introuvable.");
+      }
+
+      if (account.archivedAt !== null) {
+        await audit(
+          input.workspaceId,
+          input.userId,
+          "bank.link_account",
+          connection.id,
+          "REFUSED",
+          { mode: "existing", code: "ACCOUNT_ARCHIVED" },
+        );
+        return rejectedResult(
+          "accountId",
+          "Ce compte est archivé : restaurez-le avant de le lier.",
+        );
+      }
+
+      if (account.currency !== currency) {
+        await audit(
+          input.workspaceId,
+          input.userId,
+          "bank.link_account",
+          connection.id,
+          "REFUSED",
+          { mode: "existing", code: "CURRENCY_MISMATCH" },
+        );
+        return rejectedResult(
+          "accountId",
+          `La devise du compte (${account.currency}) ne correspond pas à celle du compte bancaire (${currency}). Aucune conversion n'est faite.`,
+        );
+      }
+
+      await createBankAccountLink({
+        connectionId: connection.id,
+        accountId: account.id,
+        externalAccountId: externalAccount.externalId,
+        maskedIban: externalAccount.maskedIban,
+        currency,
+      });
+    } else {
+      await createAccountWithLink({
+        workspaceId: input.workspaceId,
+        name: input.name,
+        type: input.type,
+        currency,
+        connectionId: connection.id,
+        externalAccountId: externalAccount.externalId,
+        maskedIban: externalAccount.maskedIban,
+      });
+    }
+  } catch (error) {
+    const duplicate = isUniqueConstraintError(error);
+    await audit(
+      input.workspaceId,
+      input.userId,
+      "bank.link_account",
+      connection.id,
+      "FAILED",
+      { mode: input.mode, code: duplicate ? "ALREADY_LINKED" : errorCode(error) },
+    );
+
+    if (duplicate) {
+      return input.mode === "existing"
+        ? rejectedResult(
+            "accountId",
+            "Ce compte est déjà lié à une source bancaire, ou ce compte bancaire est déjà lié.",
+          )
+        : rejectedResult("name", "Un compte de ce nom existe déjà.");
+    }
+
+    return unexpectedResult("mapBankAccount", error);
+  }
+
+  await audit(
+    input.workspaceId,
+    input.userId,
+    "bank.link_account",
+    connection.id,
+    "SUCCESS",
+    { mode: input.mode, status: "CONNECTED" },
+  );
+
+  return { status: "ok", message: "Compte bancaire lié." };
+}
+
+/** Removes the mapping only; imported transactions stay on the internal account. */
+export async function unmapBankAccount(input: {
+  workspaceId: string;
+  userId: string;
+  linkId: string;
+}): Promise<ActionResult> {
+  const link = await findLinkForWorkspace(input.workspaceId, input.linkId);
+
+  if (!link) {
+    return rejectedResult("linkId", "Lien introuvable.");
+  }
+
+  try {
+    await deleteBankAccountLink(link.id);
+  } catch (error) {
+    await audit(
+      input.workspaceId,
+      input.userId,
+      "bank.unlink_account",
+      link.connectionId,
+      "FAILED",
+      { code: errorCode(error) },
+    );
+    return unexpectedResult("unmapBankAccount", error);
+  }
+
+  await audit(
+    input.workspaceId,
+    input.userId,
+    "bank.unlink_account",
+    link.connectionId,
+    "SUCCESS",
+    { status: "UNMAPPED" },
+  );
+
+  return {
+    status: "ok",
+    message: "Compte délié. Les opérations importées restent enregistrées.",
+  };
 }

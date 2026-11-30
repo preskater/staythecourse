@@ -79,6 +79,8 @@ export const AUDIT_ACTIONS = [
   "bank.reauthorize",
   "bank.disconnect",
   "bank.access_refused",
+  "bank.link_account",
+  "bank.unlink_account",
   // Operator procedures, recorded by a server-side job rather than the browser.
   "backup.run",
   "restore.run",

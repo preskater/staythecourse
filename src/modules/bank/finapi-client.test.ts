@@ -474,6 +474,82 @@ describe("createFinApiClient — bank connection lifecycle", () => {
   });
 });
 
+describe("createFinApiClient — external accounts", () => {
+  it("reads the connection's accounts with the user token and masks the identifier", async () => {
+    const { finApi } = client([
+      (url, init) => {
+        expect(url).toBe(
+          `${CONFIG.baseUrl}/api/v2/accounts?page=1&perPage=100&bankConnectionId=1234`,
+        );
+        expect(new Headers(init?.headers).get("authorization")).toBe(
+          "Bearer fictitious-user-token",
+        );
+        return jsonResponse({
+          accounts: [
+            {
+              id: 9001,
+              iban: "DE89370400440532013000",
+              accountNumber: "0532013000",
+              accountName: "Account",
+              accountType: "Checking",
+              accountCurrency: "eur",
+              balance: 3270.82,
+            },
+          ],
+        });
+      },
+    ]);
+
+    const result = await finApi.listAccounts({
+      userToken: "fictitious-user-token",
+      bankConnectionId: "1234",
+    });
+
+    expect(result).toEqual({
+      accounts: [
+        {
+          externalId: "9001",
+          maskedIban: "•••• 3000",
+          currency: "EUR",
+          type: "Checking",
+        },
+      ],
+      pagesRead: 1,
+      truncated: false,
+    });
+    expect(JSON.stringify(result)).not.toContain("DE89370400440532013000");
+  });
+
+  it("paginates and reports truncation", async () => {
+    const { finApi } = client([
+      () =>
+        jsonResponse({
+          accounts: [
+            { id: 1, iban: "DE00000000000000000001", currency: "EUR" },
+          ],
+          paging: { page: 1, perPage: 100, pageCount: 3, totalCount: 3 },
+        }),
+      () =>
+        jsonResponse({
+          accounts: [
+            { id: 2, iban: "DE00000000000000000002", currency: "EUR" },
+          ],
+          paging: { page: 2, perPage: 100, pageCount: 3, totalCount: 3 },
+        }),
+    ]);
+
+    const result = await finApi.listAccounts({
+      userToken: "fictitious-user-token",
+      bankConnectionId: "1234",
+      maxPages: 2,
+    });
+
+    expect(result.accounts.map((account) => account.externalId)).toEqual(["1", "2"]);
+    expect(result.pagesRead).toBe(2);
+    expect(result.truncated).toBe(true);
+  });
+});
+
 describe("createFinApiClient — error mapping", () => {
   it("maps authentication, permission, not-found and reauthorisation answers", async () => {
     for (const [status, code] of [

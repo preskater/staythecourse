@@ -4,10 +4,9 @@ Read-only account information (AIS) through finAPI Access and hosted Web Form 2.
 The application never receives bank credentials, TANs or SCA challenges, and never
 writes to a bank.
 
-**Status:** the connection lifecycle exists (M20-02). Transaction import (M20-04), the
-account-mapping page (M20-03), the scheduler (M20-05) and the final hardening (M20-06)
-are not shipped yet. Do not present a PENDING or CONNECTED connection as importing
-anything.
+**Status:** the connection lifecycle (M20-02) and account mapping (M20-03) exist.
+Transaction import (M20-04), the scheduler (M20-05) and the final hardening (M20-06)
+are not shipped yet. Do not present a mapped connection as importing anything.
 
 ## Prerequisites
 
@@ -86,7 +85,28 @@ connection stays `PENDING` and the owner must start again (M20-03 will surface t
 second local connection. If the identity cannot be decrypted, the connection cannot be
 reauthorised: disconnect and connect the bank again.
 
-### 4. Disconnect
+### 4. Map accounts
+
+`/budget/bank` lists each connection with its state and, for a connected bank, the
+external accounts read with the user token. The full IBAN is masked to its last four
+characters before leaving the server; only the masked value is stored.
+
+Link an external account to an existing internal account or create one:
+
+- the internal account must belong to the workspace, be active and have the same
+  currency; a mismatch is refused, never converted;
+- a new account takes the external currency and the owner-confirmed name, with the
+  finAPI type as a suggestion;
+- one internal account has at most one bank source, and an external account is mapped
+  once per connection.
+
+Unmapping deletes the link only; the internal account and its imported transactions
+stay. The page distinguishes: « Connexion bancaire non configurée », « Non connectée »,
+« Autorisation en cours », « Connectée, jamais synchronisée », « Synchronisée »,
+« Réautorisation requise », « Échec de synchronisation », « Déconnectée ». A connected
+but never-synchronised bank is never shown as "0 imported".
+
+### 5. Disconnect
 
 `disconnectBankConnectionAction` revokes the connection at finAPI, deletes the stored
 identity and marks the row `DISCONNECTED`. Imported transactions are local records and
@@ -118,9 +138,11 @@ considered already revoked. As a last resort, revoke it in the finAPI dashboard.
   finAPI user may remain. Clean it in the finAPI dashboard.
 - A duplicate start for the same bank can leave a `PENDING`/`ERROR` row; the first
   completed connection wins and the duplicate is marked `DUPLICATE_CONNECTION`.
-- No transaction is imported and no account is mapped yet (M20-03, M20-04).
+- No transaction is imported yet (M20-04); mapping a connection does not move any data.
 - Nothing is scheduled (M20-05): reauthorisation and synchronisation are manual.
-- The connection page, the six display states and the mapping UI are M20-03.
+- Mapping a connection is manual and per account; an unmapped account imports nothing.
+- The connection page is `/budget/bank`; the six display states, masking and mapping are
+  M20-03.
 
 ## Verification
 
@@ -141,7 +163,9 @@ TAN `123456`) in callback-only mode:
 - finAPI sent `callbacks.finalised` as `COMPLETED_WITH_ERROR` while the form was still
   finalising; the callback re-read the form, which had become `COMPLETED` with
   `payload.bankConnectionId`, and the connection became `CONNECTED`;
-- the audit trail recorded `bank.connect` `SUCCESS` with status and phase only.
+- the audit trail recorded `bank.connect` `SUCCESS` with status and phase only;
+- the external account was read with a masked identifier (`•••• 4435`), then mapped to a
+  new internal account; `bank.link_account` recorded `SUCCESS` with mode and status only.
 
 Some sandbox banks are not usable for this flow: `GAD Test` (`10081`) rejects `demo`
 as an alias (`FGW 9800`). Use the documented test banks in the operator script instead.

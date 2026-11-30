@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  BANK_CONNECTION_DISPLAY_LABELS,
+  BANK_CONNECTION_DISPLAY_STATES,
   authorizationUrls,
+  bankAccountMappingSchema,
   bankCallbackPayloadSchema,
+  bankConnectionDisplayState,
   bankStateQuerySchema,
   callbackOutcome,
   mapFinApiConnectionStatus,
   safeBankErrorCode,
+  suggestedAccountType,
 } from "./domain";
 
 describe("mapFinApiConnectionStatus", () => {
@@ -95,5 +100,140 @@ describe("authorizationUrls", () => {
     expect(urls.returnUrl).toBe(
       "http://localhost:3000/api/bank/return?state=state-token",
     );
+  });
+});
+
+describe("bankConnectionDisplayState", () => {
+  const syncedAt = new Date("2026-11-30T10:00:00Z");
+
+  it("distinguishes configuration, absence and each lifecycle state", () => {
+    expect(
+      bankConnectionDisplayState({
+        configured: false,
+        status: null,
+        lastSyncedAt: null,
+      }),
+    ).toBe("NOT_CONFIGURED");
+
+    expect(
+      bankConnectionDisplayState({
+        configured: true,
+        status: null,
+        lastSyncedAt: null,
+      }),
+    ).toBe("NOT_CONNECTED");
+
+    expect(
+      bankConnectionDisplayState({
+        configured: true,
+        status: "PENDING",
+        lastSyncedAt: null,
+      }),
+    ).toBe("PENDING");
+
+    expect(
+      bankConnectionDisplayState({
+        configured: true,
+        status: "CONNECTED",
+        lastSyncedAt: null,
+      }),
+    ).toBe("CONNECTED_NEVER_SYNCED");
+
+    expect(
+      bankConnectionDisplayState({
+        configured: true,
+        status: "CONNECTED",
+        lastSyncedAt: syncedAt,
+      }),
+    ).toBe("SYNCED");
+
+    expect(
+      bankConnectionDisplayState({
+        configured: true,
+        status: "REAUTH_REQUIRED",
+        lastSyncedAt: null,
+      }),
+    ).toBe("REAUTH_REQUIRED");
+
+    expect(
+      bankConnectionDisplayState({
+        configured: true,
+        status: "ERROR",
+        lastSyncedAt: null,
+      }),
+    ).toBe("SYNC_ERROR");
+
+    expect(
+      bankConnectionDisplayState({
+        configured: true,
+        status: "DISCONNECTED",
+        lastSyncedAt: null,
+      }),
+    ).toBe("DISCONNECTED");
+  });
+
+  it("labels every state in French", () => {
+    for (const state of BANK_CONNECTION_DISPLAY_STATES) {
+      expect(BANK_CONNECTION_DISPLAY_LABELS[state]).toBeTruthy();
+    }
+  });
+});
+
+describe("suggestedAccountType", () => {
+  it.each([
+    ["CHECKING", "CHECKING"],
+    ["Checking", "CHECKING"],
+    ["Current Account", "CHECKING"],
+    ["SAVINGS", "SAVINGS"],
+    ["Credit Card", "CREDIT_CARD"],
+    ["CREDIT_CARD", "CREDIT_CARD"],
+    ["CASH", "CASH"],
+    ["LOAN", "OTHER"],
+    [null, "OTHER"],
+  ] as const)("maps %s to %s", (type, expected) => {
+    expect(suggestedAccountType(type)).toBe(expected);
+  });
+});
+
+describe("bankAccountMappingSchema", () => {
+  it("accepts an existing-account mapping and a new-account mapping", () => {
+    expect(
+      bankAccountMappingSchema.safeParse({
+        mode: "existing",
+        connectionId: "conn-1",
+        externalAccountId: "9001",
+        accountId: "acc-1",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      bankAccountMappingSchema.safeParse({
+        mode: "new",
+        connectionId: "conn-1",
+        externalAccountId: "9001",
+        name: "Compte courant",
+        type: "CHECKING",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("refuses an unknown mode or an empty name", () => {
+    expect(
+      bankAccountMappingSchema.safeParse({
+        mode: "later",
+        connectionId: "conn-1",
+        externalAccountId: "9001",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      bankAccountMappingSchema.safeParse({
+        mode: "new",
+        connectionId: "conn-1",
+        externalAccountId: "9001",
+        name: " ",
+        type: "CHECKING",
+      }).success,
+    ).toBe(false);
   });
 });
