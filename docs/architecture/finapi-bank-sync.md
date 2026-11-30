@@ -1,11 +1,12 @@
 # finAPI bank synchronisation — contract and lifecycle
 
-**Status: connection lifecycle and account mapping implemented (M20-02/M20-03).**
-Sandbox client credentials were validated on 2026-11-25 and the full hosted flow on
-2026-11-30: the connection finalised `CONNECTED` and an external account was mapped to a
-new internal account. The trial mandator is `UNLICENSED`; the callback-only mode below
-is what was validated. Transaction import (M20-04), the scheduler (M20-05) and the final
-hardening (M20-06) are not shipped yet.
+**Status: connection lifecycle, account mapping and idempotent import implemented
+(M20-02/M20-03/M20-04).** Sandbox client credentials were validated on 2026-11-25 and
+the full hosted flow on 2026-11-30: the connection finalised `CONNECTED`, an external
+account was mapped, and two consecutive imports created 1 188 rows then 0 duplicates.
+The trial mandator is `UNLICENSED`; the callback-only mode below is what was validated.
+The scheduler and manual synchronisation action (M20-05) and the final hardening
+(M20-06) are not shipped yet.
 
 **Sandbox license finding (2026-11-30):** the trial mandator is `UNLICENSED` and
 finAPI answers `422 INVALID_REDIRECT_URL` when a `redirectUrl` is sent. The hosted form
@@ -91,6 +92,10 @@ bank.
 - `BankAccountLink`: one external account mapped to one internal account, with the
   masked identifier and the currency. `accountId` is unique (one bank source per
   internal account) and `(connectionId, externalAccountId)` is unique.
+- `BankIgnoredTransaction`: the external reference of a locally deleted imported row,
+  unique per workspace. It is written in the same transaction as the deletion.
+- `BankConnection.lastRunCounters` and `syncStartedAt`: the counters of the last run and
+  the atomic per-connection run guard.
 - No transaction or account relation exists on these rows, so disconnecting or
   dropping a connection can never delete ledger data. A link is deleted on unmap
   without touching the internal account or its transactions.
@@ -120,6 +125,36 @@ finAPI, then:
 
 Unmapping deletes the link only. It never deletes the internal account or its
 transactions.
+
+## Synchronisation (M20-04)
+
+`src/modules/bank/sync.ts` implements one bounded run per connection:
+
+- only a `CONNECTED` connection with at least one mapped, active account is read;
+- booking date is `bankBookingDate`, falling back to `valueDate`; never `now()`;
+- only booked transactions are imported. Pending transactions are requested from
+  `/api/v2/pendingTransactions` and counted as `skippedPending`, never imported;
+- negative amounts become `EXPENSE`, positive amounts `INCOME`, zero is rejected;
+- the external reference is `finapi:{externalAccountId}:{transactionId}`; a reference
+  longer than `IMPORT_REF_MAX` is rejected, never truncated;
+- an existing reference is never updated. If its amount, date or label changed at the
+  bank, the run counts a discrepancy (`changed`) and leaves the local row alone;
+- the CSV duplicate identity (operation date + normalised label + amount) is checked
+  against the account. The scan is bounded; when the bound is hit the import still runs
+  with external references and the counters say `duplicateScanTruncated`;
+- a locally deleted imported row is in `BankIgnoredTransaction` and is skipped;
+- rows are inserted with `createMany` and `skipDuplicates`; a failed batch does not
+  roll back rows already imported for earlier accounts;
+- an atomic `syncStartedAt` claim makes a concurrent run return `SKIPPED_RUNNING`; a
+  claim older than 10 minutes can be taken over;
+- counters are persisted in `BankConnection.lastRunCounters`; `lastSyncedAt` advances
+  only when every mapped account succeeded. The first import requests everything finAPI
+  returns; later imports ask from `lastSyncedAt - 7 days` by import date.
+
+**Known limitation:** a transfer between two linked accounts arrives as two booked
+transactions and is imported as a separate income and expense. The monthly balance stays
+correct, but income/expense totals overstate transfer volume until the owner links the
+two rows manually.
 
 ## Client boundaries (M20-01/M20-02)
 
@@ -173,6 +208,10 @@ the failure is local instead of a finAPI `400 redirectUrl`.
 - An `UNLICENSED` mandator cannot use the browser redirect: with
   `FINAPI_WEB_FORM_REDIRECT=false`, the owner must return to the application manually
   after completing the hosted form; the server callback still finalises the connection.
+- No transaction is imported until a mapping exists and a run is triggered; scheduling
+  and the manual action are M20-05.
+- A transfer between two linked accounts imports as separate income and expense rows
+  (the monthly balance stays correct).
 - The 30-minute state TTL is shorter than some bank flows: a form completed later is
   ignored and the connection stays PENDING.
 - If the local write fails after the finAPI identity and form are created, an unused

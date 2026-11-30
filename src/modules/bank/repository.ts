@@ -2,9 +2,12 @@ import { decodeEncryptionKey, decryptSecret, encryptSecret } from "@/lib/crypto"
 import { getPrisma } from "@/lib/db";
 import { getServerEnv } from "@/lib/env";
 import type { AccountType } from "@/modules/budget/domain";
-import type {
-  BankAuthorizationAction,
-  BankConnectionStatus,
+import { IMPORT_SCAN_LIMIT } from "@/modules/budget/import";
+import {
+  BANK_SYNC_TAKEOVER_MINUTES,
+  type BankAuthorizationAction,
+  type BankConnectionStatus,
+  type BankSyncCounters,
 } from "./domain";
 
 /**
@@ -486,4 +489,212 @@ export async function findLinkForWorkspace(
 /** Unmapping removes the link only; imported transactions stay on the account. */
 export async function deleteBankAccountLink(linkId: string): Promise<void> {
   await getPrisma().bankAccountLink.delete({ where: { id: linkId } });
+}
+
+/* M20-04: synchronisation support. */
+
+export type BankSyncLink = {
+  id: string;
+  accountId: string;
+  externalAccountId: string;
+  maskedIban: string;
+  currency: string;
+  accountName: string;
+  accountCurrency: string;
+  accountArchivedAt: Date | null;
+};
+
+export type ExistingImportedTransaction = {
+  externalRef: string;
+  label: string;
+  amount: string;
+  operationDate: Date;
+};
+
+export type DuplicateCandidate = {
+  label: string;
+  amount: string;
+  operationDate: Date;
+};
+
+export type ImportedTransactionInput = {
+  workspaceId: string;
+  accountId: string;
+  type: "INCOME" | "EXPENSE";
+  label: string;
+  amount: string;
+  currency: string;
+  operationDate: Date;
+  externalRef: string;
+};
+
+export async function listBankLinksForSync(
+  connectionId: string,
+): Promise<BankSyncLink[]> {
+  const rows = await getPrisma().bankAccountLink.findMany({
+    where: { connectionId },
+    select: {
+      id: true,
+      accountId: true,
+      externalAccountId: true,
+      maskedIban: true,
+      currency: true,
+      account: {
+        select: { name: true, currency: true, archivedAt: true },
+      },
+    },
+  });
+
+  return rows.map((row) => ({
+    id: row.id,
+    accountId: row.accountId,
+    externalAccountId: row.externalAccountId,
+    maskedIban: row.maskedIban,
+    currency: row.currency,
+    accountName: row.account.name,
+    accountCurrency: row.account.currency,
+    accountArchivedAt: row.account.archivedAt,
+  }));
+}
+
+/**
+ * Atomic per-connection run claim. A crashed run older than the takeover window can be
+ * replaced; a live concurrent run makes the second attempt skip.
+ */
+export async function claimBankSync(
+  connectionId: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const staleBefore = new Date(
+    now.getTime() - BANK_SYNC_TAKEOVER_MINUTES * 60_000,
+  );
+
+  const claimed = await getPrisma().bankConnection.updateMany({
+    where: {
+      id: connectionId,
+      status: "CONNECTED",
+      OR: [
+        { syncStartedAt: null },
+        { syncStartedAt: { lt: staleBefore } },
+      ],
+    },
+    data: { syncStartedAt: now },
+  });
+
+  return claimed.count === 1;
+}
+
+export async function releaseBankSync(connectionId: string): Promise<void> {
+  await getPrisma().bankConnection.updateMany({
+    where: { id: connectionId },
+    data: { syncStartedAt: null },
+  });
+}
+
+export async function finishBankSync(input: {
+  connectionId: string;
+  lastSyncedAt?: Date;
+  lastSyncError: string | null;
+  counters: BankSyncCounters;
+}): Promise<void> {
+  await getPrisma().bankConnection.update({
+    where: { id: input.connectionId },
+    data: {
+      syncStartedAt: null,
+      lastSyncError: input.lastSyncError,
+      lastRunCounters: input.counters,
+      ...(input.lastSyncedAt === undefined
+        ? {}
+        : { lastSyncedAt: input.lastSyncedAt }),
+    },
+  });
+}
+
+export async function listIgnoredRefs(
+  workspaceId: string,
+  externalRefs: string[],
+): Promise<Set<string>> {
+  if (externalRefs.length === 0) {
+    return new Set();
+  }
+
+  const rows = await getPrisma().bankIgnoredTransaction.findMany({
+    where: { workspaceId, externalRef: { in: externalRefs } },
+    select: { externalRef: true },
+  });
+
+  return new Set(rows.map((row) => row.externalRef));
+}
+
+export async function listTransactionsByExternalRef(
+  accountId: string,
+  externalRefs: string[],
+): Promise<ExistingImportedTransaction[]> {
+  if (externalRefs.length === 0) {
+    return [];
+  }
+
+  const rows = await getPrisma().transaction.findMany({
+    where: { accountId, externalRef: { in: externalRefs } },
+    select: {
+      externalRef: true,
+      label: true,
+      amount: true,
+      operationDate: true,
+    },
+  });
+
+  return rows.flatMap((row) =>
+    row.externalRef === null
+      ? []
+      : [
+          {
+            externalRef: row.externalRef,
+            label: row.label,
+            amount: row.amount.toString(),
+            operationDate: row.operationDate,
+          },
+        ],
+  );
+}
+
+/** Existing rows in the window, for the date + normalised label + amount identity. */
+export async function listDuplicateCandidates(
+  accountId: string,
+  fromDate: Date,
+  toDate: Date,
+): Promise<{ candidates: DuplicateCandidate[]; truncated: boolean }> {
+  const rows = await getPrisma().transaction.findMany({
+    where: {
+      accountId,
+      operationDate: { gte: fromDate, lte: toDate },
+    },
+    select: { label: true, amount: true, operationDate: true },
+    take: IMPORT_SCAN_LIMIT + 1,
+  });
+
+  return {
+    candidates: rows.slice(0, IMPORT_SCAN_LIMIT).map((row) => ({
+      label: row.label,
+      amount: row.amount.toString(),
+      operationDate: row.operationDate,
+    })),
+    truncated: rows.length > IMPORT_SCAN_LIMIT,
+  };
+}
+
+/** Insert-only: existing rows are never updated, local edits are never overwritten. */
+export async function createImportedTransactions(
+  rows: ImportedTransactionInput[],
+): Promise<number> {
+  if (rows.length === 0) {
+    return 0;
+  }
+
+  const result = await getPrisma().transaction.createMany({
+    data: rows,
+    skipDuplicates: true,
+  });
+
+  return result.count;
 }

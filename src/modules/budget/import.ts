@@ -452,6 +452,11 @@ export function buildImportRows(input: {
   return { rows, dataLineCount, truncated, labelTruncatedCount };
 }
 
+/** Whitespace-collapsed label, the label part of the duplicate identity. */
+export function normaliseLabelForDuplicate(label: string): string {
+  return label.replace(/\s+/g, " ").trim();
+}
+
 /**
  * Identity used for duplicate detection: date + label (whitespace collapsed) + amount.
  * Returns null for a row holding errors — an unreadable row can never be a duplicate.
@@ -463,8 +468,7 @@ export function importRowKey(
     return null;
   }
 
-  const normalizedLabel = row.label.replace(/\s+/g, " ").trim();
-  return `${row.date}|${normalizedLabel}|${row.amount}`;
+  return `${row.date}|${normaliseLabelForDuplicate(row.label)}|${row.amount}`;
 }
 
 /** The `externalRef` of an imported row; the prefix keeps the internal namespace clear. */

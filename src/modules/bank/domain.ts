@@ -255,3 +255,21 @@ export type BankAccountMappingInput = z.input<typeof bankAccountMappingSchema>;
 export type ValidatedBankAccountMapping = z.output<
   typeof bankAccountMappingSchema
 >;
+
+/** Counters persisted on the connection after each run (M20-04). Counts only. */
+export type BankSyncCounters = {
+  fetched: number;
+  created: number;
+  skippedDuplicates: number;
+  skippedPending: number;
+  skippedIgnored: number;
+  rejected: number;
+  failed: number;
+  /** Same external reference, but the amount, date or label changed at the bank. */
+  changed: number;
+  /** The duplicate scan hit its bound; the import still ran with external references. */
+  duplicateScanTruncated: boolean;
+};
+
+/** A run older than this can be taken over (crashed process). */
+export const BANK_SYNC_TAKEOVER_MINUTES = 10;

@@ -550,6 +550,130 @@ describe("createFinApiClient — external accounts", () => {
   });
 });
 
+describe("createFinApiClient — transactions", () => {
+  it("reads booked transactions with bankView and keeps the amount text exact", async () => {
+    const { finApi } = client([
+      (url, init) => {
+        expect(url).toBe(
+          `${CONFIG.baseUrl}/api/v2/transactions?view=bankView&accountIds=9001&page=1&perPage=100&minImportDate=2026-11-13`,
+        );
+        expect(new Headers(init?.headers).get("authorization")).toBe(
+          "Bearer fictitious-user-token",
+        );
+        return jsonResponse({
+          transactions: [
+            {
+              id: 42,
+              accountId: 9001,
+              amount: "-12.50",
+              currency: "eur",
+              purpose: "Courses",
+              counterpartName: "Marchand",
+              bankBookingDate: "2026-11-20",
+              valueDate: "2026-11-19",
+              isAdjustingEntry: false,
+            },
+          ],
+          paging: { page: 1, perPage: 100, pageCount: 1, totalCount: 1 },
+        });
+      },
+    ]);
+
+    const result = await finApi.listTransactions({
+      userToken: "fictitious-user-token",
+      accountIds: ["9001"],
+      minImportDate: "2026-11-13",
+      pageSize: 100,
+    });
+
+    expect(result).toEqual({
+      transactions: [
+        {
+          externalId: "42",
+          accountId: "9001",
+          amount: "-12.50",
+          currency: "EUR",
+          purpose: "Courses",
+          counterpartName: "Marchand",
+          bankBookingDate: "2026-11-20",
+          valueDate: "2026-11-19",
+          isAdjustingEntry: false,
+        },
+      ],
+      pagesRead: 1,
+      truncated: false,
+    });
+  });
+
+  it("counts pending transactions from the pending endpoint", async () => {
+    const { finApi } = client([
+      (url) => {
+        expect(url).toBe(
+          `${CONFIG.baseUrl}/api/v2/pendingTransactions?accountIds=9001&page=1&perPage=100`,
+        );
+        return jsonResponse({
+          pendingTransactions: [{ id: 7, accountId: 9001 }],
+          paging: { page: 1, perPage: 100, pageCount: 1, totalCount: 1 },
+        });
+      },
+    ]);
+
+    const result = await finApi.listPendingTransactions({
+      userToken: "fictitious-user-token",
+      accountIds: ["9001"],
+      pageSize: 100,
+    });
+
+    expect(result).toEqual({
+      transactions: [{ externalId: "7", accountId: "9001" }],
+      pagesRead: 1,
+      truncated: false,
+    });
+  });
+
+  it("paginates booked transactions and reports truncation", async () => {
+    const { finApi } = client([
+      () =>
+        jsonResponse({
+          transactions: [
+            {
+              id: 1,
+              accountId: 9001,
+              amount: "10.00",
+              bankBookingDate: "2026-11-20",
+            },
+          ],
+          paging: { page: 1, perPage: 100, pageCount: 3, totalCount: 3 },
+        }),
+      () =>
+        jsonResponse({
+          transactions: [
+            {
+              id: 2,
+              accountId: 9001,
+              amount: "20.00",
+              bankBookingDate: "2026-11-21",
+            },
+          ],
+          paging: { page: 2, perPage: 100, pageCount: 3, totalCount: 3 },
+        }),
+    ]);
+
+    const result = await finApi.listTransactions({
+      userToken: "fictitious-user-token",
+      accountIds: ["9001"],
+      pageSize: 100,
+      maxPages: 2,
+    });
+
+    expect(result.transactions.map((transaction) => transaction.externalId)).toEqual([
+      "1",
+      "2",
+    ]);
+    expect(result.truncated).toBe(true);
+  });
+});
+
 describe("createFinApiClient — error mapping", () => {
   it("maps authentication, permission, not-found and reauthorisation answers", async () => {
     for (const [status, code] of [

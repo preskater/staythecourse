@@ -90,6 +90,36 @@ export type FinApiAccountList = {
   truncated: boolean;
 };
 
+/** A booked transaction, with its amount kept as an exact decimal string. */
+export type FinApiTransaction = {
+  externalId: string;
+  accountId: string;
+  amount: string;
+  currency: string | null;
+  purpose: string | null;
+  counterpartName: string | null;
+  bankBookingDate: string | null;
+  valueDate: string | null;
+  isAdjustingEntry: boolean;
+};
+
+export type FinApiTransactionList = {
+  transactions: FinApiTransaction[];
+  pagesRead: number;
+  truncated: boolean;
+};
+
+export type FinApiPendingTransaction = {
+  externalId: string;
+  accountId: string;
+};
+
+export type FinApiPendingList = {
+  transactions: FinApiPendingTransaction[];
+  pagesRead: number;
+  truncated: boolean;
+};
+
 /** A hosted Web Form 2.0 created for a connection import or update. */
 export type FinApiWebForm = {
   id: string;
@@ -125,9 +155,33 @@ export type ListAccountsInput = {
   signal?: AbortSignal;
 };
 
+export type ListTransactionsInput = {
+  userToken: string;
+  /** External finAPI account identifiers; never empty. */
+  accountIds: string[];
+  /** Calendar day for the incremental import window (YYYY-MM-DD). */
+  minImportDate?: string;
+  maxImportDate?: string;
+  maxPages?: number;
+  pageSize?: number;
+  signal?: AbortSignal;
+};
+
+export type ListPendingTransactionsInput = {
+  userToken: string;
+  accountIds: string[];
+  maxPages?: number;
+  pageSize?: number;
+  signal?: AbortSignal;
+};
+
 export type FinApiClient = {
   listBanks(input?: ListBanksInput): Promise<FinApiBankList>;
   listAccounts(input: ListAccountsInput): Promise<FinApiAccountList>;
+  listTransactions(input: ListTransactionsInput): Promise<FinApiTransactionList>;
+  listPendingTransactions(
+    input: ListPendingTransactionsInput,
+  ): Promise<FinApiPendingList>;
   getBank(bankId: string): Promise<FinApiBank>;
   /** Creates an application-managed finAPI user identity (client token). */
   createUser(input: { username: string; password: string; email?: string }): Promise<void>;
@@ -213,6 +267,33 @@ const accountSchema = z.object({
 const accountPageSchema = z.object({
   accounts: z.array(accountSchema),
   /** finAPI omits paging when it returns a bounded per-connection list. */
+  paging: pagingSchema.optional(),
+});
+
+const transactionSchema = z.object({
+  id: z.union([z.string(), z.number()]),
+  accountId: z.union([z.string(), z.number()]),
+  amount: z.union([z.number(), z.string()]),
+  currency: z.string().regex(/^[A-Za-z]{3}$/).nullish(),
+  purpose: z.string().nullish(),
+  counterpartName: z.string().nullish(),
+  bankBookingDate: z.string().nullish(),
+  valueDate: z.string().nullish(),
+  isAdjustingEntry: z.boolean().nullish(),
+});
+
+const transactionPageSchema = z.object({
+  transactions: z.array(transactionSchema),
+  paging: pagingSchema.optional(),
+});
+
+const pendingTransactionSchema = z.object({
+  id: z.union([z.string(), z.number()]),
+  accountId: z.union([z.string(), z.number()]),
+});
+
+const pendingPageSchema = z.object({
+  pendingTransactions: z.array(pendingTransactionSchema),
   paging: pagingSchema.optional(),
 });
 
@@ -497,6 +578,109 @@ export function createFinApiClient(options: FinApiClientOptions): FinApiClient {
       return { accounts, pagesRead, truncated };
     },
 
+    async listTransactions(input) {
+      if (input.accountIds.length === 0) {
+        throw new RangeError("accountIds must not be empty.");
+      }
+
+      const pageSize = input.pageSize ?? MAX_PAGE_SIZE;
+      const maxPages = input.maxPages ?? DEFAULT_MAX_PAGES;
+
+      if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
+        throw new RangeError(`pageSize must be an integer between 1 and ${MAX_PAGE_SIZE}.`);
+      }
+      if (!Number.isInteger(maxPages) || maxPages < 1) {
+        throw new RangeError("maxPages must be a positive integer.");
+      }
+
+      const transactions: FinApiTransaction[] = [];
+      let pagesRead = 0;
+      let truncated = false;
+
+      for (let page = 1; page <= maxPages; page += 1) {
+        const query = new URLSearchParams({
+          view: "bankView",
+          accountIds: input.accountIds.join(","),
+          page: String(page),
+          perPage: String(pageSize),
+        });
+        if (input.minImportDate) {
+          query.set("minImportDate", input.minImportDate);
+        }
+        if (input.maxImportDate) {
+          query.set("maxImportDate", input.maxImportDate);
+        }
+
+        const payload = await requestJson(
+          config.baseUrl,
+          `/api/v2/transactions?${query.toString()}`,
+          transactionPageSchema,
+          { method: "GET", signal: input.signal },
+          input.userToken,
+        );
+
+        pagesRead += 1;
+        transactions.push(...payload.transactions.map(normaliseTransaction));
+
+        const pageCount = payload.paging?.pageCount ?? 1;
+        if (page >= pageCount || payload.transactions.length === 0) {
+          break;
+        }
+        if (page === maxPages) {
+          truncated = true;
+        }
+      }
+
+      return { transactions, pagesRead, truncated };
+    },
+
+    async listPendingTransactions(input) {
+      if (input.accountIds.length === 0) {
+        throw new RangeError("accountIds must not be empty.");
+      }
+
+      const pageSize = input.pageSize ?? MAX_PAGE_SIZE;
+      const maxPages = input.maxPages ?? DEFAULT_MAX_PAGES;
+
+      const transactions: FinApiPendingTransaction[] = [];
+      let pagesRead = 0;
+      let truncated = false;
+
+      for (let page = 1; page <= maxPages; page += 1) {
+        const query = new URLSearchParams({
+          accountIds: input.accountIds.join(","),
+          page: String(page),
+          perPage: String(pageSize),
+        });
+
+        const payload = await requestJson(
+          config.baseUrl,
+          `/api/v2/pendingTransactions?${query.toString()}`,
+          pendingPageSchema,
+          { method: "GET", signal: input.signal },
+          input.userToken,
+        );
+
+        pagesRead += 1;
+        transactions.push(
+          ...payload.pendingTransactions.map((transaction) => ({
+            externalId: String(transaction.id),
+            accountId: String(transaction.accountId),
+          })),
+        );
+
+        const pageCount = payload.paging?.pageCount ?? 1;
+        if (page >= pageCount || payload.pendingTransactions.length === 0) {
+          break;
+        }
+        if (page === maxPages) {
+          truncated = true;
+        }
+      }
+
+      return { transactions, pagesRead, truncated };
+    },
+
     async getBank(bankId) {
       const bank = await requestJson(
         config.baseUrl,
@@ -694,6 +878,26 @@ function normaliseAccount(
     maskedIban: maskAccountIdentifier(account.iban, account.accountNumber),
     currency: currency.toUpperCase(),
     type: account.accountType ?? account.type ?? null,
+  };
+}
+
+function normaliseTransaction(
+  transaction: z.infer<typeof transactionSchema>,
+): FinApiTransaction {
+  return {
+    externalId: String(transaction.id),
+    accountId: String(transaction.accountId),
+    // Keep the decimal text: the service converts it with Decimal, never a float.
+    amount:
+      typeof transaction.amount === "string"
+        ? transaction.amount
+        : String(transaction.amount),
+    currency: transaction.currency?.toUpperCase() ?? null,
+    purpose: transaction.purpose ?? null,
+    counterpartName: transaction.counterpartName ?? null,
+    bankBookingDate: transaction.bankBookingDate ?? null,
+    valueDate: transaction.valueDate ?? null,
+    isAdjustingEntry: transaction.isAdjustingEntry === true,
   };
 }
 

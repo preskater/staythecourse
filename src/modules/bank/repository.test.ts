@@ -9,6 +9,7 @@ const connectionCreate = vi.fn();
 const connectionFindFirst = vi.fn();
 const connectionFindMany = vi.fn();
 const connectionUpdate = vi.fn();
+const connectionUpdateMany = vi.fn();
 const identityDeleteMany = vi.fn();
 const stateCreate = vi.fn();
 const stateFindFirst = vi.fn();
@@ -18,7 +19,12 @@ const accountFindFirst = vi.fn();
 const accountCreate = vi.fn();
 const linkCreate = vi.fn();
 const linkFindFirst = vi.fn();
+const linkFindMany = vi.fn();
 const linkDelete = vi.fn();
+const ignoredFindMany = vi.fn();
+const ignoredCreateMany = vi.fn();
+const transactionFindMany = vi.fn();
+const transactionCreateMany = vi.fn();
 const transaction = vi.fn(async (argument: unknown) =>
   typeof argument === "function"
     ? (argument as (tx: unknown) => Promise<unknown>)(prisma)
@@ -31,6 +37,7 @@ const prisma = {
     findFirst: (...args: unknown[]) => connectionFindFirst(...args),
     findMany: (...args: unknown[]) => connectionFindMany(...args),
     update: (...args: unknown[]) => connectionUpdate(...args),
+    updateMany: (...args: unknown[]) => connectionUpdateMany(...args),
   },
   bankIdentity: {
     deleteMany: (...args: unknown[]) => identityDeleteMany(...args),
@@ -48,7 +55,16 @@ const prisma = {
   bankAccountLink: {
     create: (...args: unknown[]) => linkCreate(...args),
     findFirst: (...args: unknown[]) => linkFindFirst(...args),
+    findMany: (...args: unknown[]) => linkFindMany(...args),
     delete: (...args: unknown[]) => linkDelete(...args),
+  },
+  bankIgnoredTransaction: {
+    findMany: (...args: unknown[]) => ignoredFindMany(...args),
+    createMany: (...args: unknown[]) => ignoredCreateMany(...args),
+  },
+  transaction: {
+    findMany: (...args: unknown[]) => transactionFindMany(...args),
+    createMany: (...args: unknown[]) => transactionCreateMany(...args),
   },
   $transaction: (argument: unknown) => transaction(argument),
 };
@@ -62,9 +78,11 @@ vi.mock("@/lib/env", () => ({
 
 const {
   claimAuthorizationState,
+  claimBankSync,
   createAccountWithLink,
   createAuthorizationState,
   createBankAccountLink,
+  createImportedTransactions,
   createPendingConnection,
   deleteBankAccountLink,
   finaliseConnection,
@@ -72,9 +90,15 @@ const {
   findConnectionForWorkspace,
   findLinkForWorkspace,
   findStateForCallback,
+  finishBankSync,
   listBankConnectionsWithLinks,
+  listBankLinksForSync,
+  listDuplicateCandidates,
+  listIgnoredRefs,
+  listTransactionsByExternalRef,
   markConnectionDisconnected,
   markConnectionStatus,
+  releaseBankSync,
 } = await import("./repository");
 
 const KEY = Buffer.alloc(32, 7);
@@ -131,7 +155,13 @@ beforeEach(() => {
   accountCreate.mockReset().mockResolvedValue({ id: "acc-1" });
   linkCreate.mockReset().mockResolvedValue({ id: "link-1" });
   linkFindFirst.mockReset().mockResolvedValue(null);
+  linkFindMany.mockReset().mockResolvedValue([]);
   linkDelete.mockReset().mockResolvedValue({ id: "link-1" });
+  connectionUpdateMany.mockReset().mockResolvedValue({ count: 1 });
+  ignoredFindMany.mockReset().mockResolvedValue([]);
+  ignoredCreateMany.mockReset().mockResolvedValue({ count: 0 });
+  transactionFindMany.mockReset().mockResolvedValue([]);
+  transactionCreateMany.mockReset().mockResolvedValue({ count: 0 });
   transaction.mockClear();
 });
 
@@ -484,5 +514,183 @@ describe("account links", () => {
     expect(linkDelete).toHaveBeenCalledWith({ where: { id: "link-1" } });
     expect(accountCreate).not.toHaveBeenCalled();
     expect(connectionUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("bank sync persistence", () => {
+  const counters = {
+    fetched: 3,
+    created: 1,
+    skippedDuplicates: 1,
+    skippedPending: 1,
+    skippedIgnored: 0,
+    rejected: 0,
+    failed: 0,
+    changed: 0,
+    duplicateScanTruncated: false,
+  };
+
+  it("claims a run atomically with a stale takeover window", async () => {
+    const now = new Date("2026-11-30T10:00:00Z");
+
+    await expect(claimBankSync("conn-1", now)).resolves.toBe(true);
+
+    const [call] = connectionUpdateMany.mock.calls[0] as [
+      { where: { OR: Array<Record<string, unknown>> }; data: unknown },
+    ];
+    expect(call.where).toMatchObject({ id: "conn-1", status: "CONNECTED" });
+    expect(call.where.OR[0]).toEqual({ syncStartedAt: null });
+    expect(call.where.OR[1]).toEqual({
+      syncStartedAt: { lt: new Date("2026-11-30T09:50:00Z") },
+    });
+    expect(call.data).toEqual({ syncStartedAt: now });
+  });
+
+  it("reports a lost claim without starting a run", async () => {
+    connectionUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(claimBankSync("conn-1")).resolves.toBe(false);
+    expect(connectionUpdate).not.toHaveBeenCalled();
+  });
+
+  it("finishes a run with its counters and clears the guard", async () => {
+    const lastSyncedAt = new Date("2026-11-30T10:00:00Z");
+
+    await finishBankSync({
+      connectionId: "conn-1",
+      lastSyncedAt,
+      lastSyncError: null,
+      counters,
+    });
+
+    expect(connectionUpdate).toHaveBeenCalledWith({
+      where: { id: "conn-1" },
+      data: {
+        syncStartedAt: null,
+        lastSyncError: null,
+        lastRunCounters: counters,
+        lastSyncedAt,
+      },
+    });
+  });
+
+  it("releases the guard without requiring a row", async () => {
+    await releaseBankSync("conn-1");
+
+    expect(connectionUpdateMany).toHaveBeenCalledWith({
+      where: { id: "conn-1" },
+      data: { syncStartedAt: null },
+    });
+  });
+
+  it("lists the mapped accounts with their internal state", async () => {
+    linkFindMany.mockResolvedValue([
+      {
+        id: "link-1",
+        accountId: "acc-1",
+        externalAccountId: "9001",
+        maskedIban: "•••• 3000",
+        currency: "EUR",
+        account: { name: "Compte courant", currency: "EUR", archivedAt: null },
+      },
+    ]);
+
+    await expect(listBankLinksForSync("conn-1")).resolves.toEqual([
+      {
+        id: "link-1",
+        accountId: "acc-1",
+        externalAccountId: "9001",
+        maskedIban: "•••• 3000",
+        currency: "EUR",
+        accountName: "Compte courant",
+        accountCurrency: "EUR",
+        accountArchivedAt: null,
+      },
+    ]);
+  });
+
+  it("reads tombstones as a set", async () => {
+    ignoredFindMany.mockResolvedValue([{ externalRef: "finapi:9001:42" }]);
+
+    await expect(
+      listIgnoredRefs("ws-1", ["finapi:9001:42", "finapi:9001:43"]),
+    ).resolves.toEqual(new Set(["finapi:9001:42"]));
+    expect(ignoredFindMany).toHaveBeenCalledWith({
+      where: { workspaceId: "ws-1", externalRef: { in: ["finapi:9001:42", "finapi:9001:43"] } },
+      select: { externalRef: true },
+    });
+  });
+
+  it("maps existing imported rows for the discrepancy check", async () => {
+    transactionFindMany.mockResolvedValue([
+      {
+        externalRef: "finapi:9001:42",
+        label: "Marchand — Courses",
+        amount: "-12.50",
+        operationDate: new Date("2026-11-20T00:00:00Z"),
+      },
+      { externalRef: null, label: "Manuel", amount: "5.00", operationDate: new Date() },
+    ]);
+
+    await expect(
+      listTransactionsByExternalRef("acc-1", ["finapi:9001:42"]),
+    ).resolves.toEqual([
+      {
+        externalRef: "finapi:9001:42",
+        label: "Marchand — Courses",
+        amount: "-12.50",
+        operationDate: new Date("2026-11-20T00:00:00Z"),
+      },
+    ]);
+  });
+
+  it("reads duplicate candidates for the date window", async () => {
+    transactionFindMany.mockResolvedValue([
+      {
+        label: "Marchand — Courses",
+        amount: "-12.50",
+        operationDate: new Date("2026-11-20T00:00:00Z"),
+      },
+    ]);
+
+    await expect(
+      listDuplicateCandidates(
+        "acc-1",
+        new Date("2026-11-01T00:00:00Z"),
+        new Date("2026-11-30T00:00:00Z"),
+      ),
+    ).resolves.toEqual({
+      candidates: [
+        {
+          label: "Marchand — Courses",
+          amount: "-12.50",
+          operationDate: new Date("2026-11-20T00:00:00Z"),
+        },
+      ],
+      truncated: false,
+    });
+  });
+
+  it("inserts imported rows with skipDuplicates", async () => {
+    transactionCreateMany.mockResolvedValue({ count: 1 });
+
+    const rows = [
+      {
+        workspaceId: "ws-1",
+        accountId: "acc-1",
+        type: "EXPENSE" as const,
+        label: "Marchand — Courses",
+        amount: "-12.50",
+        currency: "EUR",
+        operationDate: new Date("2026-11-20T00:00:00Z"),
+        externalRef: "finapi:9001:42",
+      },
+    ];
+
+    await expect(createImportedTransactions(rows)).resolves.toBe(1);
+    expect(transactionCreateMany).toHaveBeenCalledWith({
+      data: rows,
+      skipDuplicates: true,
+    });
   });
 });

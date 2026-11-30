@@ -4,9 +4,11 @@ Read-only account information (AIS) through finAPI Access and hosted Web Form 2.
 The application never receives bank credentials, TANs or SCA challenges, and never
 writes to a bank.
 
-**Status:** the connection lifecycle (M20-02) and account mapping (M20-03) exist.
-Transaction import (M20-04), the scheduler (M20-05) and the final hardening (M20-06)
-are not shipped yet. Do not present a mapped connection as importing anything.
+**Status:** the connection lifecycle (M20-02), account mapping (M20-03) and idempotent
+transaction import (M20-04) exist. The scheduler and manual synchronisation action
+(M20-05) and the final hardening (M20-06) are not shipped yet; the « Synchroniser »
+button on the page is disabled. A mapped connection can be synchronised by the
+server-side function until the action lands.
 
 ## Prerequisites
 
@@ -106,7 +108,31 @@ stay. The page distinguishes: « Connexion bancaire non configurée », « Non c
 « Réautorisation requise », « Échec de synchronisation », « Déconnectée ». A connected
 but never-synchronised bank is never shown as "0 imported".
 
-### 5. Disconnect
+### 5. Synchronise
+
+The import is insert-only and bounded:
+
+- only booked transactions are imported; pending ones are counted as `skippedPending`;
+- the booking date is the operation date, never the run date;
+- an external reference already present is never updated; a changed amount, date or
+  label is counted as a discrepancy (`changed`) and the local row stays as it is;
+- a manual or CSV row with the same operation date, normalised label and amount is
+  skipped (the CSV duplicate identity, bounded by `IMPORT_SCAN_LIMIT`);
+- a locally deleted imported row is remembered in `BankIgnoredTransaction` and never
+  re-imported;
+- a concurrent run on the same connection returns `SKIPPED_RUNNING`; a crashed run can
+  be taken over after 10 minutes;
+- counters (`fetched`, `created`, `skippedDuplicates`, `skippedPending`,
+  `skippedIgnored`, `rejected`, `failed`, `changed`, `duplicateScanTruncated`) are stored
+  on the connection in `lastRunCounters`, never a label or an amount;
+- `lastSyncedAt` advances only when every mapped account succeeded. The next run asks
+  from `lastSyncedAt - 7 days` by import date.
+
+Known limitation: a transfer between two linked accounts arrives as two booked rows and
+is counted as an income and an expense. The monthly balance stays correct, but
+income/expense totals overstate transfer volume until the two rows are linked manually.
+
+### 6. Disconnect
 
 `disconnectBankConnectionAction` revokes the connection at finAPI, deletes the stored
 identity and marks the row `DISCONNECTED`. Imported transactions are local records and
@@ -138,11 +164,12 @@ considered already revoked. As a last resort, revoke it in the finAPI dashboard.
   finAPI user may remain. Clean it in the finAPI dashboard.
 - A duplicate start for the same bank can leave a `PENDING`/`ERROR` row; the first
   completed connection wins and the duplicate is marked `DUPLICATE_CONNECTION`.
-- No transaction is imported yet (M20-04); mapping a connection does not move any data.
-- Nothing is scheduled (M20-05): reauthorisation and synchronisation are manual.
+- No scheduler or manual « Synchroniser » action yet (M20-05); the import function is
+  server-side only for now.
+- A transfer between two linked accounts imports as separate income and expense rows.
 - Mapping a connection is manual and per account; an unmapped account imports nothing.
-- The connection page is `/budget/bank`; the six display states, masking and mapping are
-  M20-03.
+- The connection page is `/budget/bank`; the display states, masking and mapping are
+  M20-03, the import algorithm is M20-04.
 
 ## Verification
 
@@ -165,7 +192,10 @@ TAN `123456`) in callback-only mode:
   `payload.bankConnectionId`, and the connection became `CONNECTED`;
 - the audit trail recorded `bank.connect` `SUCCESS` with status and phase only;
 - the external account was read with a masked identifier (`•••• 4435`), then mapped to a
-  new internal account; `bank.link_account` recorded `SUCCESS` with mode and status only.
+  new internal account; `bank.link_account` recorded `SUCCESS` with mode and status only;
+- two consecutive imports created 1 188 booked sandbox rows and then 0, with the second
+  run counting the same 1 188 as duplicates; `lastSyncedAt` advanced and
+  `lastRunCounters` was persisted.
 
 Some sandbox banks are not usable for this flow: `GAD Test` (`10081`) rejects `demo`
 as an alias (`FGW 9800`). Use the documented test banks in the operator script instead.

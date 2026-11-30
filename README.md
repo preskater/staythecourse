@@ -238,8 +238,11 @@ Working today:
   server-to-server callback, a session-bound browser return, reauthorisation and
   revocation. The `/budget/bank` page shows the six connection states, the masked
   external accounts and maps each one to an existing or newly created internal account
-  (one bank source per internal account, same currency, no conversion). Transaction
-  import is M20-04.
+  (one bank source per internal account, same currency, no conversion). Import is
+  idempotent and insert-only: booked transactions only, external reference plus the
+  CSV duplicate identity (date, normalised label, amount), tombstones for locally
+  deleted rows, a per-connection run lock and persisted counters. Pending
+  transactions are counted but never imported. The scheduler is M20-05.
 - Global search (`/search`, with its field in the header of every page): one bounded  query across transactions, accounts, properties, projects, issues and milestones,
   grouped by type, with the `/` shortcut. Only the modules active in the workspace are
   searched, every read is owner-scoped, each type is limited to five rows (the page
@@ -257,8 +260,8 @@ Not implemented yet:
   categories all can).
 - A scheduler entry point for automatic synchronisation (the function exists and
   is idempotent; the trigger is not shipped).
-- Bank transaction import (M20-04). The `/budget/bank` page maps external accounts to
-  internal ones, but a mapped connection does not import anything yet.
+- Bank synchronisation is not scheduled, and the « Synchroniser » action on
+  `/budget/bank` is disabled until M20-05; the import algorithm itself is implemented.
 - Payments, accounting, tax advice — permanently out of scope (the CSV import stays
   manual for accounts the bank connector does not cover).
 - Document storage.
