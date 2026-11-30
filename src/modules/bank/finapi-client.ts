@@ -114,14 +114,15 @@ export type FinApiClient = {
     bankId: string;
     bankConnectionName?: string;
     callbackUrl: string;
-    redirectUrl: string;
+    /** Omitted when the mandator license refuses a redirect (FINAPI_WEB_FORM_REDIRECT=false). */
+    redirectUrl?: string;
     maxDaysForDownload?: number;
   }): Promise<FinApiWebForm>;
   createBankConnectionUpdateWebForm(input: {
     userToken: string;
     bankConnectionId: string;
     callbackUrl: string;
-    redirectUrl: string;
+    redirectUrl?: string;
   }): Promise<FinApiWebForm>;
   getWebForm(input: { userToken: string; webFormId: string }): Promise<FinApiWebForm>;
   getBankConnection(input: {
@@ -185,6 +186,12 @@ const webFormSchema = z.object({
   status: z.string().min(1),
   expiresAt: z.string().nullish(),
   bankConnectionId: z.union([z.string(), z.number()]).nullish(),
+  /** A completed import form carries the new connection id here. */
+  payload: z
+    .object({
+      bankConnectionId: z.union([z.string(), z.number()]).nullish(),
+    })
+    .nullish(),
 });
 
 const bankConnectionSchema = z.object({
@@ -460,9 +467,11 @@ export function createFinApiClient(options: FinApiClientOptions): FinApiClient {
       const body: Record<string, unknown> = {
         bank: { id: bankIdValue(input.bankId) },
         callbacks: { finalised: absoluteHttpUrl(input.callbackUrl) },
-        redirectUrl: absoluteHttpUrl(input.redirectUrl),
       };
 
+      if (input.redirectUrl) {
+        body.redirectUrl = absoluteHttpUrl(input.redirectUrl);
+      }
       if (input.bankConnectionName) {
         body.bankConnectionName = input.bankConnectionName;
       }
@@ -496,7 +505,9 @@ export function createFinApiClient(options: FinApiClientOptions): FinApiClient {
           body: JSON.stringify({
             bankConnectionId: bankIdValue(input.bankConnectionId),
             callbacks: { finalised: absoluteHttpUrl(input.callbackUrl) },
-            redirectUrl: absoluteHttpUrl(input.redirectUrl),
+            ...(input.redirectUrl
+              ? { redirectUrl: absoluteHttpUrl(input.redirectUrl) }
+              : {}),
           }),
         },
         input.userToken,
@@ -584,15 +595,16 @@ function normaliseBank(bank: z.infer<typeof bankSchema>): FinApiBank {
 }
 
 function normaliseWebForm(form: z.infer<typeof webFormSchema>): FinApiWebForm {
+  const bankConnectionId =
+    form.bankConnectionId ?? form.payload?.bankConnectionId ?? null;
+
   return {
     id: form.id,
     url: absoluteHttpUrl(form.url),
     status: form.status,
     expiresAt: parseOptionalInstant(form.expiresAt),
     bankConnectionId:
-      form.bankConnectionId === null || form.bankConnectionId === undefined
-        ? null
-        : String(form.bankConnectionId),
+      bankConnectionId === null ? null : String(bankConnectionId),
   };
 }
 

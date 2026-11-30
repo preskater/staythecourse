@@ -38,7 +38,21 @@ describe("readFinApiConfig", () => {
       webFormBaseUrl: "https://webform-sandbox.finapi.io",
       redirectUrl: "https://dashboard.example.test/api/bank/callback",
       appBaseUrl: "https://dashboard.example.test",
+      webFormRedirect: true,
     });
+  });
+
+  it("disables the hosted redirect when the license refuses it", () => {
+    expect(
+      readFinApiConfig({ ...VALID, FINAPI_WEB_FORM_REDIRECT: "false" })
+        ?.webFormRedirect,
+    ).toBe(false);
+  });
+
+  it("refuses an invalid redirect flag", () => {
+    expect(() =>
+      readFinApiConfig({ ...VALID, FINAPI_WEB_FORM_REDIRECT: "no" }),
+    ).toThrow(/FINAPI_WEB_FORM_REDIRECT must be true or false/);
   });
 
   it("derives the production hosted form origin", () => {
@@ -74,6 +88,22 @@ describe("readFinApiConfig", () => {
     delete withoutAuthUrl.AUTH_URL;
 
     expect(() => readFinApiConfig(withoutAuthUrl)).toThrow(/AUTH_URL is required/);
+  });
+
+  it("requires AUTH_URL to be HTTPS when the hosted form redirects", () => {
+    expect(() =>
+      readFinApiConfig({ ...VALID, AUTH_URL: "http://localhost:3000" }),
+    ).toThrow(/AUTH_URL must use HTTPS/);
+  });
+
+  it("allows an HTTP AUTH_URL in callback-only mode", () => {
+    const config = readFinApiConfig({
+      ...VALID,
+      AUTH_URL: "http://localhost:3000",
+      FINAPI_WEB_FORM_REDIRECT: "false",
+    });
+
+    expect(config?.appBaseUrl).toBe("http://localhost:3000");
   });
 
   it("keeps an explicit base path prefix", () => {

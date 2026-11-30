@@ -64,6 +64,7 @@ const CONFIG = {
   webFormBaseUrl: "https://webform-sandbox.finapi.test",
   redirectUrl: "https://dashboard.test/api/bank/callback",
   appBaseUrl: "https://dashboard.test",
+  webFormRedirect: true,
 };
 
 function fakeClient() {
@@ -215,6 +216,39 @@ describe("startConnectionAuthorization", () => {
 
     expect(result.status).toBe("error");
     expect(createFinApiClientMock).not.toHaveBeenCalled();
+  });
+
+  it("omits the browser redirect when the license is UNLICENSED", async () => {
+    getFinApiConfigMock.mockReturnValue({ ...CONFIG, webFormRedirect: false });
+    client.getBank.mockResolvedValue({
+      externalId: "280001",
+      name: "Banque Fictive",
+      bankCode: null,
+      bic: null,
+      city: null,
+    });
+    client.createUser.mockResolvedValue(undefined);
+    client.createUserToken.mockResolvedValue("fictitious-user-token");
+    client.createBankConnectionImportWebForm.mockResolvedValue({
+      id: "web-form-1",
+      url: "https://webform-sandbox.finapi.test/wf/1",
+      status: "NOT_YET_OPENED",
+      expiresAt: null,
+      bankConnectionId: null,
+    });
+
+    await startConnectionAuthorization({
+      workspaceId: "ws-1",
+      userId: "user-1",
+      sessionId: "session-1",
+      bankId: "280001",
+    });
+
+    const [formInput] = client.createBankConnectionImportWebForm.mock.calls[0] as [
+      { redirectUrl?: string; callbackUrl: string },
+    ];
+    expect(formInput.redirectUrl).toBeUndefined();
+    expect(formInput.callbackUrl).toContain("/api/bank/callback?state=");
   });
 
   it("reports a safe failure without leaking the finAPI error", async () => {
@@ -405,6 +439,42 @@ describe("handleBankCallback", () => {
     });
     expect(markConnectionStatusMock).toHaveBeenCalledWith(
       expect.objectContaining({ status: "ERROR" }),
+    );
+  });
+
+  it("re-reads a COMPLETED_WITH_ERROR form that completed moments later", async () => {
+    findStateForCallbackMock.mockResolvedValue(state());
+    client.createUserToken.mockResolvedValue("fictitious-user-token");
+    client.getWebForm.mockResolvedValue({
+      id: "web-form-1",
+      url: "https://webform-sandbox.finapi.test/wf/1",
+      status: "COMPLETED",
+      expiresAt: null,
+      bankConnectionId: "1234",
+    });
+    client.getBankConnection.mockResolvedValue({
+      externalId: "1234",
+      bankId: "280001",
+      bankName: "Banque Fictive",
+      status: "UPDATED",
+      authorisationExpiresAt: null,
+    });
+
+    const result = await handleBankCallback({
+      stateId: "state-1",
+      payload: {
+        webFormId: "web-form-1",
+        status: "COMPLETED_WITH_ERROR",
+      },
+    });
+
+    expect(result).toEqual({ status: "CONNECTED", connectionId: "conn-1" });
+    expect(client.getWebForm).toHaveBeenCalledWith({
+      userToken: "fictitious-user-token",
+      webFormId: "web-form-1",
+    });
+    expect(finaliseConnectionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ externalConnectionId: "1234", status: "CONNECTED" }),
     );
   });
 

@@ -146,7 +146,7 @@ export async function startConnectionAuthorization(input: {
       bankId: bank.externalId,
       bankConnectionName: "staythecourse",
       callbackUrl: urls.callbackUrl,
-      redirectUrl: urls.returnUrl,
+      redirectUrl: config.webFormRedirect ? urls.returnUrl : undefined,
     });
 
     const connection = await createPendingConnection({
@@ -241,7 +241,7 @@ export async function startReauthorization(input: {
       userToken,
       bankConnectionId: connection.externalConnectionId,
       callbackUrl: urls.callbackUrl,
-      redirectUrl: urls.returnUrl,
+      redirectUrl: config.webFormRedirect ? urls.returnUrl : undefined,
     });
 
     await createAuthorizationState({
@@ -496,10 +496,17 @@ export async function handleBankCallback(input: {
     return null;
   }
 
-  return finaliseAuthorizationState({
-    state,
-    outcome: callbackOutcome(input.payload),
-  });
+  const outcome = callbackOutcome(input.payload);
+
+  // finAPI may report COMPLETED_WITH_ERROR while the hosted form is still
+  // finalising; the form can become COMPLETED moments later. Re-read it rather
+  // than freezing the connection in ERROR. The re-read also covers a duplicate
+  // callback that arrives after the connection already succeeded.
+  if (outcome.status === "COMPLETED_WITH_ERROR") {
+    return finaliseAuthorizationState({ state });
+  }
+
+  return finaliseAuthorizationState({ state, outcome });
 }
 
 /** Browser return: consumes the state and resolves the form through finAPI. */

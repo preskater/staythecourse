@@ -19,6 +19,7 @@ const CONFIG: FinApiConfig = {
   webFormBaseUrl: "https://webform-sandbox.finapi.example",
   redirectUrl: "https://dashboard.example.test/api/bank/callback",
   appBaseUrl: "https://dashboard.example.test",
+  webFormRedirect: true,
 };
 const TOKEN = "fictitious-access-token";
 
@@ -346,6 +347,33 @@ describe("createFinApiClient — bank connection lifecycle", () => {
     });
   });
 
+  it("omits redirectUrl when the license refuses it", async () => {
+    const { finApi } = client([
+      (url, init) => {
+        expect(url).toBe(`${CONFIG.webFormBaseUrl}/api/webForms/bankConnectionImport`);
+        expect(JSON.parse(String(init?.body))).toEqual({
+          bank: { id: 10081 },
+          callbacks: {
+            finalised:
+              "https://dashboard.example.test/api/bank/callback?state=state-3",
+          },
+        });
+        return jsonResponse({
+          id: "web-form-3",
+          url: "https://webform-sandbox.finapi.example/wf/3",
+          status: "NOT_YET_OPENED",
+        });
+      },
+    ]);
+
+    await finApi.createBankConnectionImportWebForm({
+      userToken: "fictitious-user-token",
+      bankId: "10081",
+      callbackUrl:
+        "https://dashboard.example.test/api/bank/callback?state=state-3",
+    });
+  });
+
   it("creates a hosted update form for an existing connection", async () => {
     const { finApi } = client([
       (url, init) => {
@@ -392,7 +420,7 @@ describe("createFinApiClient — bank connection lifecycle", () => {
           id: "web-form-1",
           url: "https://webform-sandbox.finapi.example/wf/1",
           status: "COMPLETED",
-          bankConnectionId: 1234,
+          payload: { bankConnectionId: 1234 },
         });
       },
       (url) => {

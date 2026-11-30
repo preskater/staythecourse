@@ -15,8 +15,10 @@ anything.
 - A public HTTPS callback URL (`FINAPI_REDIRECT_URL`); finAPI calls it server-side, so
   `localhost` works only through a tunnel. See
   [the integration note](../architecture/finapi-bank-sync.md#local-development-callback).
-- `AUTH_URL` set to the origin the owner actually browses: the browser returns to
-  `AUTH_URL + /api/bank/return`.
+- `AUTH_URL` set to the HTTPS origin the owner actually browses **when the hosted form
+  redirects**: the browser returns to `AUTH_URL + /api/bank/return`, and finAPI refuses
+  an HTTP redirect. In callback-only mode (`FINAPI_WEB_FORM_REDIRECT=false`) the
+  browser return is unused, so `AUTH_URL` may remain `http://localhost:3000`.
 
 ## Configuration
 
@@ -26,7 +28,8 @@ anything.
 | `FINAPI_BASE_URL` | Access API origin, HTTPS only (`https://sandbox.finapi.io` or `https://live.finapi.io`). |
 | `FINAPI_WEB_FORM_BASE_URL` | Hosted form origin. Optional for the two known finAPI hosts (derived), required for a proxy or custom host. |
 | `FINAPI_REDIRECT_URL` | Public server-to-server callback, without query or fragment. The state is appended per attempt. |
-| `AUTH_URL` | Origin used to build the browser return URL. |
+| `FINAPI_WEB_FORM_REDIRECT` | `false` when the mandator license is `UNLICENSED` and refuses `redirectUrl`; the form finalises through the callback only and the owner returns manually. Default `true`. |
+| `AUTH_URL` | HTTPS origin used to build the browser return URL. |
 
 Leave every `FINAPI_*` variable unset to disable the feature: no bank action is exposed
 and the application starts normally. A partial set is an operator error and is refused
@@ -64,7 +67,9 @@ Two paths resolve the same attempt:
 - **Browser return** `GET /api/bank/return?state=…`: requires a session, consumes the
   state atomically, resolves the form through finAPI and redirects to a fixed path
   (`/budget` until M20-03 moves it to `/budget/bank`). A `returnTo` parameter is
-  ignored.
+  ignored. This route is used only when the form carried a `redirectUrl`; with an
+  `UNLICENSED` license (`FINAPI_WEB_FORM_REDIRECT=false`) the callback is the only
+  finalisation path and the owner returns to the application manually.
 
 On `COMPLETED`, the connection is read from finAPI, the external identifier and status
 are stored, and the local status becomes `CONNECTED` (or `REAUTH_REQUIRED`/`ERROR` when
@@ -96,6 +101,8 @@ considered already revoked. As a last resort, revoke it in the finAPI dashboard.
 | Symptom | Check |
 | --- | --- |
 | "Connexion bancaire non configurée" | `FINAPI_*` variables are absent or partial; the server log names the error type only. |
+| Start fails with `HTTP 400` and finAPI says `redirectUrl must match https` | `AUTH_URL` is HTTP while `FINAPI_WEB_FORM_REDIRECT` is true; use the HTTPS tunnel origin and browse through it, or switch to callback-only mode. |
+| Start fails with `HTTP 422 INVALID_REDIRECT_URL` | The mandator license is `UNLICENSED`; set `FINAPI_WEB_FORM_REDIRECT=false` and ask finAPI onboarding for a licensed flow. |
 | Callback does nothing (always 204) | State older than 30 minutes, callback URL changed after the form was created, or `webFormId` mismatch. Check the finAPI dashboard for the form status. |
 | Hosted form URL is unreachable | Sandbox and live credentials/hosts must not be mixed. |
 | `REAUTH_REQUIRED` | Consent expired or the bank asked for a new SCA: use reauthorise. |
@@ -123,3 +130,18 @@ considered already revoked. As a last resort, revoke it in the finAPI dashboard.
 - `npm run db:deploy` on a scratch database must apply the additive migration; the
   rollback drops `BankConnection`, `BankIdentity` and `BankAuthorizationState` without
   touching existing tables.
+
+### Sandbox validation (2026-11-30)
+
+Validated end to end on the **finAPI Demobank** (`bankId 281022`, user `cschneider`,
+TAN `123456`) in callback-only mode:
+
+- the export/start flow created the finAPI user, the hosted form and a local `PENDING`
+  connection;
+- finAPI sent `callbacks.finalised` as `COMPLETED_WITH_ERROR` while the form was still
+  finalising; the callback re-read the form, which had become `COMPLETED` with
+  `payload.bankConnectionId`, and the connection became `CONNECTED`;
+- the audit trail recorded `bank.connect` `SUCCESS` with status and phase only.
+
+Some sandbox banks are not usable for this flow: `GAD Test` (`10081`) rejects `demo`
+as an alias (`FGW 9800`). Use the documented test banks in the operator script instead.

@@ -8,6 +8,13 @@ Form 2.0 is served from `webform-sandbox.finapi.io` / `webform-live.finapi.io`. 
 contracted callback spelling and the trial's Web Form entitlement still have to be
 confirmed with finAPI onboarding.
 
+**Sandbox license finding (2026-11-30):** the trial mandator is `UNLICENSED` and
+finAPI answers `422 INVALID_REDIRECT_URL` when a `redirectUrl` is sent. The hosted form
+itself is created (`201`) without it. Set `FINAPI_WEB_FORM_REDIRECT=false` for such a
+license: the flow then finalises through the server callback only, and the owner returns
+to the application manually. Ask onboarding for a licensed flow before relying on the
+automatic browser return in production.
+
 Transaction import (M20-04), the mapping page (M20-03), the scheduler (M20-05) and the
 final hardening (M20-06) are not shipped yet.
 
@@ -24,6 +31,8 @@ bank.
 - Supported banks, pricing, data-processing terms, retention and the revocation
   procedure.
 - Production credential model and the PSD2/regulatory role (who is the licensed AISP).
+- A license that permits `redirectUrl` (the trial is `UNLICENSED`): without it, use
+  callback-only mode and the owner must return to the application manually.
 
 ## Flow as implemented
 
@@ -39,11 +48,14 @@ bank.
    on disconnect.
 3. **Hosted authorisation** — `POST {FINAPI_WEB_FORM_BASE_URL}/api/webForms/
    bankConnectionImport` with the **user token**, body `{ bank: { id },
-   bankConnectionName, callbacks: { finalised }, redirectUrl }`. finAPI answers `201`
+   bankConnectionName, callbacks: { finalised }, redirectUrl? }`. finAPI answers `201`
    with `{ id, url, createdAt, expiresAt, type, status }`; the owner is sent to `url`.
    The application never hosts the bank form.
+   - `redirectUrl` is sent only when `FINAPI_WEB_FORM_REDIRECT` is true (default). An
+     `UNLICENSED` mandator refuses it with `422 INVALID_REDIRECT_URL`; set the flag to
+     false and the form finalises through the callback only.
    - Reauthorisation uses `POST /api/webForms/bankConnectionUpdate` with
-     `bankConnectionId`, `callbacks.finalised` and `redirectUrl`.
+     `bankConnectionId`, `callbacks.finalised` and the same optional `redirectUrl`.
    - The sandbox host is `https://webform-sandbox.finapi.io`, the live host
      `https://webform-live.finapi.io`; `FINAPI_WEB_FORM_BASE_URL` overrides them.
 4. **Finalisation** — an authorisation attempt is a `BankAuthorizationState`: an
@@ -54,10 +66,10 @@ bank.
      `webFormId` authenticate it. It always answers an empty `204`, so it reveals
      nothing about whether the state exists. A late or duplicate callback is
      idempotent; a callback after the 30-minute TTL is ignored.
-   - `GET /api/bank/return?state=…` is the browser return. It requires a session,
-     consumes the state atomically (a replay fails), resolves the form through finAPI
-     and redirects to the fixed `BANK_RETURN_PATH` (`/budget` until M20-03). A
-     `returnTo` parameter is ignored.
+   - `GET /api/bank/return?state=…` is the browser return, used only when the hosted
+     form carried a `redirectUrl`. It requires a session, consumes the state atomically
+     (a replay fails), resolves the form through finAPI and redirects to the fixed
+     `BANK_RETURN_PATH` (`/budget` until M20-03). A `returnTo` parameter is ignored.
    - On `COMPLETED`, the connection is read from finAPI and the external identifier and
      status are stored. On `EXPIRED`/`ABORTED`/`COMPLETED_WITH_ERROR`, an existing
      connection becomes `REAUTH_REQUIRED`; a first attempt becomes `ERROR`.
@@ -100,30 +112,41 @@ Configuration (`src/modules/bank/config.ts`): all four required `FINAPI_*` varia
 absent means the feature is disabled; a partial or invalid set fails on first use
 without stopping the application. `FINAPI_WEB_FORM_BASE_URL` is derived for the two
 known finAPI hosts and required for a custom host. `AUTH_URL` is required to build the
-browser return URL. All values are server-only and never reach the client bundle.
+browser return URL and must be HTTPS. `FINAPI_WEB_FORM_REDIRECT` (default true) turns
+the browser redirect off for an `UNLICENSED` mandator. All values are server-only and
+never reach the client bundle.
 
 ## Local development callback
 
-finAPI calls the callback server-side, so it needs a public HTTPS origin even during
-development. With the application on `localhost:3000`, run a quick tunnel and point
-`FINAPI_REDIRECT_URL` at its hostname plus `/api/bank/callback`:
+finAPI calls the callback server-side, so `FINAPI_REDIRECT_URL` always needs a public
+HTTPS origin. Run a quick tunnel to the application:
 
 ```bash
 cloudflared tunnel --url http://localhost:3000
+# .env
+FINAPI_REDIRECT_URL=https://<tunnel-host>/api/bank/callback
 ```
 
-Two constraints:
+Two modes:
 
-- a quick-tunnel hostname changes on every restart; update `.env` (and any callback
-  registered per request) after restarting it. A named Cloudflare tunnel or a staging
-  deployment gives a stable URL;
-- keep browsing on `http://localhost:3000` and use the tunnel only for finAPI's
-  server-to-server callback. A session cookie is bound to the origin that set it, so a
-  browser sent to the tunnel hostname would arrive without the localhost session. The
-  browser return is built from `AUTH_URL` for exactly this reason.
+- **Callback-only** (`FINAPI_WEB_FORM_REDIRECT=false`, required for an `UNLICENSED`
+  trial): the browser return is not used, so `AUTH_URL` may stay
+  `http://localhost:3000` and you sign in normally. The server callback finalises the
+  connection; there is no automatic return to the app. A quick-tunnel hostname change
+  only means updating `FINAPI_REDIRECT_URL` before the next authorisation.
+- **Hosted redirect** (`FINAPI_WEB_FORM_REDIRECT=true`): finAPI refuses an HTTP
+  `redirectUrl`, so `AUTH_URL` must also be the HTTPS tunnel origin, and you must sign
+  in **through the tunnel**. The session cookie is bound to the origin that set it; a
+  localhost session would be refused by the browser-return state check.
+
+`readFinApiConfig` refuses an HTTP `AUTH_URL` in redirect mode with a clear message, so
+the failure is local instead of a finAPI `400 redirectUrl`.
 
 ## Known limitations
 
+- An `UNLICENSED` mandator cannot use the browser redirect: with
+  `FINAPI_WEB_FORM_REDIRECT=false`, the owner must return to the application manually
+  after completing the hosted form; the server callback still finalises the connection.
 - The 30-minute state TTL is shorter than some bank flows: a form completed later is
   ignored and the connection stays PENDING.
 - If the local write fails after the finAPI identity and form are created, an unused

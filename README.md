@@ -455,6 +455,7 @@ the fictitious values. The ones that matter most:
 | `FINAPI_BASE_URL` | finAPI Access origin, HTTPS only (`https://sandbox.finapi.io` or `https://live.finapi.io`). |
 | `FINAPI_WEB_FORM_BASE_URL` | Hosted Web Form origin; optional for the two known finAPI hosts, required for a proxy or custom host. |
 | `FINAPI_REDIRECT_URL` | Public server-to-server bank callback; the single-use state is appended per attempt. |
+| `FINAPI_WEB_FORM_REDIRECT` | `false` for an `UNLICENSED` finAPI mandator that refuses `redirectUrl`; the hosted form then finalises through the callback only. |
 | `AUTH_URL` | The public origin, needed behind the proxy. It must equal the address you browse — see [The proxy and the address you browse](#the-proxy-and-the-address-you-browse). |
 | `AUTH_TRUST_HOST` | Auth.js host trust; the compose stack sets `true`. |
 | `SEED_OWNER_EMAIL`, `SEED_OWNER_PASSWORD`, `SEED_OWNER_NAME` | Create the initial account. Other accounts join through an invitation; there is no public sign-up. |
