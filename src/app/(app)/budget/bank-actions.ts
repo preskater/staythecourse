@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
 import {
   invalidResult,
@@ -25,6 +25,7 @@ import {
 import {
   BANK_RETURN_PATH,
   bankAccountMappingSchema,
+  isBankOwnerAllowed,
 } from "@/modules/bank/domain";
 
 /**
@@ -46,7 +47,11 @@ const bankSearchQuerySchema = z
   .max(80);
 
 export async function searchBanksAction(query: unknown): Promise<BankSearchResult> {
-  await requireModule("budget", "read");
+  const user = await requireModule("budget", "read");
+
+  if (!isBankOwnerAllowed(user.workspace)) {
+    notFound();
+  }
 
   const parsed = bankSearchQuerySchema.safeParse(query);
   if (!parsed.success) {
@@ -61,6 +66,10 @@ export async function searchBanksAction(query: unknown): Promise<BankSearchResul
 
 export async function startBankConnectionAction(formData: FormData): Promise<void> {
   const user = await requireModule("budget", "write");
+
+  if (!isBankOwnerAllowed(user.workspace)) {
+    notFound();
+  }
   const bankId = bankIdSchema.safeParse(formData.get("bankId"));
 
   if (!bankId.success) {
@@ -86,6 +95,10 @@ export async function reauthorizeBankConnectionAction(
   formData: FormData,
 ): Promise<void> {
   const user = await requireModule("budget", "write");
+
+  if (!isBankOwnerAllowed(user.workspace)) {
+    notFound();
+  }
   const connectionId = connectionIdSchema.safeParse(formData.get("connectionId"));
 
   if (!connectionId.success) {
@@ -110,6 +123,10 @@ export async function disconnectBankConnectionAction(
   formData: FormData,
 ): Promise<void> {
   const user = await requireModule("budget", "write");
+
+  if (!isBankOwnerAllowed(user.workspace)) {
+    notFound();
+  }
   const connectionId = connectionIdSchema.safeParse(formData.get("connectionId"));
 
   if (!connectionId.success) {
@@ -135,6 +152,10 @@ export async function disconnectBankConnectionAction(
 export async function mapBankAccountAction(values: unknown): Promise<ActionResult> {
   const user = await requireModule("budget", "write");
 
+  if (!isBankOwnerAllowed(user.workspace)) {
+    notFound();
+  }
+
   const parsed = bankAccountMappingSchema.safeParse(values);
   if (!parsed.success) {
     return invalidResult(parsed.error);
@@ -156,6 +177,10 @@ export async function mapBankAccountAction(values: unknown): Promise<ActionResul
 /** Removes the mapping only; imported transactions stay on the internal account. */
 export async function unmapBankAccountAction(linkId: unknown): Promise<ActionResult> {
   const user = await requireModule("budget", "write");
+
+  if (!isBankOwnerAllowed(user.workspace)) {
+    notFound();
+  }
 
   const parsed = linkIdSchema.safeParse(linkId);
   if (!parsed.success) {
@@ -211,6 +236,10 @@ function syncNoticeKey(result: BankSyncResult): string {
 /** Manual refresh. The service applies the cooldown and the daily provider cap. */
 export async function syncBankConnectionAction(formData: FormData): Promise<void> {
   const user = await requireModule("budget", "write");
+
+  if (!isBankOwnerAllowed(user.workspace)) {
+    notFound();
+  }
   const connectionId = connectionIdSchema.safeParse(formData.get("connectionId"));
 
   if (!connectionId.success) {

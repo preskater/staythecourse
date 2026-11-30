@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { ModuleDisabled } from "@/components/module-disabled";
 import {
   Badge,
@@ -19,6 +20,7 @@ import { getFinApiConfig } from "@/modules/bank/config";
 import {
   BANK_CONNECTION_DISPLAY_LABELS,
   bankConnectionDisplayState,
+  isBankOwnerAllowed,
   type BankConnectionDisplayState,
 } from "@/modules/bank/domain";
 import {
@@ -149,6 +151,11 @@ export default async function BankPage({
   searchParams: Promise<SearchParamsInput>;
 }) {
   const user = await requireUser();
+  // A personal workspace is owner-only for bank data; company/family keep the
+  // workspace permission. Server-side, not a hidden button.
+  if (!isBankOwnerAllowed(user.workspace)) {
+    notFound();
+  }
   // A direct link explains the state instead of a 404, and reads nothing of the module.
   if (!hasModule(user.workspace, "budget")) {
     return <ModuleDisabled moduleKey="budget" workspace={user.workspace} />;

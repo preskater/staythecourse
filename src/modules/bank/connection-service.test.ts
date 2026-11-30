@@ -700,7 +700,16 @@ describe("listExternalAccountsForConnection", () => {
     });
   });
 
-  it("refuses a connection that is not connected or whose identity is unreadable", async () => {
+  it("refuses a connection that is not connected, unknown or whose identity is unreadable", async () => {
+    findConnectionForWorkspaceMock.mockResolvedValue(null);
+
+    await expect(
+      listExternalAccountsForConnection({
+        workspaceId: "ws-1",
+        connectionId: "conn-other",
+      }),
+    ).resolves.toEqual({ status: "error", code: "NOT_FOUND" });
+
     findConnectionForWorkspaceMock.mockResolvedValue(
       connection({ status: "REAUTH_REQUIRED" }),
     );
@@ -881,6 +890,26 @@ describe("mapBankAccount", () => {
       status: "invalid",
       fieldErrors: { externalAccountId: [expect.any(String)] },
     });
+    expect(createBankAccountLinkMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unknown or cross-workspace connection before reading finAPI", async () => {
+    findConnectionForWorkspaceMock.mockResolvedValue(null);
+
+    const result = await mapBankAccount({
+      mode: "existing",
+      connectionId: "conn-other",
+      externalAccountId: "9001",
+      accountId: "acc-1",
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+
+    expect(result).toMatchObject({
+      status: "invalid",
+      fieldErrors: { connectionId: [expect.any(String)] },
+    });
+    expect(client.createUserToken).not.toHaveBeenCalled();
     expect(createBankAccountLinkMock).not.toHaveBeenCalled();
   });
 

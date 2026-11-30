@@ -38,7 +38,7 @@ The AI agent should create planning issues only unless implementation is explici
 | M4 — Development Activity | Turn GitHub/GitLab data into an actionable work view. | P1 | DA-01 to DA-05 |
 | M5 — Security and Operations | Improve sessions, auditability, diagnostics and backups. | P1 | SO-01 to SO-05 |
 | M6 — UX and Quality | Improve search, mobile use and invariant/property testing. | P2 | UX-01 to UX-05 |
-| M20 — Bank transaction synchronisation | Read-only finAPI AIS: hosted consent, connection lifecycle, account mapping, idempotent transaction import and an external scheduler. | P0 | M20-01 to M20-06 (in progress; M20-05) |
+| M20 — Bank transaction synchronisation | Read-only finAPI AIS: hosted consent, connection lifecycle, account mapping, idempotent transaction import, manual/scheduled triggers, hardening and documentation. | P0 | M20-01 to M20-06 (implementation complete; real-account validation pending) |
 
 Recommended sequencing: complete M1 before building projections or alerts because later modules depend on trustworthy freshness and synchronization status.
 

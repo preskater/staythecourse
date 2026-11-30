@@ -1,12 +1,13 @@
 # finAPI bank synchronisation — contract and lifecycle
 
-**Status: connection lifecycle, account mapping, idempotent import and the
-manual/scheduled triggers with finAPI limits implemented (M20-02 to M20-05).** Sandbox
-client credentials were validated on 2026-11-25 and the full hosted flow on
-2026-11-30: the connection finalised `CONNECTED`, an external account was mapped, and
-two consecutive imports created 1 188 rows then 0 duplicates. The trial mandator is
-`UNLICENSED`; the callback-only mode below is what was validated. The final hardening
-(M20-06) is not shipped yet.
+**Status: implementation complete through M20-06, with one acceptance item pending.**
+Sandbox client credentials were validated on 2026-11-25 and the full hosted flow on
+2026-11-30: the connection finalised `CONNECTED`, an external account was mapped, two
+consecutive imports created 1 188 rows then 0 duplicates, and the manual/scheduled run
+limits were exercised. The trial mandator is `UNLICENSED`; the callback-only mode below
+is what was validated. **The real small-account validation required by M20-06 is
+pending** production credentials and a licensed mandator; only the sandbox test bank has
+been used.
 
 **Sandbox license finding (2026-11-30):** the trial mandator is `UNLICENSED` and
 finAPI answers `422 INVALID_REDIRECT_URL` when a `redirectUrl` is sent. The hosted form

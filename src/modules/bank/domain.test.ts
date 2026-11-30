@@ -8,6 +8,7 @@ import {
   bankConnectionDisplayState,
   bankStateQuerySchema,
   callbackOutcome,
+  isBankOwnerAllowed,
   mapFinApiConnectionStatus,
   safeBankErrorCode,
   suggestedAccountType,
@@ -235,5 +236,19 @@ describe("bankAccountMappingSchema", () => {
         type: "CHECKING",
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("isBankOwnerAllowed", () => {
+  it("is owner-only in a personal workspace", () => {
+    expect(isBankOwnerAllowed({ kind: "PERSONAL", role: "OWNER" })).toBe(true);
+    expect(isBankOwnerAllowed({ kind: "PERSONAL", role: "ADMIN" })).toBe(false);
+    expect(isBankOwnerAllowed({ kind: "PERSONAL", role: "MEMBER" })).toBe(false);
+    expect(isBankOwnerAllowed({ kind: "PERSONAL", role: "VIEWER" })).toBe(false);
+  });
+
+  it("keeps the workspace write permission for company and family workspaces", () => {
+    expect(isBankOwnerAllowed({ kind: "COMPANY", role: "MEMBER" })).toBe(true);
+    expect(isBankOwnerAllowed({ kind: "FAMILY", role: "ADMIN" })).toBe(true);
   });
 });

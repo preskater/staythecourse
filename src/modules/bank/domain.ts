@@ -282,3 +282,15 @@ export const BANK_MANUAL_SYNC_COOLDOWN_SECONDS = 60;
 
 /** One scheduled pass processes at most this many connections. */
 export const BANK_SCHEDULED_CONNECTION_LIMIT = 100;
+
+/**
+ * A personal workspace is owner-only for bank data; company/family workspaces keep the
+ * workspace write permission. The UI is not the boundary: actions and the page check it
+ * server-side.
+ */
+export function isBankOwnerAllowed(workspace: {
+  kind: string;
+  role: string;
+}): boolean {
+  return workspace.kind !== "PERSONAL" || workspace.role === "OWNER";
+}

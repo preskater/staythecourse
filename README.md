@@ -242,7 +242,11 @@ Working today:
   idempotent and insert-only: booked transactions only, external reference plus the
   CSV duplicate identity (date, normalised label, amount), tombstones for locally
   deleted rows, a per-connection run lock and persisted counters. Pending
-  transactions are counted but never imported. The scheduler is M20-05.
+  transactions are counted but never imported. Manual and scheduled runs share a
+  four-updates-per-connection-per-day cap; a manual refresh has a 60-second cooldown.
+  A 401/451 marks the connection « Réautorisation requise » and stops further runs.
+  No full IBAN, BIC, holder identity or raw payload is stored; privacy, retention and
+  revocation are documented in `docs/operations/bank-connections.md`.
 - Global search (`/search`, with its field in the header of every page): one bounded  query across transactions, accounts, properties, projects, issues and milestones,
   grouped by type, with the `/` shortcut. Only the modules active in the workspace are
   searched, every read is owner-scoped, each type is limited to five rows (the page
@@ -265,6 +269,8 @@ Not implemented yet:
   scheduler. No cron/systemd unit is shipped, and the web process runs no loop. Each
   connection is capped at four finAPI updates per day; a 401/451 stops it until
   reauthorisation.
+- Real-bank validation of the finAPI flow is pending a licensed production mandator;
+  the sandbox test bank is the only validation so far.
 - Payments, accounting, tax advice — permanently out of scope (the CSV import stays
   manual for accounts the bank connector does not cover).
 - Document storage.

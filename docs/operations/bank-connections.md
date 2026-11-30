@@ -220,6 +220,100 @@ considered already revoked. As a last resort, revoke it in the finAPI dashboard.
 - The connection page is `/budget/bank`; the display states, masking and mapping are
   M20-03, the import algorithm is M20-04, the manual/scheduled triggers are M20-05.
 
+## Privacy and compliance
+
+**Purpose.** Read-only account information (AIS) so the owner can see, categorise and
+reconcile their own budget. No payment initiation, no accounting or tax advice, no
+profiling, no sharing with third parties.
+
+**Data categories stored.**
+
+| Table | Content |
+| --- | --- |
+| `BankConnection` | finAPI external connection id, bank display name, status, authorisation expiry, last sync/attempt, run counters. |
+| `BankIdentity` | The application-managed finAPI user identity, encrypted with `INTEGRATION_ENCRYPTION_KEY`; never returned. |
+| `BankAccountLink` | External account id, masked IBAN (last four characters), currency, internal account id. |
+| `Transaction` | Ordinary budget rows: operation date, signed amount, currency, label built from counterparty and purpose, external reference. |
+| `BankIgnoredTransaction` | External reference of a locally deleted imported row, and a safe reason. |
+
+Not stored: full IBAN, BIC, account-holder identity, statements, attachments, raw finAPI
+payloads, bank credentials, TANs or SCA challenges. Logs, audit metadata, errors and
+client bundles carry no secret, full identifier, label or amount.
+
+**Processors.** finAPI GmbH as the AIS provider (hosted consent and bank connectivity)
+and the operator of the application host/database. The finAPI data-processing terms,
+retention and sub-processors must be confirmed with finAPI onboarding; this repository
+does not invent them.
+
+**Consent and duration.** Authorisation happens on finAPI's hosted Web Form; the
+application never hosts the bank form. Consent duration is bank-dependent (often around
+90 days, sometimes shorter); the state is derived from finAPI responses, not a local
+timer. `REAUTH_REQUIRED` stops synchronisation until the owner reauthorises.
+
+**Revocation.** « Déconnecter » calls finAPI's deletion endpoint, clears the encrypted
+identity and marks the connection `DISCONNECTED`; imported transactions are kept. If
+revocation fails, the identity is kept for a retry. On decommissioning, revoke the
+connection in the finAPI dashboard too. The local bank tables can be dropped without
+touching `Account` or `Transaction` (rollback below).
+
+**Retention, export and deletion.** Imported transactions follow the existing budget
+export, deletion and retention rules; disconnecting never deletes them implicitly.
+Deleting an imported row writes a tombstone and it is not reimported. Audit rows are kept
+365 days and contain counts/statuses only. The CSV import/export remains the fallback
+when finAPI is unavailable or unlicensed.
+
+**Limits and known depth.** Four provider updates per connection per UTC day; a manual
+refresh has a 60-second cooldown; the first import covers what the bank/finAPI returns
+(no 365-day guarantee); a transfer between two linked accounts imports as separate
+income and expense rows.
+
+## Security and operations
+
+- Every page and action starts from `requireUser`/`requireModule`; a personal workspace
+  is owner-only. The server webhook has no session (it is authenticated by the
+  unguessable state and the matching `webFormId`); the browser return requires a
+  session. Hiding a control is never the boundary.
+- **Client-secret rotation:** update `FINAPI_CLIENT_SECRET` in the secret store and
+  recreate the application. No local data is lost; the encrypted identities do not
+  depend on this secret. See [Token and secret rotation](./token-rotation.md).
+- **Encryption-key rotation:** rotating `INTEGRATION_ENCRYPTION_KEY` makes the bank
+  identities unreadable; disconnect and reconnect each bank (imported rows stay).
+- **Backups:** the whole-database dump includes the five bank tables; restore alongside
+  the encryption key. See [Backup and restore](./backup-restore.md).
+- **Hosting:** keep PostgreSQL off the public internet, serve the application over
+  HTTPS, and keep encrypted off-host backups.
+- **Revocation at the provider:** on decommissioning, revoke the connection and the
+  client in the finAPI dashboard, then drop the local bank tables if desired.
+
+### Rollback
+
+The four migrations are additive:
+`20261125120000_add_bank_connections`, `20261130120000_add_bank_account_links`,
+`20261130150000_add_bank_sync`, `20261130180000_add_bank_sync_limits`. Imported
+`Transaction` rows are untouched by a rollback. Take a backup first, then:
+
+```sql
+BEGIN;
+DROP TABLE IF EXISTS "BankIgnoredTransaction";
+DROP TABLE IF EXISTS "BankAccountLink";
+DROP TABLE IF EXISTS "BankAuthorizationState";
+DROP TABLE IF EXISTS "BankIdentity";
+DROP TABLE IF EXISTS "BankConnection";
+DROP TYPE IF EXISTS "BankAuthorizationAction";
+DROP TYPE IF EXISTS "BankConnectionStatus";
+COMMIT;
+```
+
+The migration entries in `_prisma_migrations` must be removed too if the same database
+later runs `prisma migrate deploy` against an older checkout.
+
+### Real-account validation
+
+The **real small-account validation** required by M20-06 is **pending**: the available
+finAPI mandator is `UNLICENSED` and the trial has no production bank. Until a licensed
+production credential and a real account are available, the feature is validated only
+against the sandbox test bank. Do not present it as real-bank validated.
+
 ## Verification
 
 - `npx vitest run src/modules/bank src/app/api/bank 'src/app/(app)/budget/bank-actions.test.ts'`

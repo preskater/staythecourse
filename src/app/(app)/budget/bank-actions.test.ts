@@ -36,6 +36,9 @@ vi.mock("next/navigation", () => ({
     redirectMock(url);
     throw new Error(`redirect:${url}`);
   },
+  notFound: () => {
+    throw new Error("not-found");
+  },
 }));
 
 vi.mock("next/cache", () => ({
@@ -355,5 +358,42 @@ describe("syncBankConnectionAction", () => {
       syncBankConnectionAction(form({ connectionId: "conn-1" })),
     ).rejects.toThrow("not-found");
     expect(synchroniseBankConnectionMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("bank action authorisation", () => {
+  it("refuses a personal workspace where the member is not the owner", async () => {
+    requireModuleMock.mockResolvedValue({
+      ...user,
+      workspace: { ...user.workspace, role: "ADMIN" },
+    });
+
+    await expect(
+      startBankConnectionAction(form({ bankId: "280001" })),
+    ).rejects.toThrow("not-found");
+    expect(startConnectionAuthorizationMock).not.toHaveBeenCalled();
+  });
+
+  it("sends an anonymous session to the sign-in page without writing", async () => {
+    requireModuleMock.mockRejectedValue(new Error("redirect:/login"));
+
+    await expect(
+      syncBankConnectionAction(form({ connectionId: "conn-1" })),
+    ).rejects.toThrow("redirect:/login");
+    expect(synchroniseBankConnectionMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a mapping when the budget module is unavailable", async () => {
+    requireModuleMock.mockRejectedValue(new Error("not-found"));
+
+    await expect(
+      mapBankAccountAction({
+        mode: "existing",
+        connectionId: "conn-1",
+        externalAccountId: "9001",
+        accountId: "acc-1",
+      }),
+    ).rejects.toThrow("not-found");
+    expect(mapBankAccountMock).not.toHaveBeenCalled();
   });
 });
