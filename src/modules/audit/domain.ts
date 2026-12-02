@@ -52,6 +52,11 @@ export const AUDIT_ACTIONS = [
   // Unallocated-cost inbox (M9-06): bulk actions, counts and the policy version only.
   "cost.allocate",
   "cost.finalize",
+  // Loan registry (M21-01). Identifiers and field codes only: no amount, no label.
+  "loan.create",
+  "loan.update",
+  "loan.archive",
+  "loan.restore",
   // Configuration that changes what the dashboard computes.
   "rate.write",
   "rate.billing_write",
@@ -105,6 +110,7 @@ export const AUDIT_ENTITY_TYPES = [
   "PROJECT_MAPPING",
   "COST_IMPORT",
   "COST_ENTRY",
+  "LOAN",
   "MODULE",
   "ALERT_RULE",
   "AI_BUDGET",
