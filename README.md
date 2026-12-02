@@ -232,8 +232,22 @@ Working today:
   repository answers 304 and is not rewritten, and the page shows when each was
   checked versus changed. GitLab stays on project metadata, on purpose — pipelines
   included.
-- Global search (`/search`, with its field in the header of every page): one bounded
-  query across transactions, accounts, properties, projects, issues and milestones,
+- Bank connections (M20-02/M20-03): read-only finAPI Access through a hosted Web Form
+  2.0. Bank credentials and SCA never reach the application; an encrypted finAPI user
+  identity and a single-use 30-minute state drive the lifecycle, with a
+  server-to-server callback, a session-bound browser return, reauthorisation and
+  revocation. The `/budget/bank` page shows the six connection states, the masked
+  external accounts and maps each one to an existing or newly created internal account
+  (one bank source per internal account, same currency, no conversion). Import is
+  idempotent and insert-only: booked transactions only, external reference plus the
+  CSV duplicate identity (date, normalised label, amount), tombstones for locally
+  deleted rows, a per-connection run lock and persisted counters. Pending
+  transactions are counted but never imported. Manual and scheduled runs share a
+  four-updates-per-connection-per-day cap; a manual refresh has a 60-second cooldown.
+  A 401/451 marks the connection « Réautorisation requise » and stops further runs.
+  No full IBAN, BIC, holder identity or raw payload is stored; privacy, retention and
+  revocation are documented in `docs/operations/bank-connections.md`.
+- Global search (`/search`, with its field in the header of every page): one bounded  query across transactions, accounts, properties, projects, issues and milestones,
   grouped by type, with the `/` shortcut. Only the modules active in the workspace are
   searched, every read is owner-scoped, each type is limited to five rows (the page
   says when more exist and links to the module), and provider results come from the
@@ -250,8 +264,15 @@ Not implemented yet:
   categories all can).
 - A scheduler entry point for automatic synchronisation (the function exists and
   is idempotent; the trigger is not shipped).
-- Bank connection, payments, accounting, tax advice — permanently out of scope (the
-  CSV import is manual on purpose).
+- Bank synchronisation runs only when triggered: the « Synchroniser » action on
+  `/budget/bank` (60-second cooldown) or `npm run bank:sync` called by an external
+  scheduler. No cron/systemd unit is shipped, and the web process runs no loop. Each
+  connection is capped at four finAPI updates per day; a 401/451 stops it until
+  reauthorisation.
+- Real-bank validation of the finAPI flow is pending a licensed production mandator;
+  the sandbox test bank is the only validation so far.
+- Payments, accounting, tax advice — permanently out of scope (the CSV import stays
+  manual for accounts the bank connector does not cover).
 - Document storage.
 
 ## Prerequisites
@@ -443,7 +464,12 @@ the fictitious values. The ones that matter most:
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string. Server only. |
 | `AUTH_SECRET` | Signs the session JWT; 32 characters minimum (`openssl rand -base64 32`). |
-| `INTEGRATION_ENCRYPTION_KEY` | AES-256-GCM key protecting provider tokens at rest: 32 bytes, base64 encoded. |
+| `INTEGRATION_ENCRYPTION_KEY` | AES-256-GCM key protecting provider tokens at rest: 32 bytes, base64 encoded. It also protects the finAPI user identity. |
+| `FINAPI_CLIENT_ID`, `FINAPI_CLIENT_SECRET` | finAPI app-client credentials. Leave every `FINAPI_*` variable unset to disable the bank feature. |
+| `FINAPI_BASE_URL` | finAPI Access origin, HTTPS only (`https://sandbox.finapi.io` or `https://live.finapi.io`). |
+| `FINAPI_WEB_FORM_BASE_URL` | Hosted Web Form origin; optional for the two known finAPI hosts, required for a proxy or custom host. |
+| `FINAPI_REDIRECT_URL` | Public server-to-server bank callback; the single-use state is appended per attempt. |
+| `FINAPI_WEB_FORM_REDIRECT` | `false` for an `UNLICENSED` finAPI mandator that refuses `redirectUrl`; the hosted form then finalises through the callback only. |
 | `AUTH_URL` | The public origin, needed behind the proxy. It must equal the address you browse — see [The proxy and the address you browse](#the-proxy-and-the-address-you-browse). |
 | `AUTH_TRUST_HOST` | Auth.js host trust; the compose stack sets `true`. |
 | `SEED_OWNER_EMAIL`, `SEED_OWNER_PASSWORD`, `SEED_OWNER_NAME` | Create the initial account. Other accounts join through an invitation; there is no public sign-up. |
@@ -476,6 +502,7 @@ secret must never be added to that block.
 | `npm run db:verify-seed` | Check a fresh or throwaway database has one owner, one personal `OWNER` workspace and the selected modules, after running the seed twice |
 | `npm run db:cleanup` | Delete synchronisation runs older than 90 days (keeps the latest success per connection) and audit events older than 365 days |
 | `npm run audit:operation -- backup.run SUCCESS` | Record an operator backup/restore in the audit trail |
+| `npm run bank:sync` | One bounded scheduled bank pass: connections not attempted today, run sequentially. Wire it to cron/systemd at most once a day |
 | `npm run db:studio` | Browse the database |
 
 ## Project structure
@@ -538,6 +565,16 @@ repositories it did not read — their data is unknown, never zero.
 Transient failures (network errors, HTTP 429, HTTP 5xx, a spent GitHub quota) are
 retried with bounded backoff; authentication, permission and not-found refusals are
 final. The number of retries is kept on the run.
+
+Bank synchronisation is a separate job (M20-04/M20-05). `npm run bank:sync` processes
+at most 100 eligible connections one at a time, skips any connection already attempted
+today (UTC), and prints a JSON summary of statuses and counters. It is idempotent and
+safe to re-run; a manual « Synchroniser » on `/budget/bank` shares the provider limits:
+a 60-second cooldown and at most four updates per connection per UTC day. A 401/451
+marks the connection « Réautorisation requise » and stops further runs until the owner
+reauthorises. The command must be called by an external scheduler; the web process
+never runs a loop. The operator procedure is
+[`docs/operations/bank-connections.md`](docs/operations/bank-connections.md).
 
 Run history is kept for 90 days (`SYNC_RUN_RETENTION_DAYS`), except the most recent
 successful run of each connection, and audit events for 365 days
