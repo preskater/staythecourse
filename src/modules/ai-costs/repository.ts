@@ -1,8 +1,9 @@
 import Decimal from "decimal.js";
 import type { Prisma } from "@/generated/prisma/client";
 import { getPrisma } from "@/lib/db";
+import type { AiCostRecord, AiUsageRecord } from "@/modules/integrations/ai-adapter";
 import { parseDateOnly, toDateOnlyString } from "@/lib/dates";
-import { money, type Currency } from "@/lib/money";
+import { assertCurrency, money, type Currency } from "@/lib/money";
 import {
   assertAllocationConservation,
   assertAllocationSigns,
@@ -42,6 +43,26 @@ import {
   type CostEntryStatus,
   type CostEntryTotals,
 } from "./ledger";
+import {
+  clampPage,
+  EXPLORER_DIMENSIONS,
+  EXPLORER_PAGE_SIZE,
+  explorerWhere,
+  groupColumn,
+  type ExplorerEntryRow,
+  type ExplorerFilters,
+  type ExplorerGroupRow,
+  type ExplorerOptions,
+} from "./explorer";
+import {
+  aiBudgetDimension,
+  MAX_AI_BUDGETS,
+  type AiBudget,
+  type AiBudgetDimension,
+  type AiBudgetInput,
+  type AiBudgetSpend,
+} from "./budgets";
+import type { OverviewEntryRow, OverviewSourceRow } from "./overview";
 import { costMoney } from "./money";
 import {
   createCostSource,
@@ -311,6 +332,7 @@ type CostAllocationRow = {
   pullRequestId: string | null;
   environment: string | null;
   tags: string[];
+  policyVersionId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -368,11 +390,12 @@ const COST_ALLOCATION_SELECT = {
   pullRequestId: true,
   environment: true,
   tags: true,
+  policyVersionId: true,
   createdAt: true,
   updatedAt: true,
 } as const;
 
-function toStatus(value: string): CostEntryStatus {
+export function toStatus(value: string): CostEntryStatus {
   if (value !== "DRAFT" && value !== "FINALIZED") {
     throw new Error("Unknown stored cost entry status.");
   }
@@ -481,12 +504,13 @@ function toCostAllocation(row: CostAllocationRow, currency: Currency): CostAlloc
     entryId: row.entryId,
     amount: costMoney(row.amount, currency),
     dimensions: fromCostDimensionColumns(row),
+    policyVersionId: row.policyVersionId ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
 }
 
-function entryData(validated: ReturnType<typeof validateCostEntryInput>) {
+export function entryData(validated: ReturnType<typeof validateCostEntryInput>) {
   return {
     amount: validated.amount.amount.toFixed(2),
     currency: validated.amount.currency,
@@ -548,7 +572,7 @@ function allocationOrderBy() {
   return [{ createdAt: "asc" as const }, { id: "asc" as const }];
 }
 
-async function findEntryMoney(
+export async function findEntryMoney(
   tx: Prisma.TransactionClient,
   workspaceId: string,
   entryId: string,
@@ -561,7 +585,7 @@ async function findEntryMoney(
   return (row as { id: string; amount: Decimal.Value; currency: string; status: string } | null);
 }
 
-async function lockEntry(
+export async function lockEntry(
   tx: Prisma.TransactionClient,
   workspaceId: string,
   entryId: string,
@@ -963,4 +987,579 @@ export async function deleteCostAllocation(
 
     return count === 1;
   });
+}
+
+/* CSV import (M9-05). */
+
+/** The import keys already stored in the workspace, among the given ones. */
+export async function findExistingImportKeys(
+  workspaceId: string,
+  keys: readonly string[],
+): Promise<Set<string>> {
+  if (keys.length === 0) {
+    return new Set();
+  }
+
+  const rows = (await getPrisma().costEntry.findMany({
+    where: { workspaceId, importKey: { in: [...keys] } },
+    select: { importKey: true },
+  })) as { importKey: string | null }[];
+
+  return new Set(rows.map((row) => row.importKey).filter((key): key is string => key !== null));
+}
+
+/**
+ * Inserts imported entries in one statement. The unique `(workspaceId, importKey)`
+ * index skips a row another import stored in the meantime; the returned keys say
+ * exactly which rows were created.
+ */
+export async function createImportedCostEntries(
+  workspaceId: string,
+  rows: readonly { input: CostEntryInput; importKey: string }[],
+): Promise<Set<string>> {
+  if (rows.length === 0) {
+    return new Set();
+  }
+
+  const data = rows.map((row) => ({
+    workspaceId,
+    ...entryData(validateCostEntryInput(row.input)),
+    importKey: row.importKey,
+  }));
+  const created = (await getPrisma().costEntry.createManyAndReturn({
+    data,
+    skipDuplicates: true,
+    select: { importKey: true },
+  })) as { importKey: string | null }[];
+
+  return new Set(created.map((row) => row.importKey).filter((key): key is string => key !== null));
+}
+
+export type CostImportMappingRecord = {
+  source: string;
+  delimiter: string;
+  hasHeader: boolean;
+  columns: Record<string, string>;
+  defaultCurrency: string | null;
+};
+
+export async function listCostImportMappings(
+  workspaceId: string,
+): Promise<CostImportMappingRecord[]> {
+  const rows = (await getPrisma().costImportMapping.findMany({
+    where: { workspaceId },
+    orderBy: { source: "asc" },
+    select: { source: true, delimiter: true, hasHeader: true, columns: true, defaultCurrency: true },
+  })) as (Omit<CostImportMappingRecord, "columns"> & { columns: unknown })[];
+
+  return rows.map((row) => ({
+    ...row,
+    columns:
+      typeof row.columns === "object" && row.columns !== null && !Array.isArray(row.columns)
+        ? (row.columns as Record<string, string>)
+        : {},
+  }));
+}
+
+/** Creates or replaces the mapping of one source; `source` is the natural key. */
+export async function saveCostImportMapping(
+  workspaceId: string,
+  mapping: CostImportMappingRecord,
+): Promise<void> {
+  const data = {
+    delimiter: mapping.delimiter,
+    hasHeader: mapping.hasHeader,
+    columns: mapping.columns,
+    defaultCurrency: mapping.defaultCurrency,
+  };
+
+  await getPrisma().costImportMapping.upsert({
+    where: { workspaceId_source: { workspaceId, source: mapping.source } },
+    create: { workspaceId, source: mapping.source, ...data },
+    update: data,
+  });
+}
+
+/**
+ * What the AI cost overview (M12-01) reads, workspace-scoped.
+ *
+ * `entries` are the entries whose period starts in `[start, end)`; an entry is
+ * counted in the cycle it starts in, so it never appears in two cycles. `sources`
+ * holds the latest capture of each source (kind + provider), over the whole ledger:
+ * freshness is about the source, not about this cycle.
+ *
+ * ponytail: entries are summed in memory; move to a SQL `SUM ... GROUP BY` if a
+ * cycle ever holds more than a few thousand entries.
+ */
+export async function readAiCostOverviewLedger(
+  workspaceId: string,
+  start: Date,
+  end: Date,
+): Promise<{ entries: OverviewEntryRow[]; sources: OverviewSourceRow[] }> {
+  const prisma = getPrisma();
+  const [entries, sources] = await Promise.all([
+    prisma.costEntry.findMany({
+      where: { workspaceId, periodStart: { gte: start, lt: end } },
+      select: { amount: true, currency: true, actuality: true, periodEnd: true },
+    }),
+    prisma.costEntry.findMany({
+      where: { workspaceId },
+      distinct: ["sourceKind", "sourceProvider"],
+      orderBy: { sourceCapturedAt: "desc" },
+      select: { sourceKind: true, sourceProvider: true, sourceCapturedAt: true },
+    }),
+  ]);
+
+  return {
+    entries: entries as OverviewEntryRow[],
+    sources: sources as OverviewSourceRow[],
+  };
+}
+
+/** Bound on the values offered per dimension in the explorer's filters. */
+const EXPLORER_OPTION_LIMIT = 200;
+
+/**
+ * The values each explorer dimension holds in this workspace, for the filter lists and
+ * to validate a value read from the URL (M12-02).
+ */
+export async function listExplorerOptions(workspaceId: string): Promise<ExplorerOptions> {
+  const prisma = getPrisma();
+  const lists = await Promise.all(
+    EXPLORER_DIMENSIONS.map(async ({ column }) => {
+      const rows = (await prisma.costEntry.findMany({
+        where: { workspaceId, [column]: { not: null } },
+        distinct: [column],
+        orderBy: { [column]: "asc" },
+        take: EXPLORER_OPTION_LIMIT,
+        select: { [column]: true },
+      })) as unknown as Record<string, string>[];
+      return rows.map((row) => row[column]);
+    }),
+  );
+
+  return Object.fromEntries(
+    EXPLORER_DIMENSIONS.map(({ param }, index) => [param, lists[index]]),
+  ) as unknown as ExplorerOptions;
+}
+
+/**
+ * One explorer view: totals grouped by the chosen dimension and currency, and one
+ * bounded page of the underlying entries. Both read the same filter, so the entries
+ * always add up to the groups.
+ */
+export async function readCostExplorer(
+  workspaceId: string,
+  filters: ExplorerFilters,
+): Promise<{ groups: ExplorerGroupRow[]; entries: ExplorerEntryRow[]; total: number; page: number; pageCount: number }> {
+  const prisma = getPrisma();
+  const where = explorerWhere(workspaceId, filters);
+  const column = groupColumn(filters);
+
+  const [grouped, total] = await Promise.all([
+    prisma.costEntry.groupBy({
+      by: [column, "currency"],
+      where,
+      _sum: { amount: true },
+      _count: { _all: true },
+    }),
+    prisma.costEntry.count({ where }),
+  ]);
+  const { page, pageCount } = clampPage(filters.page, total);
+  const entries = (await prisma.costEntry.findMany({
+    where,
+    orderBy: [{ periodStart: "desc" }, { id: "desc" }],
+    skip: (page - 1) * EXPLORER_PAGE_SIZE,
+    take: EXPLORER_PAGE_SIZE,
+    select: {
+      id: true,
+      amount: true,
+      currency: true,
+      actuality: true,
+      sourceKind: true,
+      sourceProvider: true,
+      sourceExternalId: true,
+      sourceImportId: true,
+      sourceRowNumber: true,
+      sourceCapturedAt: true,
+      periodStart: true,
+      periodEnd: true,
+      projectId: true,
+      clientId: true,
+      developerId: true,
+      repository: true,
+      agentId: true,
+      environment: true,
+      status: true,
+    },
+  })) as ExplorerEntryRow[];
+
+  const groups = (grouped as unknown as Record<string, unknown>[]).map((row) => ({
+    value: (row[column] as string | null) ?? null,
+    currency: row.currency as string,
+    amount: ((row._sum as { amount: Decimal.Value | null }).amount ?? 0) as Decimal.Value,
+    count: (row._count as { _all: number })._all,
+  }));
+
+  return { groups, entries, total, page, pageCount };
+}
+
+/**
+ * AI budgets (M12-03), workspace-scoped. A row whose dimension code is unknown (written
+ * by a later version, or by hand) is skipped rather than evaluated on a guess.
+ */
+export async function listAiBudgets(workspaceId: string): Promise<AiBudget[]> {
+  const rows = await getPrisma().aiBudget.findMany({
+    where: { workspaceId },
+    orderBy: [{ dimension: "asc" }, { dimensionValue: "asc" }, { currency: "asc" }],
+    take: MAX_AI_BUDGETS,
+  });
+
+  return rows.flatMap((row) =>
+    aiBudgetDimension(row.dimension)
+      ? [
+          {
+            id: row.id,
+            dimension: row.dimension as AiBudgetDimension,
+            dimensionValue: row.dimensionValue,
+            amount: new Decimal(row.amount.toString()),
+            currency: assertCurrency(row.currency),
+          },
+        ]
+      : [],
+  );
+}
+
+export class AiBudgetLimitError extends Error {
+  constructor() {
+    super(`A workspace holds at most ${MAX_AI_BUDGETS} AI budgets.`);
+    this.name = "AiBudgetLimitError";
+  }
+}
+
+/**
+ * Creates the budget, or replaces the cap of the one with the same scope and currency:
+ * saving the same scope twice never creates a duplicate.
+ */
+export async function upsertAiBudget(
+  workspaceId: string,
+  input: AiBudgetInput,
+): Promise<{ id: string; created: boolean }> {
+  const prisma = getPrisma();
+  const key = {
+    workspaceId,
+    dimension: input.dimension,
+    dimensionValue: input.dimensionValue,
+    currency: input.currency,
+  };
+
+  const existing = await prisma.aiBudget.findUnique({
+    where: { workspaceId_dimension_dimensionValue_currency: key },
+    select: { id: true },
+  });
+  if (existing) {
+    await prisma.aiBudget.update({
+      where: { id: existing.id },
+      data: { amount: input.amount.toFixed(2) },
+    });
+    return { id: existing.id, created: false };
+  }
+
+  if ((await prisma.aiBudget.count({ where: { workspaceId } })) >= MAX_AI_BUDGETS) {
+    throw new AiBudgetLimitError();
+  }
+  const created = await prisma.aiBudget.create({
+    data: { ...key, amount: input.amount.toFixed(2) },
+    select: { id: true },
+  });
+  return { id: created.id, created: true };
+}
+
+/** `false` when the budget is not in this workspace. */
+export async function deleteAiBudget(workspaceId: string, budgetId: string): Promise<boolean> {
+  const { count } = await getPrisma().aiBudget.deleteMany({ where: { id: budgetId, workspaceId } });
+  return count === 1;
+}
+
+/**
+ * Each budget's spend over `[start, end)`, by the overview's rule: entries whose period
+ * starts in the cycle, in the budget's currency, refunds included. One grouped query
+ * per dimension in use; `entryCount: 0` reads "no data", which keeps a rule quiet.
+ */
+export async function readAiBudgetSpend(
+  workspaceId: string,
+  budgets: readonly AiBudget[],
+  start: Date,
+  end: Date,
+): Promise<AiBudgetSpend[]> {
+  const prisma = getPrisma();
+  const where = { workspaceId, periodStart: { gte: start, lt: end } };
+  const dimensions = [...new Set(budgets.map((budget) => budget.dimension))];
+
+  const sums = new Map<string, { spent: Decimal; entryCount: number }>();
+  await Promise.all(
+    dimensions.map(async (code) => {
+      const column = aiBudgetDimension(code)!.column;
+      const groups = (await prisma.costEntry.groupBy({
+        by: column ? [column, "currency"] : ["currency"],
+        where,
+        _sum: { amount: true },
+        _count: { _all: true },
+      })) as unknown as Record<string, unknown>[];
+
+      for (const group of groups) {
+        const value = column ? ((group[column] as string | null) ?? null) : "";
+        if (value === null) continue;
+        sums.set(`${code}|${value}|${group.currency as string}`, {
+          spent: new Decimal(((group._sum as { amount: Decimal.Value | null }).amount ?? 0).toString()),
+          entryCount: (group._count as { _all: number })._all,
+        });
+      }
+    }),
+  );
+
+  return budgets.map((budget) => ({
+    budgetId: budget.id,
+    ...(sums.get(`${budget.dimension}|${budget.dimensionValue}|${budget.currency}`) ?? {
+      spent: new Decimal(0),
+      entryCount: 0,
+    }),
+  }));
+}
+
+/* Unallocated-cost inbox (M9-06). */
+
+export const INBOX_PAGE_SIZE = 200;
+
+export type InboxEntry = {
+  readonly entry: CostEntry;
+  readonly totals: CostEntryTotals;
+};
+
+/**
+ * Draft entries, newest period first, with their allocated and unallocated split.
+ * Finalized entries are history: they never come back into the inbox. `truncated`
+ * says the bound cut the list, so the page never presents a prefix as everything.
+ */
+export async function listInboxEntries(
+  workspaceId: string,
+  options: { take?: number } = {},
+): Promise<{ entries: InboxEntry[]; truncated: boolean }> {
+  const take = Math.min(Math.max(1, options.take ?? INBOX_PAGE_SIZE), INBOX_PAGE_SIZE);
+  const rows = (await getPrisma().costEntry.findMany({
+    where: { workspaceId, status: "DRAFT" },
+    orderBy: [{ periodStart: "desc" }, { createdAt: "desc" }, { id: "asc" }],
+    take: take + 1,
+    select: { ...COST_ENTRY_SELECT, allocations: { select: COST_ALLOCATION_SELECT } },
+  })) as (CostEntryRow & { allocations: CostAllocationRow[] })[];
+
+  const entries = rows.slice(0, take).map((row) => {
+    const entry = toCostEntry(row);
+    const allocations = row.allocations.map((allocation) =>
+      toCostAllocation(allocation, entry.amount.currency),
+    );
+    return { entry, totals: totalsOf(entry, allocations) };
+  });
+
+  return { entries, truncated: rows.length > take };
+}
+
+export type UnallocatedSummary = {
+  readonly currency: Currency;
+  readonly total: Decimal;
+  readonly allocated: Decimal;
+  /** `total - allocated`, finalized entries included: what no dimension carries yet. */
+  readonly unallocated: Decimal;
+  readonly draftCount: number;
+  readonly entryCount: number;
+};
+
+/**
+ * Workspace-wide totals per currency, aggregated in the database rather than summed
+ * from a bounded page. Currencies are never added together.
+ */
+export async function summarizeUnallocatedCosts(
+  workspaceId: string,
+): Promise<UnallocatedSummary[]> {
+  const prisma = getPrisma();
+  const groups = await prisma.costEntry.groupBy({
+    by: ["currency", "status"],
+    where: { workspaceId },
+    orderBy: [{ currency: "asc" }, { status: "asc" }],
+    _sum: { amount: true },
+    _count: { _all: true },
+  });
+  const entryGroups = groups as unknown as {
+    currency: string;
+    status: string;
+    _sum: { amount: Decimal.Value | null };
+    _count: { _all: number };
+  }[];
+
+  const allocatedRows = await prisma.$queryRaw<{ currency: string; allocated: Decimal.Value }[]>`
+    SELECT e."currency" AS "currency", COALESCE(SUM(a."amount"), 0) AS "allocated"
+    FROM "CostAllocation" a
+    JOIN "CostEntry" e ON e."id" = a."entryId"
+    WHERE e."workspaceId" = ${workspaceId}
+    GROUP BY e."currency"`;
+
+  const allocatedByCurrency = new Map(
+    allocatedRows.map((row) => [row.currency.trim(), new Decimal(row.allocated.toString())]),
+  );
+  const byCurrency = new Map<string, { total: Decimal; draftCount: number; entryCount: number }>();
+
+  for (const group of entryGroups) {
+    const currency = group.currency.trim();
+    const current = byCurrency.get(currency) ?? { total: new Decimal(0), draftCount: 0, entryCount: 0 };
+    byCurrency.set(currency, {
+      total: current.total.plus(new Decimal((group._sum.amount ?? 0).toString())),
+      draftCount: current.draftCount + (group.status === "DRAFT" ? group._count._all : 0),
+      entryCount: current.entryCount + group._count._all,
+    });
+  }
+
+  return [...byCurrency.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([currency, { total, draftCount, entryCount }]) => {
+      const allocated = allocatedByCurrency.get(currency) ?? new Decimal(0);
+      return {
+        currency: costMoney(total, currency).currency,
+        total,
+        allocated,
+        unallocated: total.minus(allocated),
+        draftCount,
+        entryCount,
+      };
+    });
+}
+
+/**
+ * Imported AI provider cost lines (M11-02).
+ *
+ * Upserted on `(workspaceId, connectionKey, externalId)`: a re-run of the same window
+ * rewrites the lines it already holds — a provider may revise a day that was still
+ * open — and never adds a duplicate.
+ */
+export async function upsertAiCostLines(
+  workspaceId: string,
+  input: {
+    connectionKey: string;
+    provider: string;
+    records: readonly AiCostRecord[];
+    fetchedAt: Date;
+  },
+): Promise<number> {
+  const prisma = getPrisma();
+
+  await prisma.$transaction(
+    input.records.map((record) => {
+      const values = {
+        provider: input.provider,
+        scopeId: record.scopeId,
+        model: record.model,
+        periodStart: record.periodStart,
+        periodEnd: record.periodEnd,
+        amount: new Decimal(record.amount),
+        currency: record.currency,
+        dimensions: { ...record.dimensions },
+        fetchedAt: input.fetchedAt,
+      };
+
+      return prisma.aiCostLine.upsert({
+        where: {
+          workspaceId_connectionKey_externalId: {
+            workspaceId,
+            connectionKey: input.connectionKey,
+            externalId: record.externalId,
+          },
+        },
+        create: {
+          workspaceId,
+          connectionKey: input.connectionKey,
+          externalId: record.externalId,
+          ...values,
+        },
+        update: values,
+      });
+    }),
+  );
+
+  return input.records.length;
+}
+
+/**
+ * Imported AI provider usage lines (M11-03), upserted on the same key and for the same
+ * reason as `upsertAiCostLines`: a re-run never adds a duplicate.
+ */
+export async function upsertAiUsageLines(
+  workspaceId: string,
+  input: {
+    connectionKey: string;
+    provider: string;
+    records: readonly AiUsageRecord[];
+    fetchedAt: Date;
+  },
+): Promise<number> {
+  const prisma = getPrisma();
+
+  await prisma.$transaction(
+    input.records.map((record) => {
+      const values = {
+        provider: input.provider,
+        scopeId: record.scopeId,
+        model: record.model,
+        periodStart: record.periodStart,
+        periodEnd: record.periodEnd,
+        inputTokens: BigInt(record.inputTokens),
+        outputTokens: BigInt(record.outputTokens),
+        cachedInputTokens: record.cachedInputTokens === null ? null : BigInt(record.cachedInputTokens),
+        reasoningTokens: record.reasoningTokens === null ? null : BigInt(record.reasoningTokens),
+        requests: record.requests,
+        dimensions: { ...record.dimensions },
+        fetchedAt: input.fetchedAt,
+      };
+
+      return prisma.aiUsageLine.upsert({
+        where: {
+          workspaceId_connectionKey_externalId: {
+            workspaceId,
+            connectionKey: input.connectionKey,
+            externalId: record.externalId,
+          },
+        },
+        create: {
+          workspaceId,
+          connectionKey: input.connectionKey,
+          externalId: record.externalId,
+          ...values,
+        },
+        update: values,
+      });
+    }),
+  );
+
+  return input.records.length;
+}
+
+/**
+ * Stored total per currency of the lines whose bucket starts inside `[start, end)`:
+ * the imported side of a reconciliation, summed by PostgreSQL in exact decimals.
+ */
+export async function sumAiCostLines(
+  workspaceId: string,
+  input: { connectionKey: string; start: Date; end: Date },
+): Promise<Map<string, Decimal>> {
+  const rows = await getPrisma().aiCostLine.groupBy({
+    by: ["currency"],
+    where: {
+      workspaceId,
+      connectionKey: input.connectionKey,
+      periodStart: { gte: input.start, lt: input.end },
+    },
+    _sum: { amount: true },
+  });
+
+  return new Map(
+    rows.map((row) => [row.currency, new Decimal(row._sum.amount?.toString() ?? "0")]),
+  );
 }

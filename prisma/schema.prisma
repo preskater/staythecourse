@@ -188,6 +188,8 @@ enum AlertKind {
   UNUSUAL_EXPENSE
   STALE_INTEGRATION
   OVERDUE_EVENT
+  AI_BUDGET_OVERRUN
+  AI_BUDGET_THRESHOLD
 }
 
 /// The lifecycle of one alert. `DISMISSED` is the owner's choice and sticks while the
@@ -251,6 +253,59 @@ enum CostEntryStatus {
   FINALIZED
 }
 
+/// Lifecycle of an agent (M13-01). Not part of its configuration: changing it
+/// creates no version.
+enum AgentStatus {
+  ACTIVE
+  PAUSED
+  RETIRED
+}
+
+/// Final outcome of an agent run. `null` on the run means not reported yet.
+enum AgentRunResult {
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+/// What an agent run was asked to do (M13-03). Codes and meanings live in
+/// `src/modules/agents/taxonomy.ts`; UNKNOWN is never guessed.
+enum AgentTaskType {
+  IMPLEMENTATION
+  TEST
+  REVIEW
+  DOCUMENTATION
+  DEBUGGING
+  ANALYSIS
+  UNKNOWN
+}
+
+/// What became of an agent run's work (M13-03), distinct from its technical result.
+enum AgentRunOutcome {
+  ACCEPTED
+  PARTIAL
+  REJECTED
+  FAILED
+  CANCELLED
+  SUPERSEDED
+  UNKNOWN
+}
+
+/// Who set an agent run's task type and outcome.
+enum AgentClassificationSource {
+  ADAPTER
+  MANUAL
+}
+
+/// How an allocation policy turns its targets into shares (M9-03).
+enum AllocationPolicyKind {
+  MANUAL
+  EQUAL_SEAT
+  USAGE_WEIGHTED
+  REVENUE_WEIGHTED
+  FIXED_PERCENTAGE
+}
+
 /// A space (personal, family, company) whose members share its data.
 /// Every budget, real-estate, integration and alert record belongs to one (M7-04).
 model Workspace {
@@ -260,8 +315,9 @@ model Workspace {
   createdAt DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt DateTime      @updatedAt @db.Timestamptz(3)
 
-  members WorkspaceMember[]
-  modules WorkspaceModule[]
+  members     WorkspaceMember[]
+  modules     WorkspaceModule[]
+  invitations WorkspaceInvitation[]
 
   accounts             Account[]
   categories           Category[]
@@ -291,6 +347,15 @@ model Workspace {
   auditEvents          AuditEvent[]
   exchangeRates        ExchangeRateSnapshot[]
   costEntries          CostEntry[]
+  aiBudgets            AiBudget[]
+  aiSubscriptions      AiSubscription[]
+  projectMappings      ProjectMapping[]
+  costImportMappings   CostImportMapping[]
+  agents               Agent[]
+  agentRuns            AgentRun[]
+  aiCostLines          AiCostLine[]
+  aiUsageLines         AiUsageLine[]
+  allocationPolicies   AllocationPolicy[]
 }
 
 /// Activation of one catalog module (`src/modules/catalog`) in one workspace. The key is
@@ -324,7 +389,38 @@ model WorkspaceMember {
   @@index([userId])
 }
 
-/// Sole owner of the dashboard. No public sign-up: users are created by the seed script.
+/// One pending or past invitation to join a workspace (M8-01).
+///
+/// The raw token is never stored: `tokenHash` is its SHA-256 digest, and the link is
+/// shown once to the inviter. A token is single-use (`acceptedAt`), expiring
+/// (`expiresAt`) and revocable (`revokedAt`); the state is derived, never stored twice.
+/// `acceptedByUserId` is the account the invitation was bound to, so acceptance is
+/// evidence rather than an inference from the invited address.
+model WorkspaceInvitation {
+  id               String        @id @default(cuid())
+  workspaceId      String
+  /// Normalised lower-case address the invitation is addressed to.
+  email            String
+  /// Never OWNER: ownership is transferred explicitly, not granted by invitation.
+  role             WorkspaceRole
+  tokenHash        String        @unique
+  invitedById      String?
+  createdAt        DateTime      @default(now()) @db.Timestamptz(3)
+  expiresAt        DateTime      @db.Timestamptz(3)
+  acceptedAt       DateTime?     @db.Timestamptz(3)
+  acceptedByUserId String?
+  revokedAt        DateTime?     @db.Timestamptz(3)
+
+  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy  User?     @relation("InvitationInviter", fields: [invitedById], references: [id], onDelete: SetNull)
+  acceptedBy User?     @relation("InvitationAcceptor", fields: [acceptedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, email])
+  @@index([workspaceId, createdAt])
+}
+
+/// One account. The seed creates the first; accepting an invitation creates the others.
+/// There is still no public sign-up: a valid invitation token is required.
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
@@ -352,6 +448,8 @@ model User {
   auditEvents          AuditEvent[]
   memberships          WorkspaceMember[]
   sessions             Session[]
+  sentInvitations      WorkspaceInvitation[]   @relation("InvitationInviter")
+  acceptedInvitations  WorkspaceInvitation[]   @relation("InvitationAcceptor")
 }
 
 /// One signed-in browser session, persisted so the owner can revoke it.
@@ -924,6 +1022,7 @@ model Project {
   /// archiving a client keeps its projects linked.
   client           Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
   revenueDocuments RevenueDocument[]
+  mappings         ProjectMapping[]
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
@@ -1175,14 +1274,17 @@ model IntegrationConnection {
   createdAt             DateTime            @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime            @updatedAt @db.Timestamptz(3)
 
-  user         User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  workspace    Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user         User?                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace    Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   snapshots    ProjectSnapshot[]
   issues       IssueSnapshot[]
   milestones   MilestoneSnapshot[]
   cacheEntries ProviderCacheEntry[]
   ciRuns       CiRunSnapshot[]
   syncRuns     SyncRun[]
+  pullRequests PullRequestSnapshot[]
+  releases     ReleaseSnapshot[]
+  deployments  DeploymentSnapshot[]
 
   @@unique([workspaceId, provider, instanceUrl])
   @@index([workspaceId])
@@ -1370,6 +1472,166 @@ model CiRunSnapshot {
 /// Only a safe summary is stored, never a token, a response body or a provider URL
 /// carrying credentials. Retention is documented in `docs/architecture/overview.md`
 /// and applied by `npm run db:cleanup`.
+/// A pull request touched within the delivery window (M14-02), kept as history.
+///
+/// Unlike `IssueSnapshot`, closed and merged pull requests stay: delivery economics
+/// needs merge timing after the fact. Metadata only — no description, no comment text,
+/// no diff. Children (files, reviews, commits, issue links) are replaced on each read
+/// of the pull request. Retention: `DELIVERY_RETENTION_DAYS` on `providerUpdatedAt`.
+model PullRequestSnapshot {
+  id                String              @id @default(cuid())
+  connectionId      String
+  provider          IntegrationProvider
+  /// Provider node identifier, kept so a re-sync updates instead of duplicating.
+  externalId        String
+  /// Repository full name, for example "owner/repo".
+  repository        String
+  number            Int
+  title             String
+  url               String
+  authorLogin       String?
+  /// "OPEN", "CLOSED" or "MERGED", as the provider reports it.
+  state             String
+  isDraft           Boolean
+  baseBranch        String
+  headBranch        String
+  additions         Int
+  deletions         Int
+  changedFiles      Int
+  commitsCount      Int
+  /// Conversation comments, counted only: their text is never read.
+  commentsCount     Int
+  reviewsCount      Int
+  /// Instants at the provider.
+  openedAt          DateTime            @db.Timestamptz(3)
+  closedAt          DateTime?           @db.Timestamptz(3)
+  mergedAt          DateTime?           @db.Timestamptz(3)
+  /// First submitted review among those read; `null` when none was read.
+  firstReviewAt     DateTime?           @db.Timestamptz(3)
+  providerUpdatedAt DateTime            @db.Timestamptz(3)
+  /// True when a child list was cut by its bound: the counters above stay exact.
+  childrenTruncated Boolean             @default(false)
+  fetchedAt         DateTime            @db.Timestamptz(3)
+  createdAt         DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection  @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  files      PullRequestFile[]
+  reviews    PullRequestReview[]
+  commits    PullRequestCommit[]
+  issueLinks PullRequestIssueLink[]
+
+  @@unique([connectionId, externalId])
+  @@index([connectionId, repository, number])
+  @@index([connectionId, mergedAt])
+  @@index([connectionId, providerUpdatedAt])
+}
+
+/// A changed file of a pull request: path and line counts, never its content.
+model PullRequestFile {
+  id            String @id @default(cuid())
+  pullRequestId String
+  path          String
+  additions     Int
+  deletions     Int
+  /// "ADDED", "MODIFIED", "DELETED", "RENAMED"..., as the provider reports it.
+  changeType    String
+
+  pullRequest PullRequestSnapshot @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([pullRequestId, path])
+}
+
+/// A submitted review: author, verdict and instant. Never the review text.
+model PullRequestReview {
+  id            String    @id @default(cuid())
+  pullRequestId String
+  externalId    String
+  authorLogin   String?
+  /// "APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"...
+  state         String
+  submittedAt   DateTime? @db.Timestamptz(3)
+
+  pullRequest PullRequestSnapshot @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([pullRequestId, externalId])
+}
+
+/// A commit of a pull request: identifier, author login and instant. No message.
+model PullRequestCommit {
+  id            String   @id @default(cuid())
+  pullRequestId String
+  sha           String
+  authorLogin   String?
+  committedAt   DateTime @db.Timestamptz(3)
+
+  pullRequest PullRequestSnapshot @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([pullRequestId, sha])
+}
+
+/// An issue the pull request declares it closes (GitHub's closing references).
+model PullRequestIssueLink {
+  id            String @id @default(cuid())
+  pullRequestId String
+  /// Repository of the issue, which may differ from the pull request's.
+  repository    String
+  issueNumber   Int
+  url           String
+
+  pullRequest PullRequestSnapshot @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([pullRequestId, repository, issueNumber])
+}
+
+/// A release created within the delivery window (M14-02). Kept as history.
+model ReleaseSnapshot {
+  id           String              @id @default(cuid())
+  connectionId String
+  provider     IntegrationProvider
+  externalId   String
+  repository   String
+  tagName      String
+  name         String?
+  url          String
+  isPrerelease Boolean
+  isDraft      Boolean
+  releasedAt   DateTime            @db.Timestamptz(3)
+  publishedAt  DateTime?           @db.Timestamptz(3)
+  fetchedAt    DateTime            @db.Timestamptz(3)
+  createdAt    DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([connectionId, repository, releasedAt])
+}
+
+/// A deployment created within the delivery window (M14-02), with its latest status.
+model DeploymentSnapshot {
+  id              String              @id @default(cuid())
+  connectionId    String
+  provider        IntegrationProvider
+  externalId      String
+  repository      String
+  environment     String
+  /// Deployed commit identifier.
+  sha             String
+  /// Latest status ("SUCCESS", "FAILURE", "IN_PROGRESS"...); `null` without status.
+  state           String?
+  deployedAt      DateTime            @db.Timestamptz(3)
+  statusUpdatedAt DateTime?           @db.Timestamptz(3)
+  fetchedAt       DateTime            @db.Timestamptz(3)
+  createdAt       DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([connectionId, repository, deployedAt])
+}
+
 model SyncRun {
   id           String        @id @default(cuid())
   connectionId String
@@ -1475,6 +1737,9 @@ model CostEntry {
   sourceRowNumber  Int?
   sourceEnteredBy  String?
   sourceCapturedAt DateTime        @db.Timestamptz(3)
+  /// CSV imports only (M9-05): hash of the source and the row's reference or
+  /// fingerprint. Unique per workspace, so re-importing a file creates nothing.
+  importKey        String?
   /// First calendar day covered, inclusive.
   periodStart      DateTime        @db.Date
   /// Last calendar day covered, inclusive.
@@ -1494,14 +1759,93 @@ model CostEntry {
   createdAt        DateTime        @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime        @updatedAt @db.Timestamptz(3)
 
-  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace   Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   allocations CostAllocation[]
+  agentRuns   AgentRunCost[]
+  renewal     AiSubscriptionRenewal?
 
+  @@unique([workspaceId, importKey])
   @@index([workspaceId, periodStart])
   @@index([workspaceId, status])
   @@index([workspaceId, projectId])
   @@index([workspaceId, clientId])
   @@index([workspaceId, repository])
+}
+
+/// A monthly AI spend cap on one dimension of the cost ledger (M12-03).
+///
+/// `dimension` is a code validated in `src/modules/ai-costs/budgets.ts` (`workspace`,
+/// `provider`, `project`, `client`, `developer`, `agent`); `dimensionValue` is the
+/// ledger value it watches, `""` for the whole workspace — never NULL, so the
+/// uniqueness constraint holds (NULL is not comparable in PostgreSQL). The amount is a
+/// cap in its own currency: spend in another currency is never compared nor converted.
+/// The cycle is the calendar month, like the AI cost overview.
+model AiBudget {
+  id             String   @id @default(cuid())
+  workspaceId    String
+  dimension      String
+  dimensionValue String   @default("")
+  amount         Decimal  @db.Decimal(18, 2)
+  currency       String   @db.Char(3)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, dimension, dimensionValue, currency])
+}
+
+/// A recurring AI subscription: a plan with seats, renewed every period (M12-05).
+///
+/// Renewals drive the ledger: each due renewal becomes one `CostEntry` (seats × seat
+/// price, actuality DERIVED, tagged `subscription`), recorded once through
+/// `AiSubscriptionRenewal`, then split by the optional allocation policy (M9-03).
+/// Cancelling stamps `cancelledOn` and stops later renewals; nothing is deleted, so the
+/// renewals already booked keep their history. `allowance` is the usage credit included
+/// each period, in the subscription's currency: metered spend of the same provider
+/// beyond it is the overage. `ownerId` is a developer identifier, like the ledger's.
+model AiSubscription {
+  id                 String              @id @default(cuid())
+  workspaceId        String
+  provider           String
+  plan               String
+  seats              Int
+  seatPrice          Decimal             @db.Decimal(18, 2)
+  currency           String              @db.Char(3)
+  frequency          RecurrenceFrequency @default(MONTHLY)
+  /// First renewal day; later renewals keep its day of month (clamped to short months).
+  startDate          DateTime            @db.Date
+  /// First day no longer billed; `null` while active.
+  cancelledOn        DateTime?           @db.Date
+  allowance          Decimal?            @db.Decimal(18, 2)
+  ownerId            String?
+  allocationPolicyId String?
+  /// The user who declared it: the manual source of its renewal entries.
+  createdBy          String
+  notes              String?
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
+
+  workspace        Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  allocationPolicy AllocationPolicy?       @relation(fields: [allocationPolicyId], references: [id], onDelete: SetNull)
+  renewals         AiSubscriptionRenewal[]
+
+  @@index([workspaceId])
+}
+
+/// One renewal already booked in the ledger. The unique pair makes the booking
+/// re-runnable: a renewal date is turned into a cost entry once, whatever the replays.
+model AiSubscriptionRenewal {
+  id             String   @id @default(cuid())
+  subscriptionId String
+  renewalDate    DateTime @db.Date
+  costEntryId    String   @unique
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  subscription AiSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  costEntry    CostEntry      @relation(fields: [costEntryId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionId, renewalDate])
 }
 
 /// A split of one entry across dimensions. The unallocated remainder is derived
@@ -1510,27 +1854,89 @@ model CostEntry {
 /// This is a child table: it carries no `workspaceId` and is reached only through
 /// its entry, which is workspace-scoped (M7-04). A finalized entry locks every write.
 model CostAllocation {
-  id            String   @id @default(cuid())
-  entryId       String
-  amount        Decimal  @db.Decimal(18, 2)
-  projectId     String?
-  clientId      String?
-  repository    String?
-  developerId   String?
-  agentId       String?
-  issueId       String?
-  pullRequestId String?
-  environment   String?
-  tags          String[] @default([])
-  createdAt     DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+  id              String   @id @default(cuid())
+  entryId         String
+  amount          Decimal  @db.Decimal(18, 2)
+  projectId       String?
+  clientId        String?
+  repository      String?
+  developerId     String?
+  agentId         String?
+  issueId         String?
+  pullRequestId   String?
+  environment     String?
+  tags            String[] @default([])
+  /// The policy version that produced this split; null for a hand-entered allocation.
+  policyVersionId String?
+  /// The weight the policy read for this target (seats, usage, revenue, percent or amount).
+  policyMeasure   Decimal? @db.Decimal(30, 10)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 
-  entry CostEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  entry         CostEntry                @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  policyVersion AllocationPolicyVersion? @relation(fields: [policyVersionId], references: [id], onDelete: NoAction)
 
   @@index([entryId])
+  @@index([policyVersionId])
   @@index([projectId])
   @@index([clientId])
   @@index([repository])
+}
+
+/// A reusable CSV column mapping, one per source and workspace (M9-05). Holds column
+/// headers and import settings only: never file content, amounts or secrets.
+model CostImportMapping {
+  id              String   @id @default(cuid())
+  workspaceId     String
+  /// Free name of the source, for example `OpenAI factures`.
+  source          String
+  delimiter       String
+  hasHeader       Boolean  @default(true)
+  /// Canonical field → header name (see `src/modules/ai-costs/import.ts`).
+  columns         Json
+  /// Used when the file has no currency column.
+  defaultCurrency String?  @db.Char(3)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, source])
+}
+
+/// A named, workspace-scoped way to split costs (M9-03). Never deleted: archiving
+/// hides it from new applications while its versions keep explaining past splits.
+model AllocationPolicy {
+  id          String               @id @default(cuid())
+  workspaceId String
+  name        String
+  kind        AllocationPolicyKind
+  archivedAt  DateTime?            @db.Timestamptz(3)
+  createdAt   DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime             @updatedAt @db.Timestamptz(3)
+
+  workspace     Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  versions      AllocationPolicyVersion[]
+  subscriptions AiSubscription[]
+
+  @@unique([workspaceId, name])
+}
+
+/// An immutable snapshot of a policy's targets. Editing a policy inserts a new version;
+/// allocations keep pointing at the version that produced them.
+model AllocationPolicyVersion {
+  id        String   @id @default(cuid())
+  policyId  String
+  version   Int
+  rationale String
+  /// Validated target list: `[{ dimensions, percent? }]` (see `policy.ts`).
+  targets   Json
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  policy      AllocationPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  allocations CostAllocation[]
+
+  @@unique([policyId, version])
 }
 
 /// One security-relevant or data-changing action, kept for the owner's own review.
@@ -1601,4 +2007,196 @@ model ExchangeRateSnapshot {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, baseCurrency, quoteCurrency, rateDate], map: "ExchangeRateSnapshot_workspace_pair_rateDate_idx")
+}
+
+/// An agent configuration tracked by the workspace (M13-01). The platform never runs
+/// it. Name and status live here; everything that changes behaviour lives in versions.
+model Agent {
+  id          String      @id @default(cuid())
+  workspaceId String
+  name        String
+  status      AgentStatus @default(ACTIVE)
+  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  versions  AgentVersion[]
+
+  @@unique([workspaceId, name])
+}
+
+/// An immutable configuration snapshot. Insert-only: runs (M13-02) reference the
+/// exact version that produced them. `fingerprint` is the SHA-256 of the canonical
+/// configuration (see `src/modules/agents/config.ts`).
+model AgentVersion {
+  id               String   @id @default(cuid())
+  agentId          String
+  version          Int
+  /// `{ primary: { provider, model }, fallbacks: [{ provider, model }] }`.
+  modelPolicy      Json
+  tools            String[]
+  /// A workspace member's user id, checked at write time. No foreign key, so a
+  /// version stays readable after the member leaves.
+  ownerId          String
+  /// `owner/repository` names: access metadata, never credentials.
+  repositoryScopes String[]
+  fingerprint      String   @db.Char(64)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+
+  agent Agent      @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  runs  AgentRun[]
+
+  @@unique([agentId, version])
+  @@index([agentId, fingerprint])
+}
+
+/// One cost line imported from an AI provider (M11-02): metadata only, never a prompt,
+/// a completion or any content. Keyed by the connection and the provider's stable line
+/// key, so a re-run updates the line instead of adding one.
+model AiCostLine {
+  id            String   @id @default(cuid())
+  workspaceId   String
+  /// Stable identifier of the provider connection. Until AI connections are stored
+  /// (M11-05) the caller chooses it; it then becomes that connection's id.
+  connectionKey String
+  /// `AiProvider` code, for example `OPENAI`.
+  provider      String
+  externalId    String
+  /// Provider project or workspace; `null` means unknown.
+  scopeId       String?
+  model         String?
+  /// UTC instants of the provider bucket: start inclusive, end exclusive.
+  periodStart   DateTime @db.Timestamptz(3)
+  periodEnd     DateTime @db.Timestamptz(3)
+  /// Provider precision, before any rounding to cents in the ledger. Signed.
+  amount        Decimal  @db.Decimal(24, 10)
+  currency      String   @db.Char(3)
+  /// Known dimensions only (`apiKeyId`, `lineItem`...); an absent key is unknown.
+  dimensions    Json     @default("{}")
+  /// Instant of the synchronisation that last wrote the line.
+  fetchedAt     DateTime @db.Timestamptz(3)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, connectionKey, externalId])
+  @@index([workspaceId, connectionKey, periodStart])
+}
+
+/// Which part of a repository a mapping selects (M14-01), most specific first.
+enum ProjectMappingSelector {
+  PATH_PREFIX
+  BRANCH
+  LABEL
+  MILESTONE
+  REPOSITORY
+}
+
+/// Ties one selector of one repository to one commercial project (M14-01).
+///
+/// Resolution order and ambiguity rules live in `src/modules/micro-business/mapping.ts`:
+/// an item matched by several projects at the same level goes to review, never to a
+/// guess. `repository` is the provider full name, lowercased; `value` is `""` for a
+/// whole-repository mapping, never NULL, so the unique constraint holds. One selector
+/// maps to one project only.
+model ProjectMapping {
+  id          String                 @id @default(cuid())
+  workspaceId String
+  projectId   String
+  repository  String
+  selector    ProjectMappingSelector
+  value       String                 @default("")
+  createdAt   DateTime               @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, repository, selector, value])
+  @@index([workspaceId, projectId])
+}
+
+/// One execution of an agent version (M13-02). Metadata only: no prompt or
+/// completion content. Every optional field left `null` is unknown, never zero;
+/// a run missing any of them reads as partial (see `src/modules/agents/run.ts`).
+model AgentRun {
+  id                   String                     @id @default(cuid())
+  workspaceId          String
+  agentVersionId       String
+  /// Dedupe key from the reporting system: re-ingesting it updates the run.
+  externalRef          String
+  traceId              String?
+  startedAt            DateTime?                  @db.Timestamptz(3)
+  endedAt              DateTime?                  @db.Timestamptz(3)
+  inputTokens          Int?
+  outputTokens         Int?
+  retries              Int?
+  toolCalls            Int?
+  result               AgentRunResult?
+  /// Who or what started the run: a member id, `ci`, `schedule`...
+  initiator            String?
+  /// Pull request, issue or commit URLs the run delivered to.
+  deliveryLinks        String[]                   @default([])
+  taskType             AgentTaskType              @default(UNKNOWN)
+  outcome              AgentRunOutcome            @default(UNKNOWN)
+  /// `null` until an adapter or a person sets the task type or outcome.
+  classificationSource AgentClassificationSource?
+  createdAt            DateTime                   @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime                   @updatedAt @db.Timestamptz(3)
+
+  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agentVersion AgentVersion   @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
+  costs        AgentRunCost[]
+
+  @@unique([workspaceId, externalRef])
+  @@index([agentVersionId])
+}
+
+/// Run <-> cost entry link, readable both ways. A run with no link has an unknown cost.
+model AgentRunCost {
+  runId       String
+  costEntryId String
+
+  run       AgentRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  costEntry CostEntry @relation(fields: [costEntryId], references: [id], onDelete: Cascade)
+
+  @@id([runId, costEntryId])
+  @@index([costEntryId])
+}
+
+/// Imported AI provider usage lines (M11-03): token and request counts, metadata only.
+model AiUsageLine {
+  id                String   @id @default(cuid())
+  workspaceId       String
+  /// Same meaning as `AiCostLine.connectionKey`.
+  connectionKey     String
+  /// `AiProvider` code, for example `ANTHROPIC`.
+  provider          String
+  externalId        String
+  /// Provider project or workspace; `null` means unknown.
+  scopeId           String?
+  model             String
+  /// UTC instants of the provider bucket: start inclusive, end exclusive.
+  periodStart       DateTime @db.Timestamptz(3)
+  periodEnd         DateTime @db.Timestamptz(3)
+  /// 64-bit: one busy day of one model can exceed 2^31 tokens.
+  inputTokens       BigInt
+  outputTokens      BigInt
+  /// Part of `inputTokens` read from a prompt cache (M11-04); `null` means not reported.
+  cachedInputTokens BigInt?
+  /// Part of `outputTokens` spent reasoning (M11-04); `null` means not reported.
+  reasoningTokens   BigInt?
+  /// `null` when the provider does not report request counts.
+  requests          Int?
+  /// Known dimensions only (`serviceTier`...); an absent key is unknown.
+  dimensions        Json     @default("{}")
+  /// Instant of the synchronisation that last wrote the line.
+  fetchedAt         DateTime @db.Timestamptz(3)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, connectionKey, externalId])
+  @@index([workspaceId, connectionKey, periodStart])
 }
