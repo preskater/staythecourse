@@ -95,8 +95,15 @@ export type ClientModules = {
   "src/app/(app)/micro-business/expenses/expense-form.tsx": typeof import("@/app/(app)/micro-business/expenses/expense-form");
   "src/app/(app)/micro-business/mapping/delete-mapping-button.tsx": typeof import("@/app/(app)/micro-business/mapping/delete-mapping-button");
   "src/app/(app)/micro-business/mapping/mapping-form.tsx": typeof import("@/app/(app)/micro-business/mapping/mapping-form");
-  "src/app/(app)/micro-business/estimates/approve-estimate-button.tsx": typeof import("@/app/(app)/micro-business/estimates/approve-estimate-button");
-  "src/app/(app)/micro-business/estimates/estimate-form.tsx": typeof import("@/app/(app)/micro-business/estimates/estimate-form");
+  "src/app/(app)/micro-business/estimates/client-picker.tsx": typeof import("@/app/(app)/micro-business/estimates/client-picker");
+  "src/app/(app)/micro-business/estimates/quote-editor.tsx": typeof import("@/app/(app)/micro-business/estimates/quote-editor");
+  "src/app/(app)/micro-business/estimates/quote-lines-editor.tsx": typeof import("@/app/(app)/micro-business/estimates/quote-lines-editor");
+  "src/app/(app)/micro-business/estimates/quote-preview.tsx": typeof import("@/app/(app)/micro-business/estimates/quote-preview");
+  "src/app/(app)/micro-business/estimates/quote-row-actions.tsx": typeof import("@/app/(app)/micro-business/estimates/quote-row-actions");
+  "src/app/(app)/micro-business/settings/payment-account-delete.tsx": typeof import("@/app/(app)/micro-business/settings/payment-account-delete");
+  "src/app/(app)/micro-business/settings/payment-account-form.tsx": typeof import("@/app/(app)/micro-business/settings/payment-account-form");
+  "src/app/(app)/micro-business/settings/quote-data-transfer.tsx": typeof import("@/app/(app)/micro-business/settings/quote-data-transfer");
+  "src/app/(app)/micro-business/settings/seller-settings-form.tsx": typeof import("@/app/(app)/micro-business/settings/seller-settings-form");
   "src/app/(app)/modules/module-toggle.tsx": typeof import("@/app/(app)/modules/module-toggle");
   "src/app/(app)/real-estate/cashflow-form.tsx": typeof import("@/app/(app)/real-estate/cashflow-form");
   "src/app/(app)/real-estate/delete-event-button.tsx": typeof import("@/app/(app)/real-estate/delete-event-button");

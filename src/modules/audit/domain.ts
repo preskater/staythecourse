@@ -61,9 +61,19 @@ export const AUDIT_ACTIONS = [
   "ai_budget.delete",
   "ai_subscription.create",
   "ai_subscription.cancel",
-  // Estimate versions (M10-04): creation and approval are the only transitions.
+  // Estimate versions (M10-04). Kept for the trail's history: the feature was replaced
+  // by quotes, but the trail is append-only and old rows may carry these codes.
   "estimate.version_create",
   "estimate.approve",
+  // Quotes (M10-04 replacement): the document's lifecycle and its deliveries.
+  "quote.create",
+  "quote.update",
+  "quote.duplicate",
+  "quote.delete",
+  "quote.pdf",
+  "quote.export",
+  "quote.import",
+  "quote.settings_write",
   "module.enable",
   "module.disable",
   // Workspace membership lifecycle (M8-01). The invitation token and the invited
@@ -117,6 +127,8 @@ export const AUDIT_ENTITY_TYPES = [
   "COST_IMPORT",
   "COST_ENTRY",
   "ESTIMATE",
+  "QUOTE",
+  "QUOTE_SETTINGS",
   "MODULE",
   "ALERT_RULE",
   "AI_BUDGET",
