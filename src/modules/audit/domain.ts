@@ -53,9 +53,19 @@ export const AUDIT_ACTIONS = [
   "rate.write",
   "rate.billing_write",
   "rate.internal_write",
-  // Estimate versions (M10-04): creation and approval are the only transitions.
+  // Estimate versions (M10-04). Kept for the trail's history: the feature was replaced
+  // by quotes, but the trail is append-only and old rows may carry these codes.
   "estimate.version_create",
   "estimate.approve",
+  // Quotes (M10-04 replacement): the document's lifecycle and its deliveries.
+  "quote.create",
+  "quote.update",
+  "quote.duplicate",
+  "quote.delete",
+  "quote.pdf",
+  "quote.export",
+  "quote.import",
+  "quote.settings_write",
   "module.enable",
   "module.disable",
   // Provider connections and deferred reads.
@@ -92,6 +102,8 @@ export const AUDIT_ENTITY_TYPES = [
   "COST_IMPORT",
   "COST_ENTRY",
   "ESTIMATE",
+  "QUOTE",
+  "QUOTE_SETTINGS",
   "MODULE",
   "INTEGRATION",
   "OPERATION",

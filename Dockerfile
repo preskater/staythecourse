@@ -4,6 +4,9 @@
 
 FROM node:22-bookworm-slim AS deps
 WORKDIR /app
+# The browser is installed in the runner below, where it is needed; downloading it
+# here would only bloat the builder cache.
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 COPY package.json package-lock.json ./
 RUN npm ci
 
@@ -38,9 +41,19 @@ CMD ["npx", "prisma", "migrate", "deploy"]
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
+# Chromium used by the quote PDF route. The browser and its system libraries are
+# installed below, as root, then read by the unprivileged user.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN useradd --system --uid 1001 --create-home nextjs
 COPY --from=builder --chown=nextjs:nextjs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nextjs /app/.next/static ./.next/static
+# The standalone output keeps Playwright external; its CLI installs the matching
+# Chromium and the Debian libraries it needs (fonts included). This adds roughly
+# 300 MB to the image; it is the price of server-side PDF generation.
+COPY --from=builder /app/node_modules/playwright ./node_modules/playwright
+COPY --from=builder /app/node_modules/playwright-core ./node_modules/playwright-core
+RUN node node_modules/playwright/cli.js install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
 # Names of the expected migrations, read by the diagnostics page to detect pending ones
 # (SO-03). SQL files only, a few KB; the Prisma CLI stays out of this image.
 COPY --from=builder --chown=nextjs:nextjs /app/prisma/migrations ./prisma/migrations

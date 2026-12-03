@@ -1,70 +1,57 @@
+import Link from "next/link";
 import {
   Badge,
-  Card,
   EmptyState,
   Notice,
   PageHeader,
-  StatCard,
   TableShell,
   tdClass,
   thClass,
 } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
 import { requireUser } from "@/lib/auth/guard";
-import { formatInstant } from "@/lib/dates";
-import { formatMoney } from "@/lib/money";
+import { formatDateOnly } from "@/lib/dates";
+import {
+  formatCents,
+  QUOTE_STATUSES,
+  QUOTE_STATUS_LABELS,
+  quoteTotalTTCCents,
+} from "@/modules/micro-business/quotes";
 import { readSearchParam, type SearchParamsInput } from "@/lib/search-params";
 import { hasModule } from "@/modules/catalog/catalog";
 import { canManageBusinessRecords } from "@/modules/identity/workspace";
-import {
-  compareEstimateVersions,
-  ESTIMATE_VERSION_KIND_LABELS,
-  ESTIMATE_VERSION_STATUS_LABELS,
-  estimateTotal,
-  type EstimateComparisonLine,
-  type EstimateVersionRecord,
-  type EstimateVersionStatus,
-} from "@/modules/micro-business/estimates";
-import { listEstimateVersions, listProjects } from "@/modules/micro-business/repository";
+import { hasPermission } from "@/modules/identity/permissions";
+import { listQuotes } from "@/modules/micro-business/repository";
 import { MicroBusinessTabs } from "../micro-business-tabs";
-import { ApproveEstimateButton } from "./approve-estimate-button";
-import { EstimateForm } from "./estimate-form";
+import { QuoteRowActions } from "./quote-row-actions";
 
 export const dynamic = "force-dynamic";
 
-function statusTone(status: EstimateVersionStatus): "neutral" | "positive" | "warning" {
-  if (status === "APPROVED") {
-    return "positive";
+type StatusTone = "neutral" | "positive" | "negative" | "warning";
+
+function statusTone(status: string): StatusTone {
+  switch (status) {
+    case "ACCEPTE":
+      return "positive";
+    case "REFUSE":
+      return "negative";
+    case "BROUILLON":
+    case "ENVOYE":
+      return "warning";
+    default:
+      return "neutral";
   }
-
-  return status === "DRAFT" ? "warning" : "neutral";
-}
-
-function versionLabel(version: EstimateVersionRecord): string {
-  return `${version.projectName} · v${version.versionNumber} · ${ESTIMATE_VERSION_KIND_LABELS[version.kind]} (${ESTIMATE_VERSION_STATUS_LABELS[version.status]})`;
-}
-
-function money(line: EstimateComparisonLine, side: "before" | "after", currency: EstimateVersionRecord["currency"]): string {
-  const value = line[side];
-  return value === null ? "—" : formatMoney({ amount: value, currency });
-}
-
-function changesOf(
-  lines: readonly EstimateComparisonLine[],
-  kind: string,
-): { line: EstimateComparisonLine; kind: string }[] {
-  return lines.map((line) => ({ line, kind }));
 }
 
 /**
- * « Devis » — estimate and scope-change versions.
+ * « Devis » — every quote of the workspace.
  *
- * Versions are immutable: the page creates and approves, it never edits. Approving a
- * draft supersedes the project's previous approved version in one transaction. The
- * comparison is recomputed from the stored lines on every request, so it is
- * reproducible months later and never becomes a stale snapshot.
+ * The list reads all quotes and filters in memory: a personal workspace holds a few
+ * hundred at most, and the snapshot client name is already part of the row. A member
+ * reads; only the owner and admins see the write actions. The PDF follows the export
+ * permission, like every other file the dashboard hands out.
  */
-export default async function EstimatesPage({
+export default async function QuotesPage({
   searchParams,
 }: {
   searchParams: Promise<SearchParamsInput>;
@@ -75,44 +62,44 @@ export default async function EstimatesPage({
     return <ModuleDisabled moduleKey="micro-business" workspace={user.workspace} />;
   }
 
-  const canManage = canManageBusinessRecords(user.workspace.role);
   const params = await searchParams;
-  const [projects, versions] = await Promise.all([
-    listProjects(user.workspace.id),
-    listEstimateVersions(user.workspace.id),
-  ]);
+  const canManage = canManageBusinessRecords(user.workspace.role);
+  const canExport = hasPermission(user.workspace.role, "export");
+  const quotes = await listQuotes(user.workspace.id);
 
-  const projectOptions = projects
-    .filter((project) => !project.archived)
-    .map((project) => ({
-      id: project.id,
-      name: project.name,
-      currency: project.currency,
-    }));
+  const query = (readSearchParam(params, "q") ?? "").trim().toLocaleLowerCase("fr");
+  const statusParam = readSearchParam(params, "status");
+  const status = QUOTE_STATUSES.find((value) => value === statusParam) ?? null;
 
-  const fromId = readSearchParam(params, "compareFrom");
-  const toId = readSearchParam(params, "compareTo");
-  const from = fromId ? (versions.find((version) => version.id === fromId) ?? null) : null;
-  const to = toId ? (versions.find((version) => version.id === toId) ?? null) : null;
-  const sameProject = from !== null && to !== null && from.projectId === to.projectId;
-  const comparison = sameProject ? compareEstimateVersions(from.items, to.items) : null;
-  const hasDifferences =
-    comparison !== null &&
-    comparison.added.length + comparison.removed.length + comparison.changed.length > 0;
+  const filtered = quotes.filter((quote) => {
+    if (status && quote.status !== status) {
+      return false;
+    }
+    if (query.length === 0) {
+      return true;
+    }
 
-  const deltaTone = !comparison
-    ? "neutral"
-    : comparison.delta.greaterThan(0)
-      ? "positive"
-      : comparison.delta.lessThan(0)
-        ? "negative"
-        : "neutral";
+    return (
+      quote.number.toLocaleLowerCase("fr").includes(query) ||
+      quote.clientSnapshot.name.toLocaleLowerCase("fr").includes(query)
+    );
+  });
 
   return (
     <>
       <PageHeader
         title="Devis"
-        description="Devis initial, révisions et demandes de changement. Une version n'est jamais modifiée : approuver remplace la précédente, et toute comparaison est recalculée à partir des lignes enregistrées. Les montants sont signés et la devise est celle du projet."
+        description="Devis, révisions et conditions. Un devis se modifie librement tant qu'il n'est pas accepté ; le numéro est unique dans l'espace et les montants sont calculés à partir des lignes."
+        actions={
+          canManage ? (
+            <Link
+              href="/micro-business/estimates/new"
+              className="whitespace-nowrap rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white dark:bg-zinc-100 dark:text-zinc-900"
+            >
+              Nouveau devis
+            </Link>
+          ) : null
+        }
       />
 
       <MicroBusinessTabs current="/micro-business/estimates" />
@@ -120,235 +107,127 @@ export default async function EstimatesPage({
       {canManage ? null : (
         <Notice tone="info">
           Seuls le propriétaire et les administrateurs de l&apos;espace peuvent créer ou
-          approuver une version de devis. Vous pouvez consulter les versions existantes.
+          modifier un devis. Vous pouvez consulter les devis existants.
         </Notice>
       )}
 
-      {canManage ? (
-        <Card
-          title="Nouvelle version"
-          description="La première version d'un projet doit être le devis initial. Chaque ligne se saisit au format « Libellé | montant » ; un montant négatif exprime une réduction de périmètre."
-        >
-          <EstimateForm projects={projectOptions} />
-        </Card>
-      ) : null}
-
-      <Card
-        title="Versions enregistrées"
-        description="Une version approuvée ne peut plus être modifiée ni approuvée à nouveau ; une version plus récente la remplace. Une version en brouillon peut être approuvée."
-      >
-        {versions.length === 0 ? (
-          <EmptyState
-            title="Aucune version de devis"
-            description="Créez le devis initial d'un projet pour poser le point de comparaison des révisions."
+      <form method="get" action="/micro-business/estimates" className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">Rechercher</span>
+          <input
+            type="search"
+            name="q"
+            defaultValue={readSearchParam(params, "q") ?? ""}
+            placeholder="Numéro ou client"
+            className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
           />
-        ) : (
-          <TableShell caption="Versions de devis">
-            <thead>
-              <tr>
-                <th scope="col" className={thClass}>
-                  Projet
-                </th>
-                <th scope="col" className={thClass}>
-                  Version
-                </th>
-                <th scope="col" className={thClass}>
-                  Type
-                </th>
-                <th scope="col" className={thClass}>
-                  Statut
-                </th>
-                <th scope="col" className={thClass}>
-                  Total
-                </th>
-                <th scope="col" className={thClass}>
-                  Approuvée le
-                </th>
-                {canManage ? (
-                  <th scope="col" className={thClass}>
-                    Actions
-                  </th>
-                ) : null}
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">Statut</span>
+          <select
+            name="status"
+            defaultValue={status ?? ""}
+            className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+          >
+            <option value="">Tous</option>
+            {QUOTE_STATUSES.map((value) => (
+              <option key={value} value={value}>
+                {QUOTE_STATUS_LABELS[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="submit"
+          className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+        >
+          Filtrer
+        </button>
+        {query.length > 0 || status ? (
+          <Link href="/micro-business/estimates" className="text-xs underline">
+            Réinitialiser
+          </Link>
+        ) : null}
+      </form>
+
+      {quotes.length === 0 ? (
+        <EmptyState
+          title="Aucun devis"
+          description="Créez un devis pour y ajouter des lignes, calculer la TVA et générer le PDF."
+          action={
+            canManage ? (
+              <Link href="/micro-business/estimates/new" className="text-sm underline">
+                Créer le premier devis
+              </Link>
+            ) : undefined
+          }
+        />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          title="Aucun devis ne correspond"
+          description="Modifiez la recherche ou le statut, ou réinitialisez les filtres."
+        />
+      ) : (
+        <TableShell caption="Devis de l'espace">
+          <thead>
+            <tr>
+              <th scope="col" className={thClass}>
+                Numéro
+              </th>
+              <th scope="col" className={thClass}>
+                Client
+              </th>
+              <th scope="col" className={thClass}>
+                Émission
+              </th>
+              <th scope="col" className={thClass}>
+                Total TTC
+              </th>
+              <th scope="col" className={thClass}>
+                Statut
+              </th>
+              <th scope="col" className={thClass}>
+                Actions
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((quote) => (
+              <tr key={quote.id}>
+                <td className={tdClass}>
+                  <Link
+                    href={`/micro-business/estimates/${quote.id}`}
+                    className="font-medium underline-offset-2 hover:underline"
+                  >
+                    {quote.number}
+                  </Link>
+                  <span className="block text-xs text-zinc-500 dark:text-zinc-400">
+                    {quote.sellerSnapshot.name}
+                  </span>
+                </td>
+                <td className={tdClass}>{quote.clientSnapshot.name}</td>
+                <td className={tdClass}>{formatDateOnly(quote.issueDate)}</td>
+                <td className={tdClass}>
+                  {formatCents(quoteTotalTTCCents(quote))}
+                </td>
+                <td className={tdClass}>
+                  <Badge tone={statusTone(quote.status)}>
+                    {QUOTE_STATUS_LABELS[quote.status]}
+                  </Badge>
+                </td>
+                <td className={tdClass}>
+                  <QuoteRowActions
+                    quoteId={quote.id}
+                    number={quote.number}
+                    canManage={canManage}
+                    canExport={canExport}
+                  />
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {versions.map((version) => (
-                <tr key={version.id}>
-                  <td className={tdClass}>{version.projectName}</td>
-                  <td className={tdClass}>
-                    v{version.versionNumber}
-                    {version.assumptions ? (
-                      <span className="block max-w-56 truncate text-xs text-zinc-500 dark:text-zinc-400">
-                        {version.assumptions}
-                      </span>
-                    ) : null}
-                  </td>
-                  <td className={tdClass}>{ESTIMATE_VERSION_KIND_LABELS[version.kind]}</td>
-                  <td className={tdClass}>
-                    <Badge tone={statusTone(version.status)}>
-                      {ESTIMATE_VERSION_STATUS_LABELS[version.status]}
-                    </Badge>
-                  </td>
-                  <td className={tdClass}>
-                    {formatMoney({
-                      amount: estimateTotal(version.items),
-                      currency: version.currency,
-                    })}
-                  </td>
-                  <td className={tdClass}>
-                    {version.approvedAt ? formatInstant(version.approvedAt) : "—"}
-                  </td>
-                  {canManage ? (
-                    <td className={tdClass}>
-                      {version.status === "DRAFT" ? (
-                        <ApproveEstimateButton
-                          versionId={version.id}
-                          versionNumber={version.versionNumber}
-                        />
-                      ) : (
-                        <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                          {version.status === "APPROVED" ? "Version courante" : "Remplacée"}
-                        </span>
-                      )}
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </TableShell>
-        )}
-      </Card>
-
-      <Card
-        title="Comparer deux versions"
-        description="La comparaison est calculée à partir des lignes enregistrées, par libellé. Elle est reproductible et ne repose sur aucun instantané sauvegardé."
-      >
-        <div className="flex flex-col gap-4">
-          <form method="get" action="/micro-business/estimates" className="grid gap-3 sm:grid-cols-3">
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="font-medium">Version de départ</span>
-              <select name="compareFrom" defaultValue={fromId ?? ""} className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
-                <option value="">Choisir…</option>
-                {versions.map((version) => (
-                  <option key={version.id} value={version.id}>
-                    {versionLabel(version)}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="font-medium">Version d&apos;arrivée</span>
-              <select name="compareTo" defaultValue={toId ?? ""} className="rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
-                <option value="">Choisir…</option>
-                {versions.map((version) => (
-                  <option key={version.id} value={version.id}>
-                    {versionLabel(version)}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <div className="flex items-end">
-              <button
-                type="submit"
-                className="rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white dark:bg-zinc-100 dark:text-zinc-900"
-              >
-                Comparer
-              </button>
-            </div>
-          </form>
-
-          {from && to && !sameProject ? (
-            <Notice tone="warning">
-              Les deux versions choisies appartiennent à des projets différents : une
-              comparaison n&apos;aurait pas de sens. Choisissez deux versions du même projet.
-            </Notice>
-          ) : null}
-
-          {from && !to ? (
-            <Notice tone="info">
-              Choisissez la version d&apos;arrivée pour afficher les changements depuis «{" "}
-              {versionLabel(from)} ».
-            </Notice>
-          ) : null}
-
-          {comparison && from && to ? (
-            <div className="flex flex-col gap-3">
-              <div className="grid gap-3 sm:grid-cols-3">
-                <StatCard
-                  label={`Avant · v${from.versionNumber}`}
-                  value={formatMoney({
-                    amount: comparison.beforeTotal,
-                    currency: from.currency,
-                  })}
-                />
-                <StatCard
-                  label={`Après · v${to.versionNumber}`}
-                  value={formatMoney({
-                    amount: comparison.afterTotal,
-                    currency: from.currency,
-                  })}
-                />
-                <StatCard
-                  label="Écart"
-                  value={formatMoney({
-                    amount: comparison.delta,
-                    currency: from.currency,
-                  })}
-                  tone={deltaTone}
-                />
-              </div>
-
-              {hasDifferences ? (
-                <TableShell caption="Changements entre les deux versions">
-                  <thead>
-                    <tr>
-                      <th scope="col" className={thClass}>
-                        Changement
-                      </th>
-                      <th scope="col" className={thClass}>
-                        Ligne
-                      </th>
-                      <th scope="col" className={thClass}>
-                        Avant
-                      </th>
-                      <th scope="col" className={thClass}>
-                        Après
-                      </th>
-                      <th scope="col" className={thClass}>
-                        Écart
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[
-                      ...changesOf(comparison.added, "Ajoutée"),
-                      ...changesOf(comparison.removed, "Supprimée"),
-                      ...changesOf(comparison.changed, "Modifiée"),
-                    ].map(({ line, kind }) => (
-                      <tr key={`${kind}-${line.label}`}>
-                        <td className={tdClass}>{kind}</td>
-                        <td className={tdClass}>{line.label}</td>
-                        <td className={tdClass}>{money(line, "before", from.currency)}</td>
-                        <td className={tdClass}>{money(line, "after", from.currency)}</td>
-                        <td className={tdClass}>
-                          {formatMoney({ amount: line.delta, currency: from.currency })}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </TableShell>
-              ) : (
-                <EmptyState
-                  title="Aucune différence"
-                  description="Les deux versions portent exactement les mêmes lignes et les mêmes montants."
-                />
-              )}
-            </div>
-          ) : null}
-        </div>
-      </Card>
+            ))}
+          </tbody>
+        </TableShell>
+      )}
     </>
   );
 }

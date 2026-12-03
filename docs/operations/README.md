@@ -15,6 +15,7 @@ are used to inspect and drive them. Nothing here is quoted from memory.
 | Understand a failed, partial or stale synchronisation | [Failed synchronisation recovery](./failed-synchronisation.md) |
 | Check a deployment end to end | [Smoke verification](./smoke-verification.md) |
 | Understand what the product itself reports | [Production diagnostics](./diagnostics.md) |
+| Configure, print or back up the quotes (in French) | [Devis](./devis.md) |
 
 ## Ground rules
 
