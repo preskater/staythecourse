@@ -12,6 +12,7 @@ import {
 import { listAiConnections } from "@/modules/ai-costs/connections.repository";
 import { hasModule } from "@/modules/catalog/catalog";
 import { canManageBusinessRecords } from "@/modules/identity/workspace";
+import { AiCostsTabs } from "../ai-costs-tabs";
 import { connectAiProviderAction, revalidateAiConnectionAction, revokeAiConnectionAction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -89,6 +90,8 @@ export default async function AiConnectionsPage({
         title="Clés des fournisseurs IA"
         description="Clés utilisées pour importer l'usage et les coûts. Une clé est testée auprès du fournisseur avant d'être enregistrée, puis chiffrée (AES-256-GCM) ; elle n'est plus jamais affichée, même partiellement."
       />
+
+      <AiCostsTabs current="connections" />
 
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
 
