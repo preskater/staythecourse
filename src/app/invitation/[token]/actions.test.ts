@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hashInvitationToken } from "@/modules/identity/invitations";
 
 /**
@@ -55,8 +55,16 @@ const { acceptInvitationAction, acceptInvitationAsSignedInAction } = await impor
 const TOKEN = "A".repeat(43);
 const TOKEN_HASH = hashInvitationToken(TOKEN);
 const NOW = new Date("2026-11-13T12:00:00Z");
-/** The action reads the real clock, so a pending link must expire relative to it. */
-const EXPIRES = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+// The actions read the clock: freeze it at NOW, or the fixtures expire with the calendar.
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+const EXPIRES = new Date("2026-11-20T12:00:00Z");
+/** Clearly before the frozen clock. */
 const EXPIRED = new Date("2020-01-01T00:00:00Z");
 
 const pendingInvitation = {

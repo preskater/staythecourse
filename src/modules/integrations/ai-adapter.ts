@@ -42,7 +42,7 @@ import { parseRetryAfterSeconds, ProviderError } from "./adapter";
  * an `instanceUrl`, like a self-hosted GitLab. `GITHUB_COPILOT` reads seats and
  * activity through a GitHub token (M11-08).
  */
-export const AI_PROVIDERS = ["OPENAI", "ANTHROPIC", "OPENROUTER", "CUSTOM", "GITHUB_COPILOT"] as const;
+export const AI_PROVIDERS = ["OPENAI", "ANTHROPIC", "OPENROUTER", "CURSOR", "GITHUB_COPILOT", "CUSTOM"] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 
 export type AiRequest = {
@@ -87,7 +87,8 @@ export type AiAuthResult = {
 export type AiScope = {
   externalId: string;
   name: string;
-  kind: "organization" | "project" | "workspace" | "api_key";
+  /** `member`: a person of a team plan (Cursor), whose spend is attributed to them. */
+  kind: "organization" | "project" | "workspace" | "api_key" | "member";
 };
 
 export type AiDiscovery = {
@@ -386,7 +387,7 @@ export function assertAiScope(scope: Partial<Record<keyof AiScope, unknown>>): v
   if (
     !isText(scope.externalId) ||
     !isText(scope.name) ||
-    !["organization", "project", "workspace", "api_key"].includes(scope.kind as string)
+    !["organization", "project", "workspace", "api_key", "member"].includes(scope.kind as string)
   ) {
     throw invalid("Périmètre");
   }
