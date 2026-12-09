@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ProviderError, requestJson } from "./adapter";
 import {
-  assertBillingCustomer,
-  assertBillingInvoice,
-  assertBillingPayment,
-  assertBillingRefund,
   BILLING_ADAPTER_MEMBERS,
   billingSourceKey,
   classifyBillingResponse,
@@ -16,6 +12,12 @@ import {
   type BillingSource,
 } from "./billing-adapter";
 import { describeBillingAdapterContract } from "./billing-adapter.contract";
+import {
+  assertBillingCustomer,
+  assertBillingInvoice,
+  assertBillingPayment,
+  assertBillingRefund,
+} from "./billing-adapter.utils";
 
 /**
  * A fake billing provider proves the contract is satisfiable. It speaks HTTP to a
@@ -51,8 +53,12 @@ function fakeAdapter(instanceUrl = ""): BillingProviderAdapter {
 
   function paged<T>(request: BillingPageRequest, path: string, normalise: (raw: Raw) => T, assert: (record: T) => void) {
     return collectBillingPages(request, async (cursor) => {
-      const query = cursor ? `?after=${encodeURIComponent(cursor)}` : "";
-      const list = (await get<Partial<FakeList>>(request, `${path}${query}`)) ?? {};
+      const query = new URLSearchParams({
+        created_gte: String(request.start.getTime()),
+        created_lt: String(request.end.getTime()),
+      });
+      if (cursor) query.set("after", cursor);
+      const list = (await get<Partial<FakeList>>(request, `${path}?${query}`)) ?? {};
       if (!Array.isArray(list.data) || !(list.next === null || typeof list.next === "string")) {
         throw new ProviderError("INVALID_RESPONSE", "Liste Fake illisible.");
       }
@@ -140,6 +146,7 @@ const ROWS: Record<string, (id: string) => Raw> = {
   "/v1/customers": (id) => ({ id, name: `Client ${id}`, created: CREATED }),
   "/v1/invoices": (id) => ({
     id,
+    created: CREATED,
     customer: "cus_1",
     number: `F-${id}`,
     status: "paid",
@@ -164,6 +171,12 @@ function pageIndex(url: URL): number {
   return after ? Number(after.slice(1)) - 1 : 0;
 }
 
+/** The fake applies the requested window on the record's creation instant. */
+function inWindow(row: Raw, url: URL): boolean {
+  const created = (row.created as number) * 1000;
+  return created >= Number(url.searchParams.get("created_gte")) && created < Number(url.searchParams.get("created_lt"));
+}
+
 function healthyResponse(url: URL): Response {
   if (url.pathname === "/v1/account") return json({ name: "Studio fictif", live: false });
 
@@ -172,7 +185,8 @@ function healthyResponse(url: URL): Response {
 
   const index = pageIndex(url);
   const prefix = url.pathname.split("/").pop()!.slice(0, 3);
-  return json({ data: [0, 1].map((n) => row(`${prefix}_${index}_${n}`)), next: index < 2 ? `p${index + 2}` : null });
+  const data = [0, 1].map((n) => row(`${prefix}_${index}_${n}`)).filter((record) => inWindow(record, url));
+  return json({ data, next: index < 2 ? `p${index + 2}` : null });
 }
 
 const transport =
@@ -196,6 +210,8 @@ describeBillingAdapterContract({
   adapter: fakeAdapter(),
   token: TOKEN,
   instanceUrl: "",
+  // The window the fixtures below live in: created on 2026-10-03, inside October.
+  range: { start: new Date("2026-10-01T00:00:00Z"), end: new Date("2026-11-01T00:00:00Z") },
   transports: fakeTransports,
 });
 

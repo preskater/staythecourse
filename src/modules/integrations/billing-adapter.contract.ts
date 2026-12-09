@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ProviderError } from "./adapter";
 import {
-  assertBillingCustomer,
-  assertBillingInvoice,
-  assertBillingPayment,
-  assertBillingRefund,
   BILLING_ADAPTER_MEMBERS,
   billingSourceKey,
   type BillingPageOutcome,
@@ -12,6 +8,12 @@ import {
   type BillingProviderAdapter,
   type BillingSource,
 } from "./billing-adapter";
+import {
+  assertBillingCustomer,
+  assertBillingInvoice,
+  assertBillingPayment,
+  assertBillingRefund,
+} from "./billing-adapter.utils";
 
 /**
  * Shared contract suite (M16-01): every billing adapter's test file calls
@@ -25,6 +27,13 @@ export type BillingContractHarness = {
   /** A fake key: the suite checks it never leaks into errors, records or cursors. */
   token: string;
   instanceUrl: string;
+  /**
+   * The window every listing is asked for, `start` inclusive and `end` exclusive in
+   * UTC. It belongs to the adapter's fixtures, not to the suite: it is a fixed
+   * period covering the fake records, never `new Date()`, so a run is deterministic
+   * and the adapter can filter on it instead of ignoring it.
+   */
+  range: { start: Date; end: Date };
   transports: {
     /** Auth succeeds; every listing spans at least two pages. */
     healthy: () => typeof fetch;
@@ -39,11 +48,6 @@ export type BillingContractHarness = {
     /** Every request answers 200 with a body that is not the expected shape. */
     malformed: () => typeof fetch;
   };
-};
-
-const RANGE = {
-  start: new Date("2026-10-01T00:00:00Z"),
-  end: new Date("2026-11-01T00:00:00Z"),
 };
 
 const LISTINGS = {
@@ -74,7 +78,7 @@ function memberNames(adapter: object): string[] {
 }
 
 export function describeBillingAdapterContract(harness: BillingContractHarness): void {
-  const { adapter, token, instanceUrl, transports } = harness;
+  const { adapter, token, instanceUrl, range, transports } = harness;
   const methods: string[] = [];
 
   const list = (listing: Listing, request: BillingPageRequest) =>
@@ -84,7 +88,7 @@ export function describeBillingAdapterContract(harness: BillingContractHarness):
     token,
     instanceUrl,
     fetchImpl: recording(fetchImpl, methods),
-    ...RANGE,
+    ...range,
     cursor: null,
     ...extra,
   });
@@ -180,6 +184,13 @@ export function describeBillingAdapterContract(harness: BillingContractHarness):
         const once = await list(listing, page(transports.healthy()));
         const twice = await list(listing, page(transports.healthy()));
         expect(keys(twice.records)).toEqual(keys(once.records));
+      });
+
+      it("reads only the requested window: an empty window yields nothing", async () => {
+        const outcome = await list(listing, page(transports.healthy(), { start: range.end, end: range.end }));
+        expect(outcome.records).toEqual([]);
+        expect(outcome.nextCursor).toBeNull();
+        expect(outcome.stoppedBy).toBeNull();
       });
 
       it("throws UNAUTHORIZED on a revoked key", async () => {

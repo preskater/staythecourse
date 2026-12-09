@@ -29,6 +29,8 @@ import { collectAiPages, type AiPage, type AiPageOutcome, type AiPageRequest, ty
  * (`"120.50"`), positive magnitudes; whether money comes in or goes out is given by
  * the record type (payment vs refund) and the invoice `kind` (invoice vs credit note).
  * A missing amount is invalid, never zero.
+ *
+ * Record shape checks live in `billing-adapter.utils.ts`.
  */
 
 export const BILLING_PROVIDERS = ["STRIPE"] as const;
@@ -178,104 +180,6 @@ export function classifyBillingResponse(response: Response, providerLabel: strin
   }
 
   return new ProviderError("HTTP_ERROR", `Erreur ${providerLabel}.`, { status });
-}
-
-const MAGNITUDE = /^\d+(\.\d+)?$/;
-const CURRENCY = /^[A-Z]{3}$/;
-
-type Loose<T> = Partial<Record<keyof T, unknown>>;
-
-const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
-const isTextOrNull = (value: unknown) => value === null || isText(value);
-const isMagnitude = (value: unknown) => typeof value === "string" && MAGNITUDE.test(value);
-const isInstant = (value: unknown) => value instanceof Date && !Number.isNaN(value.getTime());
-const isInstantOrNull = (value: unknown) => value === null || isInstant(value);
-const isOneOf = (values: readonly string[], value: unknown) => typeof value === "string" && values.includes(value);
-const isCurrency = (value: unknown) => typeof value === "string" && CURRENCY.test(value);
-
-function invalid(what: string): ProviderError {
-  return new ProviderError("INVALID_RESPONSE", `${what} incomplet ou invalide.`);
-}
-
-function isSource(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const source = value as Loose<BillingSource>;
-  return (
-    isOneOf(BILLING_PROVIDERS, source.provider) &&
-    typeof source.instanceUrl === "string" &&
-    isText(source.externalId) &&
-    isTextOrNull(source.url)
-  );
-}
-
-export function assertBillingCustomer(record: Loose<BillingCustomer>): void {
-  if (!isSource(record.source) || !isTextOrNull(record.name) || !isInstant(record.createdAt)) {
-    throw invalid("Client");
-  }
-}
-
-function isLine(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const line = value as Loose<BillingInvoiceLine>;
-  return (
-    isText(line.externalId) &&
-    isTextOrNull(line.description) &&
-    (line.quantity === null || isMagnitude(line.quantity)) &&
-    isMagnitude(line.amount) &&
-    isInstantOrNull(line.periodStart) &&
-    isInstantOrNull(line.periodEnd)
-  );
-}
-
-export function assertBillingInvoice(record: Loose<BillingInvoice>): void {
-  if (
-    !isSource(record.source) ||
-    !isOneOf(BILLING_INVOICE_KINDS, record.kind) ||
-    // Only a credit note points at the invoice it reduces.
-    (record.kind === "CREDIT_NOTE" ? !isTextOrNull(record.creditNoteForId) : record.creditNoteForId !== null) ||
-    !isTextOrNull(record.customerId) ||
-    !isTextOrNull(record.number) ||
-    !isOneOf(BILLING_INVOICE_STATUSES, record.status) ||
-    !isCurrency(record.currency) ||
-    !isMagnitude(record.total) ||
-    !(record.tax === null || isMagnitude(record.tax)) ||
-    !isMagnitude(record.amountPaid) ||
-    !isMagnitude(record.amountDue) ||
-    !isInstantOrNull(record.issuedAt) ||
-    !isInstantOrNull(record.dueAt) ||
-    !Array.isArray(record.lines) ||
-    !record.lines.every(isLine)
-  ) {
-    throw invalid("Facture");
-  }
-}
-
-export function assertBillingPayment(record: Loose<BillingPayment>): void {
-  if (
-    !isSource(record.source) ||
-    !isTextOrNull(record.invoiceId) ||
-    !isTextOrNull(record.customerId) ||
-    !isOneOf(BILLING_PAYMENT_STATUSES, record.status) ||
-    !isMagnitude(record.amount) ||
-    !isCurrency(record.currency) ||
-    !isInstant(record.createdAt)
-  ) {
-    throw invalid("Paiement");
-  }
-}
-
-export function assertBillingRefund(record: Loose<BillingRefund>): void {
-  if (
-    !isSource(record.source) ||
-    !isText(record.paymentId) ||
-    !isTextOrNull(record.invoiceId) ||
-    !isOneOf(BILLING_REFUND_STATUSES, record.status) ||
-    !isMagnitude(record.amount) ||
-    !isCurrency(record.currency) ||
-    !isInstant(record.createdAt)
-  ) {
-    throw invalid("Remboursement");
-  }
 }
 
 /** The reconciliation key of a record; equal keys are the same provider object. */
