@@ -85,6 +85,59 @@ enum BusinessExpenseKind {
   RESERVE
 }
 
+/// The nature of a quote, printed in its header. A single quote is either a sale of
+/// goods or a provision of services; the two carry different legal mentions.
+enum QuoteSaleType {
+  GOODS_DELIVERY
+  SERVICE_PROVISION
+}
+
+/// The lifecycle of a quote. Drafts are autosaved; the other states are set by the
+/// owner when the client answers. Nothing is derived: the stored status is what the
+/// list displays.
+enum QuoteStatus {
+  BROUILLON
+  ENVOYE
+  ACCEPTE
+  REFUSE
+  EXPIRE
+}
+
+/// How a quote line is measured. `CUSTOM` carries its own free-text label in
+/// `customUnit`; the others have a fixed French label.
+enum QuoteUnit {
+  UNIT
+  KG
+  G
+  HOUR
+  DAY
+  MONTH
+  FLAT_RATE
+  METER
+  SQUARE_METER
+  LITER
+  CUSTOM
+}
+
+/// How a line discount is expressed. `PERCENT` is a percentage of the line's gross
+/// amount; `AMOUNT` is deducted as an exact amount in the quote's currency.
+enum QuoteDiscountKind {
+  NONE
+  PERCENT
+  AMOUNT
+}
+
+/// How a quote is paid. The label is printed in the payment block; the bank details
+/// come from the selected `PaymentAccount` when one is chosen.
+enum QuotePaymentMethod {
+  BANK_TRANSFER
+  CARD
+  CHEQUE
+  CASH
+  DIRECT_DEBIT
+  OTHER
+}
+
 /// Recurring obligations of a property that are not financial transactions yet.
 enum PropertyEventKind {
   TAX
@@ -122,6 +175,24 @@ enum SyncRunStatus {
   SUCCESS
   PARTIAL
   FAILED
+}
+
+/// Lifecycle of a read-only bank connection authorised through finAPI's hosted form.
+/// `PENDING` means the owner started the flow but finAPI has not finalised it yet;
+/// `REAUTH_REQUIRED` means the bank consent expired or the bank asked for a new SCA.
+enum BankConnectionStatus {
+  PENDING
+  CONNECTED
+  REAUTH_REQUIRED
+  ERROR
+  DISCONNECTED
+}
+
+/// What a hosted authorisation attempt is for: a new connection, or restoring an
+/// existing connection's expired consent without creating a second one.
+enum BankAuthorizationAction {
+  CONNECT
+  REAUTHORIZE
 }
 
 /// The two levels of the salary calendar: a day is planned (the simulated budget),
@@ -167,6 +238,8 @@ enum AlertKind {
   UNUSUAL_EXPENSE
   STALE_INTEGRATION
   OVERDUE_EVENT
+  AI_BUDGET_OVERRUN
+  AI_BUDGET_THRESHOLD
 }
 
 /// The lifecycle of one alert. `DISMISSED` is the owner's choice and sticks while the
@@ -224,6 +297,17 @@ enum CostSourceKind {
   MANUAL
 }
 
+/// What an AI provider invoice line is (M11-06). Only `USAGE` is compared with the
+/// provider-reported cost; the other categories explain the rest of the gap.
+enum InvoiceLineCategory {
+  USAGE
+  CREDIT
+  DISCOUNT
+  TAX
+  FX
+  OTHER
+}
+
 /// A draft entry can be edited and allocated; a finalized one is history.
 enum CostEntryStatus {
   DRAFT
@@ -236,6 +320,42 @@ enum AgentStatus {
   ACTIVE
   PAUSED
   RETIRED
+}
+
+/// Final outcome of an agent run. `null` on the run means not reported yet.
+enum AgentRunResult {
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+/// What an agent run was asked to do (M13-03). Codes and meanings live in
+/// `src/modules/agents/taxonomy.ts`; UNKNOWN is never guessed.
+enum AgentTaskType {
+  IMPLEMENTATION
+  TEST
+  REVIEW
+  DOCUMENTATION
+  DEBUGGING
+  ANALYSIS
+  UNKNOWN
+}
+
+/// What became of an agent run's work (M13-03), distinct from its technical result.
+enum AgentRunOutcome {
+  ACCEPTED
+  PARTIAL
+  REJECTED
+  FAILED
+  CANCELLED
+  SUPERSEDED
+  UNKNOWN
+}
+
+/// Who set an agent run's task type and outcome.
+enum AgentClassificationSource {
+  ADAPTER
+  MANUAL
 }
 
 /// How an allocation policy turns its targets into shares (M9-03).
@@ -260,39 +380,50 @@ model Workspace {
   modules     WorkspaceModule[]
   invitations WorkspaceInvitation[]
 
-  accounts             Account[]
-  categories           Category[]
-  transactions         Transaction[]
-  budgets              Budget[]
-  salarySetting        SalarySetting?
-  salaryRates          SalaryRate[]
-  workDays             WorkDay[]
-  recurringEntries     RecurringEntry[]
-  recurringOccurrences RecurringOccurrence[]
-  goals                Goal[]
-  goalContributions    GoalContribution[]
-  properties           Property[]
-  connections          IntegrationConnection[]
-  clients              Client[]
-  projects             Project[]
-  revenueDocuments     RevenueDocument[]
-  revenuePayments      RevenuePayment[]
-  revenueRefunds       RevenueRefund[]
-  revenueWriteOffs     RevenueWriteOff[]
-  billingRates         BillingRate[]
-  internalCostRates    InternalCostRate[]
-  businessExpenses     BusinessExpense[]
-  alerts               Alert[]
-  alertRules           AlertRule[]
-  auditEvents          AuditEvent[]
-  exchangeRates        ExchangeRateSnapshot[]
-  costEntries          CostEntry[]
-  costImportMappings   CostImportMapping[]
-  agents               Agent[]
-  aiCostLines          AiCostLine[]
-  aiUsageLines         AiUsageLine[]
-  aiConnections        AiProviderConnection[]
-  allocationPolicies   AllocationPolicy[]
+  accounts                Account[]
+  categories              Category[]
+  transactions            Transaction[]
+  budgets                 Budget[]
+  salarySetting           SalarySetting?
+  salaryRates             SalaryRate[]
+  workDays                WorkDay[]
+  recurringEntries        RecurringEntry[]
+  recurringOccurrences    RecurringOccurrence[]
+  goals                   Goal[]
+  goalContributions       GoalContribution[]
+  properties              Property[]
+  connections             IntegrationConnection[]
+  bankConnections         BankConnection[]
+  bankStates              BankAuthorizationState[]
+  bankIgnoredTransactions BankIgnoredTransaction[]
+  clients                 Client[]
+  projects                Project[]
+  revenueDocuments        RevenueDocument[]
+  revenuePayments         RevenuePayment[]
+  revenueRefunds          RevenueRefund[]
+  revenueWriteOffs        RevenueWriteOff[]
+  billingRates            BillingRate[]
+  internalCostRates       InternalCostRate[]
+  businessExpenses        BusinessExpense[]
+  sellerSetting           SellerSetting?
+  quotes                  Quote[]
+  paymentAccounts         PaymentAccount[]
+  alerts                  Alert[]
+  alertRules              AlertRule[]
+  auditEvents             AuditEvent[]
+  exchangeRates           ExchangeRateSnapshot[]
+  costEntries             CostEntry[]
+  aiBudgets               AiBudget[]
+  aiSubscriptions         AiSubscription[]
+  projectMappings         ProjectMapping[]
+  costImportMappings      CostImportMapping[]
+  agents                  Agent[]
+  agentRuns               AgentRun[]
+  aiCostLines             AiCostLine[]
+  aiUsageLines            AiUsageLine[]
+  aiConnections           AiProviderConnection[]
+  allocationPolicies      AllocationPolicy[]
+  providerInvoices        ProviderInvoice[]
 }
 
 /// Activation of one catalog module (`src/modules/catalog`) in one workspace. The key is
@@ -384,8 +515,8 @@ model User {
   auditEvents          AuditEvent[]
   memberships          WorkspaceMember[]
   sessions             Session[]
-  sentInvitations      WorkspaceInvitation[] @relation("InvitationInviter")
-  acceptedInvitations  WorkspaceInvitation[] @relation("InvitationAcceptor")
+  sentInvitations      WorkspaceInvitation[]   @relation("InvitationInviter")
+  acceptedInvitations  WorkspaceInvitation[]   @relation("InvitationAcceptor")
 }
 
 /// One signed-in browser session, persisted so the owner can revoke it.
@@ -431,6 +562,7 @@ model Account {
   transactions     Transaction[]
   recurringEntries RecurringEntry[]
   goals            Goal[]
+  bankLink         BankAccountLink?
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
@@ -855,6 +987,14 @@ model Client {
   contactName String?
   email       String?
   notes       String?
+  /// Registration identifier printed on quotes (SIREN, or the client's own id).
+  legalId     String?
+  addressLine1 String?
+  addressLine2 String?
+  postalCode   String?
+  city         String?
+  country      String   @default("France")
+  vatNumber    String?
   /// Null while active; set by an archive and cleared by a restore.
   archivedAt  DateTime? @db.Timestamptz(3)
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
@@ -864,6 +1004,7 @@ model Client {
   projects         Project[]
   revenueDocuments RevenueDocument[]
   billingRates     BillingRate[]
+  quotes           Quote[]
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
@@ -898,6 +1039,7 @@ model Project {
   /// archiving a client keeps its projects linked.
   client           Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
   revenueDocuments RevenueDocument[]
+  mappings         ProjectMapping[]
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
@@ -1092,6 +1234,146 @@ model BusinessExpense {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, startDate])
+}
+
+/// Commercial identity and defaults of the micro-business workspace: the seller block
+/// printed on every quote, its bank details, the numbering pattern and the default
+/// legal texts. One row per workspace, like `SalarySetting`.
+///
+/// A quote snapshots this row when it is created, so editing the settings later never
+/// alters an existing quote. The logo is stored as a data URL (already resized by the
+/// browser) to keep the deployment free of a file store; it is small enough to be
+/// snapshotted with each quote.
+model SellerSetting {
+  id          String  @id @default(cuid())
+  workspaceId String  @unique
+  name        String
+  legalForm   String?
+  shareCapital Decimal? @db.Decimal(18, 2)
+  siren       String?
+  vatNumber   String?
+  email       String?
+  phone       String?
+  addressLine1 String?
+  addressLine2 String?
+  postalCode   String?
+  city         String?
+  country      String  @default("France")
+  /// Data URL of the logo (PNG, JPEG or WebP, resized by the browser).
+  logoDataUrl  String? @db.Text
+  /// Legacy single-account fields, kept for quotes issued before payment accounts
+  /// existed. New quotes use `paymentAccountSnapshot`; this stays as a fallback.
+  bankName     String?
+  iban         String?
+  bic          String?
+  /// Default payment method and account proposed by a new quote.
+  defaultPaymentMethod    QuotePaymentMethod @default(BANK_TRANSFER)
+  defaultPaymentAccountId String?
+  defaultSpecialMention String?
+  defaultLatePenalties  String?
+  defaultRecoveryFee    Decimal @default(40) @db.Decimal(18, 2)
+  defaultDiscountText   String?
+  /// Numbering: `{PREFIX}`, `{YYYY}`, `{MM}` and `{SEQ:n}` are the only tokens.
+  numberPrefix  String  @default("D")
+  numberPattern String  @default("{PREFIX}-{YYYY}-{SEQ:4}")
+  counter       Int     @default(0)
+  /// Year the counter belongs to; a new year restarts it when `resetYearly`.
+  counterYear   Int?
+  resetYearly   Boolean @default(true)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  defaultPaymentAccount PaymentAccount? @relation("SellerDefaultAccount", fields: [defaultPaymentAccountId], references: [id], onDelete: SetNull)
+}
+
+/// A bank account the emitter can put on a quote: a label, the bank name and the
+/// IBAN/BIC. A workspace may hold several; `SellerSetting.defaultPaymentAccountId`
+/// proposes one and each quote snapshots the selected account.
+model PaymentAccount {
+  id          String   @id @default(cuid())
+  workspaceId String
+  label       String
+  bankName    String?
+  iban        String?
+  bic         String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  defaultForSeller SellerSetting[]  @relation("SellerDefaultAccount")
+  quotes           Quote[]
+
+  @@unique([workspaceId, label])
+  @@index([workspaceId])
+}
+///
+/// One French quote ("devis") of the micro-business workspace.
+///
+/// The seller and client blocks are snapshots taken at creation (JSON), so later edits
+/// to the settings or the client never rewrite a sent quote. Line amounts are stored
+/// exactly; totals are recomputed from the lines on every read. The number is unique
+/// per workspace and allocated from `SellerSetting` in the same transaction as the
+/// insert, so a re-run or a double click cannot create a duplicate.
+model Quote {
+  id          String      @id @default(cuid())
+  workspaceId String
+  clientId    String
+  number      String
+  issueDate   DateTime    @db.Date
+  expiryDate  DateTime    @db.Date
+  saleType    QuoteSaleType
+  status      QuoteStatus @default(BROUILLON)
+  /// EUR for now: a quote never mixes currencies.
+  currency    String      @default("EUR") @db.Char(3)
+  /// Seller block copied from `SellerSetting` at creation.
+  sellerSnapshot Json
+  /// Client block copied from `Client` at creation (refreshed when the client changes).
+  clientSnapshot Json
+  specialMention String?
+  latePenalties  String?
+  recoveryFee    Decimal @default(40) @db.Decimal(18, 2)
+  discountText   String?
+  /// Payment chosen for this quote and the selected account, snapshotted at save.
+  paymentMethod    QuotePaymentMethod @default(BANK_TRANSFER)
+  paymentAccountId String?
+  paymentAccountSnapshot Json?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client    Client      @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  paymentAccount PaymentAccount? @relation(fields: [paymentAccountId], references: [id], onDelete: SetNull)
+  lines     QuoteLine[]
+
+  @@unique([workspaceId, number])
+  @@index([workspaceId, status, issueDate])
+  @@index([workspaceId, clientId])
+}
+
+/// One product line of a quote. `description` holds the bullet list printed under the
+/// product name, one entry per line. The position is unique inside the quote and is
+/// what the editor reorders.
+model QuoteLine {
+  id          String            @id @default(cuid())
+  quoteId     String
+  position    Int
+  name        String
+  /// Bullet list under the product name, one entry per line.
+  description String[]          @default([])
+  quantity    Decimal           @db.Decimal(18, 3)
+  unit        QuoteUnit         @default(UNIT)
+  /// Free-text label used when `unit` is `CUSTOM`.
+  customUnit  String?
+  unitPriceHT Decimal           @db.Decimal(18, 2)
+  vatRate     Decimal           @db.Decimal(4, 1)
+  discountKind  QuoteDiscountKind @default(NONE)
+  discountValue Decimal         @default(0) @db.Decimal(18, 2)
+
+  quote Quote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+
+  @@unique([quoteId, position])
+  @@index([quoteId])
 }
 
 /// A dated obligation of a property: a tax, an insurance premium, a lease renewal,
@@ -1634,8 +1916,10 @@ model CostEntry {
   createdAt        DateTime        @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime        @updatedAt @db.Timestamptz(3)
 
-  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace   Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   allocations CostAllocation[]
+  agentRuns   AgentRunCost[]
+  renewal     AiSubscriptionRenewal?
 
   @@unique([workspaceId, importKey])
   @@index([workspaceId, periodStart])
@@ -1643,6 +1927,82 @@ model CostEntry {
   @@index([workspaceId, projectId])
   @@index([workspaceId, clientId])
   @@index([workspaceId, repository])
+}
+
+/// A monthly AI spend cap on one dimension of the cost ledger (M12-03).
+///
+/// `dimension` is a code validated in `src/modules/ai-costs/budgets.ts` (`workspace`,
+/// `provider`, `project`, `client`, `developer`, `agent`); `dimensionValue` is the
+/// ledger value it watches, `""` for the whole workspace — never NULL, so the
+/// uniqueness constraint holds (NULL is not comparable in PostgreSQL). The amount is a
+/// cap in its own currency: spend in another currency is never compared nor converted.
+/// The cycle is the calendar month, like the AI cost overview.
+model AiBudget {
+  id             String   @id @default(cuid())
+  workspaceId    String
+  dimension      String
+  dimensionValue String   @default("")
+  amount         Decimal  @db.Decimal(18, 2)
+  currency       String   @db.Char(3)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, dimension, dimensionValue, currency])
+}
+
+/// A recurring AI subscription: a plan with seats, renewed every period (M12-05).
+///
+/// Renewals drive the ledger: each due renewal becomes one `CostEntry` (seats × seat
+/// price, actuality DERIVED, tagged `subscription`), recorded once through
+/// `AiSubscriptionRenewal`, then split by the optional allocation policy (M9-03).
+/// Cancelling stamps `cancelledOn` and stops later renewals; nothing is deleted, so the
+/// renewals already booked keep their history. `allowance` is the usage credit included
+/// each period, in the subscription's currency: metered spend of the same provider
+/// beyond it is the overage. `ownerId` is a developer identifier, like the ledger's.
+model AiSubscription {
+  id                 String              @id @default(cuid())
+  workspaceId        String
+  provider           String
+  plan               String
+  seats              Int
+  seatPrice          Decimal             @db.Decimal(18, 2)
+  currency           String              @db.Char(3)
+  frequency          RecurrenceFrequency @default(MONTHLY)
+  /// First renewal day; later renewals keep its day of month (clamped to short months).
+  startDate          DateTime            @db.Date
+  /// First day no longer billed; `null` while active.
+  cancelledOn        DateTime?           @db.Date
+  allowance          Decimal?            @db.Decimal(18, 2)
+  ownerId            String?
+  allocationPolicyId String?
+  /// The user who declared it: the manual source of its renewal entries.
+  createdBy          String
+  notes              String?
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
+
+  workspace        Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  allocationPolicy AllocationPolicy?       @relation(fields: [allocationPolicyId], references: [id], onDelete: SetNull)
+  renewals         AiSubscriptionRenewal[]
+
+  @@index([workspaceId])
+}
+
+/// One renewal already booked in the ledger. The unique pair makes the booking
+/// re-runnable: a renewal date is turned into a cost entry once, whatever the replays.
+model AiSubscriptionRenewal {
+  id             String   @id @default(cuid())
+  subscriptionId String
+  renewalDate    DateTime @db.Date
+  costEntryId    String   @unique
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  subscription AiSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  costEntry    CostEntry      @relation(fields: [costEntryId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionId, renewalDate])
 }
 
 /// A split of one entry across dimensions. The unallocated remainder is derived
@@ -1712,8 +2072,9 @@ model AllocationPolicy {
   createdAt   DateTime             @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime             @updatedAt @db.Timestamptz(3)
 
-  workspace Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  versions  AllocationPolicyVersion[]
+  workspace     Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  versions      AllocationPolicyVersion[]
+  subscriptions AiSubscription[]
 
   @@unique([workspaceId, name])
 }
@@ -1800,7 +2161,8 @@ model ExchangeRateSnapshot {
   source        Json
   recordedAt    DateTime @default(now()) @db.Timestamptz(3)
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invoices  ProviderInvoice[]
 
   @@index([workspaceId, baseCurrency, quoteCurrency, rateDate], map: "ExchangeRateSnapshot_workspace_pair_rateDate_idx")
 }
@@ -1839,7 +2201,8 @@ model AgentVersion {
   fingerprint      String   @db.Char(64)
   createdAt        DateTime @default(now()) @db.Timestamptz(3)
 
-  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  agent Agent      @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  runs  AgentRun[]
 
   @@unique([agentId, version])
   @@index([agentId, fingerprint])
@@ -1877,6 +2240,136 @@ model AiCostLine {
 
   @@unique([workspaceId, connectionKey, externalId])
   @@index([workspaceId, connectionKey, periodStart])
+}
+
+/// Metadata of one AI provider invoice, typed by hand (M11-06). Never the document
+/// itself. Compared with the provider-reported `AiCostLine` totals of its period;
+/// neither side ever overwrites the other.
+model ProviderInvoice {
+  id                     String   @id @default(cuid())
+  workspaceId            String
+  /// `AiProvider` code, for example `OPENAI`.
+  provider               String
+  number                 String
+  /// First calendar day billed, inclusive.
+  periodStart            DateTime @db.Date
+  /// Last calendar day billed, inclusive.
+  periodEnd              DateTime @db.Date
+  issuedOn               DateTime @db.Date
+  currency               String   @db.Char(3)
+  /// Total due as printed on the invoice. Signed: a credit note is negative.
+  total                  Decimal  @db.Decimal(18, 2)
+  /// Rate used to express the provider-reported cost in the invoice currency, when
+  /// they differ. Required by `FX` lines.
+  exchangeRateSnapshotId String?
+  notes                  String?
+  createdAt              DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace    Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  exchangeRate ExchangeRateSnapshot? @relation(fields: [exchangeRateSnapshotId], references: [id], onDelete: Restrict)
+  lines        ProviderInvoiceLine[]
+
+  @@unique([workspaceId, provider, number])
+  @@index([workspaceId, periodStart])
+  @@index([exchangeRateSnapshotId])
+}
+
+/// One line of a provider invoice. Child table: reached only through its invoice,
+/// which is workspace-scoped (M7-04).
+model ProviderInvoiceLine {
+  id        String              @id @default(cuid())
+  invoiceId String
+  /// 0-based order on the invoice.
+  position  Int
+  label     String
+  /// Signed: a credit or a discount is negative.
+  amount    Decimal             @db.Decimal(18, 2)
+  category  InvoiceLineCategory
+
+  invoice ProviderInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@unique([invoiceId, position])
+}
+
+/// Which part of a repository a mapping selects (M14-01), most specific first.
+enum ProjectMappingSelector {
+  PATH_PREFIX
+  BRANCH
+  LABEL
+  MILESTONE
+  REPOSITORY
+}
+
+/// Ties one selector of one repository to one commercial project (M14-01).
+///
+/// Resolution order and ambiguity rules live in `src/modules/micro-business/mapping.ts`:
+/// an item matched by several projects at the same level goes to review, never to a
+/// guess. `repository` is the provider full name, lowercased; `value` is `""` for a
+/// whole-repository mapping, never NULL, so the unique constraint holds. One selector
+/// maps to one project only.
+model ProjectMapping {
+  id          String                 @id @default(cuid())
+  workspaceId String
+  projectId   String
+  repository  String
+  selector    ProjectMappingSelector
+  value       String                 @default("")
+  createdAt   DateTime               @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, repository, selector, value])
+  @@index([workspaceId, projectId])
+}
+
+/// One execution of an agent version (M13-02). Metadata only: no prompt or
+/// completion content. Every optional field left `null` is unknown, never zero;
+/// a run missing any of them reads as partial (see `src/modules/agents/run.ts`).
+model AgentRun {
+  id                   String                     @id @default(cuid())
+  workspaceId          String
+  agentVersionId       String
+  /// Dedupe key from the reporting system: re-ingesting it updates the run.
+  externalRef          String
+  traceId              String?
+  startedAt            DateTime?                  @db.Timestamptz(3)
+  endedAt              DateTime?                  @db.Timestamptz(3)
+  inputTokens          Int?
+  outputTokens         Int?
+  retries              Int?
+  toolCalls            Int?
+  result               AgentRunResult?
+  /// Who or what started the run: a member id, `ci`, `schedule`...
+  initiator            String?
+  /// Pull request, issue or commit URLs the run delivered to.
+  deliveryLinks        String[]                   @default([])
+  taskType             AgentTaskType              @default(UNKNOWN)
+  outcome              AgentRunOutcome            @default(UNKNOWN)
+  /// `null` until an adapter or a person sets the task type or outcome.
+  classificationSource AgentClassificationSource?
+  createdAt            DateTime                   @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime                   @updatedAt @db.Timestamptz(3)
+
+  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agentVersion AgentVersion   @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
+  costs        AgentRunCost[]
+
+  @@unique([workspaceId, externalRef])
+  @@index([agentVersionId])
+}
+
+/// Run <-> cost entry link, readable both ways. A run with no link has an unknown cost.
+model AgentRunCost {
+  runId       String
+  costEntryId String
+
+  run       AgentRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  costEntry CostEntry @relation(fields: [costEntryId], references: [id], onDelete: Cascade)
+
+  @@id([runId, costEntryId])
+  @@index([costEntryId])
 }
 
 /// State of a stored AI provider credential (M11-05).
@@ -1957,4 +2450,128 @@ model AiUsageLine {
 
   @@unique([workspaceId, connectionKey, externalId])
   @@index([workspaceId, connectionKey, periodStart])
+}
+
+/// A read-only bank connection authorised through finAPI's hosted Web Form (M20-02).
+///
+/// `externalConnectionId` is null while the owner is still in the hosted form: no
+/// finAPI connection exists yet. It is set once finAPI finalises the flow, and the
+/// unique constraint then prevents the same external connection being attached twice
+/// to one workspace. Imported transactions never hang off this row, so disconnecting
+/// or deleting the connection cannot delete ledger rows.
+model BankConnection {
+  id                     String               @id @default(cuid())
+  workspaceId            String
+  externalConnectionId   String?
+  bankName               String
+  status                 BankConnectionStatus @default(PENDING)
+  /// Expiry of the hosted authorisation, when finAPI returns one.
+  authorisationExpiresAt DateTime?            @db.Timestamptz(3)
+  /// Instant of the last successful transaction synchronisation (M20-04).
+  lastSyncedAt           DateTime?            @db.Timestamptz(3)
+  /// Safe error code of the last failed attempt, never a payload or an IBAN.
+  lastSyncError          String?
+  /// Run counters of the last attempt (counts only, no labels or amounts).
+  lastRunCounters        Json?
+  /// Atomic per-connection run guard. Cleared when the run finishes; a stale value
+  /// older than the takeover window can be replaced (M20-04).
+  syncStartedAt          DateTime?            @db.Timestamptz(3)
+  /// Instant of the last attempt, manual or scheduled (diagnostics and cooldown).
+  lastAttemptAt          DateTime?            @db.Timestamptz(3)
+  /// UTC calendar day and count of provider updates, capped at four per day (M20-05).
+  syncAttemptDate        DateTime?            @db.Date
+  syncAttemptsCount      Int                  @default(0)
+  createdAt              DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime             @updatedAt @db.Timestamptz(3)
+
+  workspace    Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  identity     BankIdentity?
+  states       BankAuthorizationState[]
+  accountLinks BankAccountLink[]
+
+  @@unique([workspaceId, externalConnectionId])
+  @@index([workspaceId])
+  @@index([workspaceId, status])
+}
+
+/// One external bank account mapped to one internal budget account (M20-03).
+///
+/// The full IBAN is never stored, only a masked display label. An internal account has
+/// at most one bank source, and an external account is mapped once per connection.
+/// Deleting the link (or the connection) never deletes an imported transaction: the
+/// ledger rows belong to the internal account, not to this row.
+model BankAccountLink {
+  id                String   @id @default(cuid())
+  connectionId      String
+  accountId         String
+  externalAccountId String
+  maskedIban        String
+  currency          String   @db.Char(3)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  connection BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  account    Account        @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalAccountId])
+  @@unique([accountId])
+  @@index([connectionId])
+}
+
+/// The application-managed finAPI user identity that authorises data reads for one
+/// connection. Both credentials are encrypted with INTEGRATION_ENCRYPTION_KEY; they
+/// are decrypted only server-side to obtain a user token and never returned.
+model BankIdentity {
+  connectionId       String   @id
+  usernameCiphertext String
+  passwordCiphertext String
+  createdAt          DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+
+  connection BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+}
+
+/// One hosted authorisation attempt (M20-02).
+///
+/// `id` is an unguessable single-use token carried in the callback and browser-return
+/// URLs. It is bound to the session, user, workspace and connection, expires quickly,
+/// and `usedAt` makes the browser return replay-proof. The row is kept after use so a
+/// late server-side callback can still resolve the connection. `userId` and
+/// `sessionId` have no foreign key: the state must remain readable long enough for the
+/// callback even if the session is revoked or the account is re-seeded.
+model BankAuthorizationState {
+  id           String                  @id
+  workspaceId  String
+  userId       String
+  sessionId    String
+  connectionId String
+  action       BankAuthorizationAction
+  /// finAPI's hosted form identifier; a callback must name the same form.
+  webFormId    String
+  expiresAt    DateTime                @db.Timestamptz(3)
+  usedAt       DateTime?               @db.Timestamptz(3)
+  createdAt    DateTime                @default(now()) @db.Timestamptz(3)
+
+  workspace  Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, webFormId])
+  @@index([expiresAt])
+}
+
+/// A deleted imported bank transaction that must not come back on the next sync
+/// (M20-04). Written in the same database transaction as the deletion; it carries the
+/// external reference only, never a label or an amount.
+model BankIgnoredTransaction {
+  id          String   @id @default(cuid())
+  workspaceId String
+  externalRef String
+  /// Safe reason code, for example "deleted_imported".
+  reason      String
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, externalRef])
+  @@index([workspaceId, createdAt])
 }

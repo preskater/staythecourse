@@ -22,7 +22,9 @@ jobs:
       SEED_OWNER_EMAIL: owner@example.test
       SEED_OWNER_PASSWORD: Fictitious-Password-2026
       SEED_OWNER_NAME: Proprietaire fictif
-      SEED_WORKSPACE_MODULES: budget,real-estate,development
+      SEED_WORKSPACE_MODULES: budget,real-estate,development,micro-business
+      # Fictitious quote: the real reference file is gitignored and absent from CI.
+      SEED_QUOTE_DEMO: "true"
 
     services:
       postgres:

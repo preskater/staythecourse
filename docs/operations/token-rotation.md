@@ -10,8 +10,10 @@ from the application.
 | Secret | Where it lives | What a rotation invalidates |
 | --- | --- | --- |
 | GitHub / GitLab token | Encrypted with AES-256-GCM in `IntegrationConnection.credentialsCiphertext` | Nothing, if replaced correctly: the next synchronisation uses it. |
-| AI provider key (OpenAI, Anthropic, OpenRouter) | Encrypted with AES-256-GCM in `AiProviderConnection.credentialsCiphertext` | Nothing, if replaced from the page: the new key is tested before it overwrites the old one. |
-| `INTEGRATION_ENCRYPTION_KEY` | `.env` or the deployment secret store | Every stored provider token and AI provider key becomes unreadable. |
+| AI provider key (OpenAI, Anthropic, OpenRouter, Cursor) | Encrypted with AES-256-GCM in `AiProviderConnection.credentialsCiphertext` | Nothing, if replaced from the page: the new key is tested before it overwrites the old one. |
+| `FINAPI_CLIENT_SECRET` | `.env` or the deployment secret store; never in the database | Nothing local: the next token acquisition uses the new secret. Rotate it in the finAPI dashboard too. |
+| finAPI user identity | Encrypted with AES-256-GCM in `BankIdentity` | Unreadable if `INTEGRATION_ENCRYPTION_KEY` changes; the bank must be reconnected. |
+| `INTEGRATION_ENCRYPTION_KEY` | `.env` or the deployment secret store | Every stored provider token, AI provider key and finAPI identity becomes unreadable. |
 | `AUTH_SECRET` | `.env` or the deployment secret store | Every session (all devices are signed out). |
 | Owner password | bcrypt hash in the `User` row | Every session, including the current one. |
 
@@ -59,6 +61,26 @@ new URL creates a second connection, and the old one remains in the list because
 interface has no delete action yet. Confirm this is acceptable before connecting; the
 old token should be revoked at the old instance, and its snapshots stop updating.
 
+## Rotating `FINAPI_CLIENT_ID` / `FINAPI_CLIENT_SECRET`
+
+**Read-only on the database.** The finAPI client secret is only read from the
+environment; no database row contains it. Rotating it does not touch bank connections,
+account links or imported transactions.
+
+1. **Create the replacement secret in the finAPI dashboard**, keeping the same client
+   and its entitlement. The old secret stays valid until you revoke it.
+2. **Update `FINAPI_CLIENT_SECRET`** (and `FINAPI_CLIENT_ID` if it changed) in `.env` or
+   the deployment secret store.
+3. **Recreate the application** so it reads the new environment
+   (`docker compose --profile full up -d`, or restart `npm run dev` / `npm start`).
+4. **Trigger a bank search or a manual synchronisation** from `/budget/bank`. A `200`
+   token and a run without `UNAUTHORIZED` proves the new secret.
+5. **Revoke the old secret in the finAPI dashboard** once the new one works.
+
+If the secret leaked, revoke it in the finAPI dashboard first, then follow the same
+steps. Bank data in the application is unaffected; the encrypted user identities do not
+depend on the client secret.
+
 ## Replacing or revoking an AI provider key
 
 **Coûts IA → Clés des fournisseurs** (`/ai-costs/connections`), owner or admin only.
@@ -66,11 +88,13 @@ The page shows each key's provider, account, permissions and last test; never th
 not even masked.
 
 The keys are organisation-level and can do more than read: an OpenAI admin key, an
-Anthropic Admin API key, an OpenRouter management key. The application only reads with
-them, but treat each as an administrator credential.
+Anthropic Admin API key, an OpenRouter management key. The Cursor team key is already
+read-only (`read:*`). The application only reads with them, but treat each as an
+administrator credential.
 
 1. **Create the replacement key at the provider.** For OpenAI, restrict the admin key
-   to read access on usage and projects; Anthropic and OpenRouter offer no narrower key.
+   to read access on usage and projects; Anthropic, OpenRouter and Cursor offer no
+   narrower key.
 2. **Paste it** in **Ajouter ou remplacer une clé** with the same **Fournisseur** and
    choose **Tester et enregistrer**. The key is tested with the provider first: a
    refused key is not stored, and the previous one stays in place, unchanged.
@@ -92,9 +116,12 @@ provider and an error code, never the key.
 
 ## Rotating `INTEGRATION_ENCRYPTION_KEY`
 
-**Mutating for provider tokens.** The key decrypts every stored token. Replacing it
-makes the existing ciphertext unreadable, and synchronisation answers `SKIPPED` with
-reason `NO_TOKEN` until each token is entered again.
+**Mutating for provider tokens, AI provider keys and bank identities.** The key decrypts
+every stored token, AI provider key and the finAPI user identities. Replacing it makes
+the existing ciphertext unreadable: synchronisation answers `SKIPPED` with reason
+`NO_TOKEN`, AI provider keys read **Refusée** with « clé enregistrée illisible », and
+bank runs answer `SKIPPED` with `IDENTITY_UNREADABLE` until each credential is entered
+again (bank connections must be disconnected and reconnected).
 
 Plan a single sitting: the application cannot mix two keys, and re-entering one token
 under the new key while keeping the old key for the others is not supported.
@@ -116,7 +143,9 @@ under the new key while keeping the old key for the others is not supported.
    instance URL, new or same token value) and run a synchronisation. AI provider keys
    read **Refusée** with « clé enregistrée illisible » after **Tester la clé**: replace
    each one from `/ai-costs/connections`.
-6. Destroy the old key once every connection has synchronised.
+6. For **each bank connection**, disconnect it and connect the bank again; the imported
+   transactions stay. Reauthorisation alone cannot work while the identity is unreadable.
+7. Destroy the old key once every connection has synchronised.
 
 **Rollback:** going back to the old key works only while no token has been re-entered
 under the new key. After the first replacement, the two keys own different ciphertexts

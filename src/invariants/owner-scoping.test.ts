@@ -261,6 +261,18 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
       OWNER,
       { baseCurrency: "USD", quoteCurrency: "EUR", asOf: date },
     ],
+    readAiBudgetSpend: [
+      OWNER,
+      [{ id: "fixture", dimension: "project", dimensionValue: "fixture", amount: new Decimal("1.00"), currency: "EUR" }],
+      date,
+      date,
+    ],
+    readSubscriptionMetered: [
+      OWNER,
+      [{ id: "fixture", provider: "fixture", currency: "EUR", frequency: "MONTHLY", startDate: date, cancelledOn: null, allowance: new Decimal("1.00") }],
+      new Date("2026-02-01T00:00:00.000Z"),
+    ],
+    readForecastInputs: [OWNER, { start: date, end: date, today: date }],
     readCostExplorer: [
       OWNER,
       { dimensions: {}, from: date, to: date, groupBy: "provider", page: 1 },
@@ -294,6 +306,9 @@ const MODULES = {
   identity: () => import("@/modules/identity/repository"),
   integrations: () => import("@/modules/integrations/repository"),
   aiCosts: () => import("@/modules/ai-costs/repository"),
+  projectMappings: () => import("@/modules/micro-business/mapping.repository"),
+  profitability: () => import("@/modules/profitability/repository"),
+  aiSubscriptions: () => import("@/modules/ai-costs/subscription.repository"),
   aiConnections: () => import("@/modules/ai-costs/connections.repository"),
   agents: () => import("@/modules/agents/repository"),
 };

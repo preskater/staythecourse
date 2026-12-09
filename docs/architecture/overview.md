@@ -17,9 +17,11 @@ the pages that consume it.
 | `catalog` | Module catalog (stable keys, prerequisites, configuration schemas) and per-workspace activation. Navigation and the module guards read from it. | `catalog.ts`, `repository.ts` |
 | `budget` | Accounts, categories, transactions, monthly budgets, budget follow-up, salary simulation, recurring forecasts, financial goals, the savings threshold and monthly aggregation. | `domain.ts`, `totals.ts`, `salary.ts`, `report.ts`, `recurrence.ts`, `goals.ts`, `savings.ts`, `transactions.ts`, `repository.ts` |
 | `real-estate` | Properties, cashflow entries, due dates, the double-counting rule, financing, property events and property indicators. | `domain.ts`, `events.ts`, `kpis.ts`, `repository.ts` |
-| `micro-business` | Clients and projects of a commercial workspace: billing model, status, reference currency, key dates, archive/restore. Revenue documents (invoices, credit notes) and their settling movements (payments, refunds, write-offs), with the derived statement per invoice. | `domain.ts`, `revenue.ts`, `repository.ts` |
+| `micro-business` | Clients and projects of a commercial workspace: billing model, status, reference currency, key dates, archive/restore. Revenue documents (invoices, credit notes) and their settling movements (payments, refunds, write-offs), with the derived statement per invoice.  Repository-to-project mappings (M14-01, `mapping.ts`): a repository, label, milestone, branch or folder resolves to one project, most specific level first (folder → branch → label → milestone → repository, longest folder wins); two projects at the deciding level is "ambiguous" and goes to the review queue of `/micro-business/mapping`, like unmapped activity — never attributed by guess. | `domain.ts`, `revenue.ts`, `mapping.ts`, `mapping.repository.ts`, `repository.ts` |
 | `ai-costs` | Exact cost entries (amount, currency, mandatory actuality, immutable source reference, billing period), their allocation across project/client/repository/developer/agent/issue/PR/environment/tag dimensions, and frozen exchange-rate snapshots used to normalise an amount into another currency (M9-04). Conservation is exact in cents; finalized entries are immutable. No provider call yet. | `domain.ts`, `actuality.ts`, `source.ts`, `money.ts`, `amount.ts`, `dimensions.ts`, `allocation.ts`, `ledger.ts`, `exchange.ts`, `overview.ts`, `explorer.ts`, `repository.ts` |
+| `profitability` | Project profitability (M15-01): one pure, versioned calculation (`rules.ts`, rules `v1`) of recognised revenue, direct cost, overhead spread by revenue, contribution margin and project result, per currency, never converted. Every result carries its rule version; costs are attributed once (allocations first, remainder to the entry's project) and conserve per currency. `service.ts` is the single entry point and requires `read-internal-rates`. No page yet (M15-03). | `rules.ts`, `repository.ts`, `service.ts` |
 | `integrations` | Read-only GitHub and GitLab connections, provider adapters, snapshots, GitHub delivery history (M14-02). | `domain.ts`, `adapter.ts`, `github.ts`, `github-delivery.ts`, `github-delivery.query.ts`, `gitlab.ts`, `repository.ts` |
+| `bank` | Read-only bank connections through finAPI Access and hosted Web Form 2.0 (M20-02 to M20-06): client and user tokens, connection lifecycle, single-use authorisation state, revocation, workspace-scoped account links, an idempotent insert-only transaction import with tombstones, an atomic per-connection run lock, manual/scheduled triggers with provider limits and persisted counters. No bank credential or full IBAN is stored; personal workspaces are owner-only. Scheduling is an external job. | `config.ts`, `finapi-client.ts`, `domain.ts`, `connection-service.ts`, `sync.ts`, `repository.ts` |
 | `alerts` | Deterministic warning engine: rule configuration, one bounded evaluation pass, episode lifecycle (fingerprint suppression, dismissal). Rules sit next to their data: `budget/alerts.ts`, `integrations/alerts.ts`, `real-estate/alerts.ts`. | `domain.ts`, `lifecycle.ts`, `refresh.ts`, `repository.ts` |
 | `search` | Global search across the owner's own entities and provider snapshots, one bounded and grouped result set per query. | `domain.ts`, `repository.ts` |
 | `dashboard` | Read-only aggregation for the home page, plus the situation summary exported as Markdown. | `queries.ts`, `summary.ts`, `summary-markdown.ts` |
@@ -82,6 +84,37 @@ only matrix; the guards compose it with the session and the active workspace.
   ownership moves only through the explicit, owner-only transfer action (M8-01).
 - **Server-side only.** Pages may hide a control for comfort, but no component decides
   access: the role is read from the session's membership on every request.
+
+### Bank connections (M20-02)
+
+`bank` is separate from `integrations`: finAPI is an AIS provider, and its hosted Web
+Form owns the bank credentials and the SCA. A `BankConnection` is workspace-scoped; its
+`BankIdentity` holds the application-managed finAPI user credentials, encrypted with
+`INTEGRATION_ENCRYPTION_KEY`. A `BankAuthorizationState` is an unguessable single-use
+token bound to the session, user, workspace and connection, valid for 30 minutes, and
+carried in both the server callback URL and the browser return URL.
+
+- `POST /api/bank/callback` is server-to-server and has no session: the state and the
+  matching `webFormId` authenticate it, and it always answers an empty `204`.
+- `GET /api/bank/return` requires a session, consumes the state atomically and redirects
+  to a fixed path; a `returnTo` parameter is ignored.
+- `startBankConnectionAction`, `reauthorizeBankConnectionAction` and
+  `disconnectBankConnectionAction` start from `requireModule("budget", "write")`.
+- Disconnect revokes at finAPI, deletes the identity and keeps local transactions. The
+  operator procedure is [Bank connections](../operations/bank-connections.md).
+
+Account mapping (M20-03): `/budget/bank` reads the external accounts with the user
+token and shows only a masked identifier (last four characters) and the currency. A
+`BankAccountLink` maps one external account to one internal account: the internal
+account is unique (one bank source), its currency must equal the external one, and an
+archived account is refused. Unmapping deletes the link only; imported transactions,
+once M20-04 exists, stay on the internal account.
+
+The bank feature is owner-only in a personal workspace, stores no full IBAN, BIC,
+holder identity or raw payload, and the sync job is an external, bounded pass (at most
+once a day, four provider updates per connection per UTC day, manual cooldown). The
+privacy, retention, revocation and rollback procedure is in
+[Bank connections](../operations/bank-connections.md).
 
 ### Write path
 
@@ -225,6 +258,22 @@ asked for: a cascade here would silently change what a property is worth.
   (manual entry today, CSV import when M9-05 lands) — there is no live rate feed, and no
   rate is ever inferred. Snapshots are workspace-scoped and are never updated or deleted
   in code.
+- **Invoice reconciliation** (`ProviderInvoice` / `ProviderInvoiceLine`, M11-06,
+  `/ai-costs/reconciliation`) compares three figures per provider period without letting
+  one overwrite another: the estimate (`CostEntry` ESTIMATED with a `PROVIDER` source),
+  the provider-reported cost (`AiCostLine` buckets **starting** inside the invoice's
+  inclusive UTC days) and the invoice, typed by hand as **metadata only** — the document
+  is never stored. The provider sum keeps full precision, is converted with the invoice's
+  own rate snapshot when the currencies differ and is rounded half-up to the cent once;
+  without a snapshot it stays **unknown** ("taux manquant"), never zero. Only `USAGE`
+  lines are compared with it, within the M11-02 tolerance of **0.01**; `CREDIT`,
+  `DISCOUNT`, `TAX` and `FX` lines are classified adjustments, and an `FX` line requires
+  the rate snapshot. `OTHER` lines stay unmatched and keep the invoice in "écart", as
+  does any gap between the total and the sum of its lines (exact to the cent). A month
+  with reported usage and no invoice reads "facture manquante"; an invoice without
+  reported usage reads "usage manquant". Invoices are never updated: a correction is a
+  delete (audited) and a new entry. A manual or CSV estimate names no provider (the
+  ledger's source constraint), so it does not appear in the estimate column.
 - **Imports** are made re-runnable by a unique constraint on
   `(accountId, externalRef)`: replaying an import fails loudly instead of
   duplicating a line. The manual CSV import (page « Importer un CSV », see below) uses
@@ -1494,6 +1543,36 @@ age is not restorability: that verification is SO-04.
   per page). It filters on the entry's own dimensions, so its unfiltered total over
   the cycle equals the overview's; allocations are not attributed yet (M9-03), and the
   ledger has no model or API-key column to filter on.
+  The `?tab=budgets` view (M12-03) stores monthly AI caps (`AiBudget`) for the whole
+  workspace or one provider, project, client, developer or agent, each in one
+  currency (never converted). Two alert kinds reuse the alert engine:
+  `AI_BUDGET_THRESHOLD` (preventive, default 80 %) and `AI_BUDGET_OVERRUN`, which takes
+  over past the cap and resolves the threshold episode. A budget with no entry in its
+  scope this month stays quiet. Budget and alert-rule changes are audited
+  (`ai_budget.create`, `ai_budget.delete`, `alert_rules.save`). There is no per-model
+  budget (no model column) and no spend cut-off.
+  The `?tab=subscriptions` view (M12-05) is the subscription register
+  (`AiSubscription`): provider, plan, seats × seat price, cadence (monthly, quarterly,
+  yearly, the recurring forecasts' calendar rules), included allowance, owner and an
+  optional allocation policy (seat, percentage or revenue — the kinds that need no
+  typed measure). Each due renewal is booked once (`AiSubscriptionRenewal`, unique per
+  date) as a DERIVED entry tagged `subscription`, covering the paid period, then split
+  by the policy. Booking runs when the page renders and after a save; it is
+  idempotent. Cancelling stamps `cancelledOn` (first unbilled day) and keeps every
+  booked renewal. The tab shows the core formula per currency: metered usage (entries
+  without the tag) + subscriptions (tagged entries). Overage is metered spend of the
+  same provider and currency over the current period beyond the allowance; no metered
+  entry reads "no data". Editing a subscription is not supported: cancel and declare a
+  new one.
+  The overview's billing-cycle forecast (M12-04, `forecast.ts`) is always labelled
+  estimated, per currency and never converted: metered spend to date + daily rate ×
+  remaining days + subscription renewals booked this cycle + renewals the register
+  schedules before its end. The daily rate is the metered spend of the last 14 days
+  (today included, by entry period start) divided by 14; fewer than 5 days with metered
+  spend in that window reads "insufficient data" and shows no total. Metered usage
+  follows the calendar month for every provider (the ledger has no per-provider invoice
+  cycle); subscriptions renew on their own day, a renewal on the month's last day
+  counting in that month. The forecast card lists every assumption.
   There is no cost entry UI, no import, no provider synchronisation, no exchange-rate conversion and no
   profitability calculation yet. Finalization is per entry, not a separate
   period-closing record: every entry of a period must be finalized to close it.

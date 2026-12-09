@@ -141,6 +141,11 @@ export default async function BudgetPage({
           label: "Importer un CSV",
           hint: "Rapprochement manuel, aperçu avant écriture",
         },
+        {
+          href: "/budget/bank",
+          label: "Connexion bancaire",
+          hint: "Lire les comptes via finAPI (M20-03)",
+        },
       ],
     },
     {

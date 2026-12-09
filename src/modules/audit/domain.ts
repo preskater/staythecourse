@@ -44,15 +44,39 @@ export const AUDIT_ACTIONS = [
   // Recurring business expenses (M10-05): definitions, never ledger rows.
   "business_expense.create",
   "business_expense.delete",
+  // Repository-to-project mappings (M14-01): they decide where delivery costs land.
+  "project_mapping.create",
+  "project_mapping.delete",
   // CSV cost import (M9-05): counts and the import identifier, never a row.
   "cost.import",
   // Unallocated-cost inbox (M9-06): bulk actions, counts and the policy version only.
   "cost.allocate",
   "cost.finalize",
+  // Provider invoices (M11-06): the invoice identifier and its line count, never an amount.
+  "cost.invoice_create",
+  "cost.invoice_delete",
   // Configuration that changes what the dashboard computes.
   "rate.write",
   "rate.billing_write",
   "rate.internal_write",
+  "alert_rules.save",
+  "ai_budget.create",
+  "ai_budget.delete",
+  "ai_subscription.create",
+  "ai_subscription.cancel",
+  // Estimate versions (M10-04). Kept for the trail's history: the feature was replaced
+  // by quotes, but the trail is append-only and old rows may carry these codes.
+  "estimate.version_create",
+  "estimate.approve",
+  // Quotes (M10-04 replacement): the document's lifecycle and its deliveries.
+  "quote.create",
+  "quote.update",
+  "quote.duplicate",
+  "quote.delete",
+  "quote.pdf",
+  "quote.export",
+  "quote.import",
+  "quote.settings_write",
   "module.enable",
   "module.disable",
   // Workspace membership lifecycle (M8-01). The invitation token and the invited
@@ -66,6 +90,14 @@ export const AUDIT_ACTIONS = [
   // Provider connections and deferred reads.
   "integration.connect",
   "integration.sync",
+  // Bank connections (M20-02). IDs, statuses and counts only: no IBAN, no label.
+  "bank.connect",
+  "bank.reauthorize",
+  "bank.disconnect",
+  "bank.sync",
+  "bank.access_refused",
+  "bank.link_account",
+  "bank.unlink_account",
   // AI provider credentials (M11-05): the secret itself is never recorded.
   "ai_connection.connect",
   "ai_connection.rotate",
@@ -99,11 +131,20 @@ export const AUDIT_ENTITY_TYPES = [
   "BILLING_RATE",
   "INTERNAL_COST_RATE",
   "BUSINESS_EXPENSE",
+  "PROJECT_MAPPING",
   "COST_IMPORT",
   "COST_ENTRY",
+  "PROVIDER_INVOICE",
+  "ESTIMATE",
+  "QUOTE",
+  "QUOTE_SETTINGS",
   "MODULE",
+  "ALERT_RULE",
+  "AI_BUDGET",
+  "AI_SUBSCRIPTION",
   "INVITATION",
   "INTEGRATION",
+  "BANK_CONNECTION",
   "OPERATION",
 ] as const;
 

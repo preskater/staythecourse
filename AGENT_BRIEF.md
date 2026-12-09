@@ -115,6 +115,18 @@ docs/                architecture/overview.md, decisions/
   `upcomingBusinessExpenses` computes the renewals on read with the budget's cadence and
   clamping rules, so recomputation is duplicate-free. Every amount is a planning
   estimate, never a payment or tax advice.
+- `SellerSetting` (one row per workspace) holds the emitter printed on quotes, the
+  default payment method and account, the numbering pattern and the default legal texts.
+  `PaymentAccount` stores the selectable RIBs (label, bank, IBAN, BIC); one is the
+  default and a quote may choose another. `Quote` copies the seller and client blocks as
+  JSON snapshots at creation and stores the chosen account snapshot
+  (`paymentAccountSnapshot`) and payment method, so later edits never rewrite an issued
+  document; `QuoteLine` holds the bullet list, quantity, unit, price, VAT and optional
+  discount. The number is unique per workspace and allocated in one atomic SQL update
+  (`RESET` decided in the same statement); totals are computed in integer cents from the
+  lines, never stored. A quote issued before payment accounts existed reads its seller's
+  legacy bank fields as the effective account; the migration backfills them into a first
+  `PaymentAccount`.
 - `ProjectSnapshot` / `IssueSnapshot` / `MilestoneSnapshot` are keyed by
   `(connectionId, externalId)` — that is what makes a sync re-runnable.
 
@@ -130,11 +142,12 @@ docs/                architecture/overview.md, decisions/
 | `npm test` | Vitest, one run (`npm run test:watch` to keep it running). No database, no network: adapters get an injected fake `fetch`. |
 | `npm run build` | Production build. It type-checks test files too. |
 | `npm run db:migrate` / `npm run db:deploy` | Create + apply a migration (dev) / apply pending migrations (deploy, CI). |
-| `npm run db:seed` | Creates the single owner, their personal workspace and initial modules from `SEED_*`; idempotent. |
-| `npm run db:verify-seed` | Checks the seed output (one owner, one `OWNER` workspace, selected modules) on a fresh/throwaway database. |
+| `npm run db:seed` | Creates the single owner, their personal workspace and initial modules from `SEED_*`; idempotent. Seeds quotes from `reference/devis.local.json` when present, or the fictitious demo with `SEED_QUOTE_DEMO=true`. |
+| `npm run db:verify-seed` | Checks the seed output (one owner, one `OWNER` workspace, selected modules; the demo quote with 24 bullets when `SEED_QUOTE_DEMO=true`) on a fresh/throwaway database. |
 | `npm run db:studio` | Prisma Studio. |
 
-Local flow: `npm install`, `npm run db:generate`, copy `.env.example` to `.env`,
+Local flow: `npm install`, `npm run db:generate`, `npx playwright install chromium`
+(quote PDFs), copy `.env.example` to `.env`,
 `docker compose up -d --wait db`, `npm run db:migrate`, `npm run db:seed`,
 `npm run dev`.
 
@@ -273,6 +286,16 @@ http://dashboard.localhost:8888 (the proxy belongs to the `full` profile).
   cadence rules (clamped day, cadence from the start month, inclusive end) — no row is
   materialised, so no duplicate can be created. Amounts are planning estimates only; no
   payment, budget entry or tax advice.
+- Quotes (`/micro-business/estimates`, « Devis »): a French quote editor with a live A4
+  preview and a server-rendered PDF. The seller and client blocks are snapshotted at
+  creation; the number follows a configurable pattern (`{PREFIX}`, `{YYYY}`, `{MM}`,
+  `{SEQ:n}`) allocated atomically, with an optional yearly reset and a manual override
+  that can advance the counter. Totals round once per line, and the VAT detail is
+  grouped by rate. `/micro-business/settings` manages the emitter, a built-in default
+  logo, the payment methods and many bank accounts (one proposed by default); a quote
+  selects one account and prints its snapshot in the payment block. Drafts autosave;
+  the JSON backup is additive on import (existing numbers are skipped). The real
+  reference PDF and local seed file stay in the gitignored `reference/`.
 - AI costs (`src/modules/ai-costs`): canonical `CostEntry` (signed exact amount,
   currency, mandatory actuality, immutable source reference, inclusive period, optional
   dimensions) and `CostAllocation` splits across project/client/repository/developer/
@@ -309,10 +332,10 @@ http://dashboard.localhost:8888 (the proxy belongs to the `full` profile).
 ## Not implemented (do not assume they exist)
 
 - No scheduler/cron for sync — the function exists, only the manual trigger ships.
-- The `micro-business` module has clients, projects, revenue documents, rate cards and
-  recurring business expenses: no estimate/version or business-to-personal transfer yet
-  (M10-04 and later). Revenue records cannot be edited or deleted: a credit note,
-  refund or write-off is the explicit correction path.
+- The `micro-business` module has clients, projects, revenue documents, rate cards,
+  recurring business expenses and quotes: no business-to-personal transfer yet.
+  Revenue records cannot be edited or deleted: a credit note, refund or write-off
+  is the explicit correction path.
 - Properties and cashflow entries cannot be edited or deleted from the interface yet.
   Loans (financing), accounts (rename/retype/archive/restore), categories
   (rename/merge/delete) and recurring series (edit) are managed in the interface

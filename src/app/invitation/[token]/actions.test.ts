@@ -64,7 +64,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 const EXPIRES = new Date("2026-11-20T12:00:00Z");
-/** Clearly in the past, because the action reads the real clock. */
+/** Clearly before the frozen clock. */
 const EXPIRED = new Date("2020-01-01T00:00:00Z");
 
 const pendingInvitation = {

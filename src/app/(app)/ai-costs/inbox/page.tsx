@@ -21,6 +21,7 @@ import type { CostSourceReference } from "@/modules/ai-costs/source";
 import { hasModule } from "@/modules/catalog/catalog";
 import { canManageBusinessRecords } from "@/modules/identity/workspace";
 import { listProjects } from "@/modules/micro-business/repository";
+import { AiCostsTabs } from "../ai-costs-tabs";
 import { InboxTable, type InboxPolicyOption, type InboxRow } from "./inbox-table";
 
 export const dynamic = "force-dynamic";
@@ -124,6 +125,8 @@ export default async function CostInboxPage() {
           </Link>
         }
       />
+
+      <AiCostsTabs current="inbox" />
 
       {view.kind === "error" ? (
         <Notice tone="error">

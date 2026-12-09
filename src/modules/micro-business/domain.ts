@@ -82,6 +82,14 @@ export type ClientSummary = {
   contactName: string | null;
   email: string | null;
   notes: string | null;
+  /** Registration identifier printed on quotes (SIREN, or the client's own id). */
+  legalId: string | null;
+  addressLine1: string | null;
+  addressLine2: string | null;
+  postalCode: string | null;
+  city: string | null;
+  country: string;
+  vatNumber: string | null;
   archived: boolean;
   /** Every project linked to this client, archived ones included. */
   projectCount: number;
@@ -114,6 +122,14 @@ const clientFields = z.object({
     { message: "Adresse e-mail invalide." },
   ),
   notes: optionalText(2000, "Les notes sont limitées à 2000 caractères."),
+  // Printed on quotes; all optional because a client may be an individual.
+  legalId: optionalText(40, "L'identifiant est limité à 40 caractères."),
+  addressLine1: optionalText(160, "L'adresse est limitée à 160 caractères."),
+  addressLine2: optionalText(160, "La seconde ligne est limitée à 160 caractères."),
+  postalCode: optionalText(20, "Le code postal est limité à 20 caractères."),
+  city: optionalText(120, "La ville est limitée à 120 caractères."),
+  country: optionalText(80, "Le pays est limité à 80 caractères."),
+  vatNumber: optionalText(40, "Le numéro de TVA est limité à 40 caractères."),
 });
 
 export const clientInputSchema = clientFields;
@@ -183,6 +199,13 @@ export function toClientFormInitialValues(client: ClientSummary) {
     contactName: client.contactName ?? "",
     email: client.email ?? "",
     notes: client.notes ?? "",
+    legalId: client.legalId ?? "",
+    addressLine1: client.addressLine1 ?? "",
+    addressLine2: client.addressLine2 ?? "",
+    postalCode: client.postalCode ?? "",
+    city: client.city ?? "",
+    country: client.country,
+    vatNumber: client.vatNumber ?? "",
   };
 }
 
