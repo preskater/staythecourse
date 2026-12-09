@@ -38,6 +38,11 @@ import type {
   HouseholdGoalRow,
   HouseholdTransactionRow,
 } from "./household";
+import type {
+  RecommendationBudgetRow,
+  RecommendationEvidence,
+  RecommendationHistoryRow,
+} from "./recommendations";
 import type { LabelUsage } from "./suggestions";
 import { signedTransferLegs } from "./transfers";
 
@@ -2494,6 +2499,244 @@ export async function listHouseholdAccountBalances(
       new Decimal(row._sum.amount?.toString() ?? "0"),
     ]),
   );
+}
+
+/* Budget recommendations (M8-05)                                              */
+
+/**
+ * The shared history one recommendation window may read.
+ *
+ * Same scope rule as the household overview: SHARED transactions on SHARED accounts,
+ * categorised income and expenses only. Bounded; a cut is reported so the caller hides
+ * the recommendations rather than computing them on a partial history.
+ */
+export async function listRecommendationHistory(
+  viewer: Viewer,
+  window: { from: Date; to: Date },
+): Promise<{ rows: RecommendationHistoryRow[]; truncated: boolean }> {
+  const rows = await getPrisma().transaction.findMany({
+    where: {
+      workspaceId: viewer.workspaceId,
+      scope: "SHARED",
+      account: { scope: "SHARED" },
+      categoryId: { not: null },
+      type: { in: ["INCOME", "EXPENSE"] },
+      operationDate: { gte: window.from, lt: window.to },
+    },
+    orderBy: [{ operationDate: "asc" }, { id: "asc" }],
+    take: SERIES_ROW_LIMIT + 1,
+    select: {
+      categoryId: true,
+      type: true,
+      amount: true,
+      currency: true,
+      operationDate: true,
+      category: { select: { name: true, kind: true } },
+    },
+  });
+  const truncated = rows.length > SERIES_ROW_LIMIT;
+
+  return {
+    rows: (truncated ? rows.slice(0, SERIES_ROW_LIMIT) : rows).map((row) => ({
+      categoryId: row.categoryId as string,
+      categoryName: row.category?.name ?? "",
+      categoryKind: (row.category?.kind ?? "EXPENSE") as CategoryKind,
+      type: row.type as TransactionType,
+      amount: new Decimal(row.amount.toString()),
+      currency: assertCurrency(row.currency),
+      operationDate: row.operationDate,
+    })),
+    truncated,
+  };
+}
+
+/** The shared envelopes of the target month, oldest first. */
+export async function listRecommendationBudgets(
+  viewer: Viewer,
+  period: { year: number; month: number },
+): Promise<RecommendationBudgetRow[]> {
+  const rows = await getPrisma().budget.findMany({
+    where: {
+      workspaceId: viewer.workspaceId,
+      scope: "SHARED",
+      year: period.year,
+      month: period.month,
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: {
+      id: true,
+      userId: true,
+      categoryId: true,
+      currency: true,
+      amount: true,
+      createdAt: true,
+    },
+  });
+
+  return rows.map((row) => ({
+    id: row.id,
+    userId: row.userId,
+    categoryId: row.categoryId,
+    currency: assertCurrency(row.currency),
+    amount: new Decimal(row.amount.toString()),
+    createdAt: row.createdAt,
+  }));
+}
+
+/**
+ * The decisions already recorded for one target month and formula version.
+ *
+ * Decisions are household-level (they are computed from shared rows only), so this read
+ * is workspace-scoped rather than actor-scoped; it does not expose anything private.
+ */
+export async function listRecommendationDecisions(
+  viewer: Viewer,
+  period: { year: number; month: number; formulaVersion: number },
+): Promise<{ categoryId: string; currency: Currency }[]> {
+  const rows = await getPrisma().budgetRecommendation.findMany({
+    where: {
+      workspaceId: viewer.workspaceId,
+      targetYear: period.year,
+      targetMonth: period.month,
+      formulaVersion: period.formulaVersion,
+    },
+    select: { categoryId: true, currency: true },
+  });
+
+  return rows.map((row) => ({
+    categoryId: row.categoryId,
+    currency: assertCurrency(row.currency),
+  }));
+}
+
+/** Thrown inside the decision transaction when the target envelope is no longer writable. */
+class BudgetNotWritableError extends Error {
+  constructor() {
+    super("The recommended budget is no longer writable.");
+    this.name = "BudgetNotWritableError";
+  }
+}
+
+export type RecommendationDecisionInput = {
+  categoryId: string;
+  currency: Currency;
+  targetYear: number;
+  targetMonth: number;
+  formulaVersion: number;
+  proposedAmount: Decimal;
+  previousAmount: Decimal | null;
+  evidence: RecommendationEvidence;
+};
+
+/**
+ * Accepts one recommendation: the decision and the envelope change land together.
+ *
+ * The decision row is written first, so the unique key refuses a second acceptance
+ * before any budget is written; the transaction then updates the target envelope (or
+ * creates a SHARED one owned by the accepting member) and stores its id on the decision.
+ * Any failure rolls the whole thing back.
+ */
+export async function applyBudgetRecommendationDecision(
+  viewer: Viewer,
+  input: RecommendationDecisionInput & { budgetId: string | null },
+): Promise<"ok" | "already" | "budget_not_writable"> {
+  try {
+    await getPrisma().$transaction(async (tx) => {
+      const decision = await tx.budgetRecommendation.create({
+        data: {
+          workspaceId: viewer.workspaceId,
+          userId: viewer.userId,
+          categoryId: input.categoryId,
+          currency: input.currency,
+          targetYear: input.targetYear,
+          targetMonth: input.targetMonth,
+          formulaVersion: input.formulaVersion,
+          proposedAmount: input.proposedAmount.toFixed(2),
+          previousAmount: input.previousAmount?.toFixed(2) ?? null,
+          status: "APPLIED",
+          evidence: input.evidence,
+        },
+        select: { id: true },
+      });
+
+      let budgetId: string;
+      if (input.budgetId) {
+        const { count } = await tx.budget.updateMany({
+          where: {
+            id: input.budgetId,
+            workspaceId: viewer.workspaceId,
+            ...writableBy(viewer),
+          },
+          data: { amount: input.proposedAmount.toFixed(2) },
+        });
+        if (count !== 1) {
+          throw new BudgetNotWritableError();
+        }
+        budgetId = input.budgetId;
+      } else {
+        const created = await tx.budget.create({
+          data: {
+            workspaceId: viewer.workspaceId,
+            userId: viewer.userId,
+            scope: "SHARED",
+            categoryId: input.categoryId,
+            year: input.targetYear,
+            month: input.targetMonth,
+            currency: input.currency,
+            amount: input.proposedAmount.toFixed(2),
+          },
+          select: { id: true },
+        });
+        budgetId = created.id;
+      }
+
+      await tx.budgetRecommendation.update({
+        where: { id: decision.id },
+        data: { budgetId },
+      });
+    });
+
+    return "ok";
+  } catch (error) {
+    if (error instanceof BudgetNotWritableError) {
+      return "budget_not_writable";
+    }
+    if (isUniqueConstraintError(error)) {
+      return "already";
+    }
+    throw error;
+  }
+}
+
+/** Dismisses one recommendation; no budget is touched. */
+export async function dismissBudgetRecommendationDecision(
+  viewer: Viewer,
+  input: RecommendationDecisionInput,
+): Promise<"ok" | "already"> {
+  try {
+    await getPrisma().budgetRecommendation.create({
+      data: {
+        workspaceId: viewer.workspaceId,
+        userId: viewer.userId,
+        categoryId: input.categoryId,
+        currency: input.currency,
+        targetYear: input.targetYear,
+        targetMonth: input.targetMonth,
+        formulaVersion: input.formulaVersion,
+        proposedAmount: input.proposedAmount.toFixed(2),
+        previousAmount: input.previousAmount?.toFixed(2) ?? null,
+        status: "DISMISSED",
+        evidence: input.evidence,
+      },
+    });
+
+    return "ok";
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      return "already";
+    }
+    throw error;
+  }
 }
 
 /**
