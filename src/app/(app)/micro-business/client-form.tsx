@@ -15,6 +15,13 @@ export type ClientFormValues = {
   contactName: string;
   email: string;
   notes: string;
+  legalId: string;
+  addressLine1: string;
+  addressLine2: string;
+  postalCode: string;
+  city: string;
+  country: string;
+  vatNumber: string;
 };
 
 const EMPTY: Omit<ClientFormValues, "id"> = {
@@ -22,6 +29,13 @@ const EMPTY: Omit<ClientFormValues, "id"> = {
   contactName: "",
   email: "",
   notes: "",
+  legalId: "",
+  addressLine1: "",
+  addressLine2: "",
+  postalCode: "",
+  city: "",
+  country: "France",
+  vatNumber: "",
 };
 
 function formDefaults(client?: ClientFormValues | null): ClientInput {
@@ -32,6 +46,13 @@ function formDefaults(client?: ClientFormValues | null): ClientInput {
     contactName: values.contactName,
     email: values.email,
     notes: values.notes,
+    legalId: values.legalId,
+    addressLine1: values.addressLine1,
+    addressLine2: values.addressLine2,
+    postalCode: values.postalCode,
+    city: values.city,
+    country: values.country,
+    vatNumber: values.vatNumber,
   };
 }
 
@@ -39,9 +60,17 @@ function formDefaults(client?: ClientFormValues | null): ClientInput {
  * Creates or edits a client.
  *
  * An archived client can still be edited: archiving hides it from the entry forms, it
- * does not freeze its details.
+ * does not freeze its details. The address and legal identifiers are printed on quotes;
+ * they stay optional because a client may be an individual.
  */
-export function ClientForm({ client }: { client?: ClientFormValues | null }) {
+export function ClientForm({
+  client,
+  onCreated,
+}: {
+  client?: ClientFormValues | null;
+  /** Called with the new id after an inline creation (quote editor). */
+  onCreated?: (clientId: string) => void;
+}) {
   const form = useForm<ClientInput>({
     resolver: zodResolver(clientInputSchema, undefined, { raw: true }),
     defaultValues: formDefaults(client),
@@ -51,6 +80,16 @@ export function ClientForm({ client }: { client?: ClientFormValues | null }) {
     client?.id ? updateClientAction({ ...values, id: client.id }) : createClientAction(values),
   );
   const { errors, isSubmitting } = form.formState;
+
+  const createdId =
+    result?.status === "ok" && typeof result.data?.id === "string"
+      ? result.data.id
+      : null;
+  useEffect(() => {
+    if (createdId) {
+      onCreated?.(createdId);
+    }
+  }, [createdId, onCreated]);
 
   useEffect(() => {
     form.reset(formDefaults(client));
@@ -83,6 +122,94 @@ export function ClientForm({ client }: { client?: ClientFormValues | null }) {
           className={inputClass}
           autoComplete="off"
           {...form.register("email")}
+        />
+      </Field>
+
+      <Field
+        label="SIREN / Identifiant"
+        htmlFor="client-legal-id"
+        error={errors.legalId?.message}
+        hint="Imprimé sur le devis. Facultatif."
+      >
+        <input
+          id="client-legal-id"
+          className={inputClass}
+          autoComplete="off"
+          {...form.register("legalId")}
+        />
+      </Field>
+
+      <Field
+        label="Adresse"
+        htmlFor="client-address-1"
+        error={errors.addressLine1?.message}
+        hint="Facultatif."
+      >
+        <input
+          id="client-address-1"
+          className={inputClass}
+          autoComplete="off"
+          {...form.register("addressLine1")}
+        />
+      </Field>
+
+      <Field
+        label="Complément d'adresse"
+        htmlFor="client-address-2"
+        error={errors.addressLine2?.message}
+        hint="Facultatif."
+      >
+        <input
+          id="client-address-2"
+          className={inputClass}
+          autoComplete="off"
+          {...form.register("addressLine2")}
+        />
+      </Field>
+
+      <Field
+        label="Code postal"
+        htmlFor="client-postal-code"
+        error={errors.postalCode?.message}
+        hint="Facultatif."
+      >
+        <input
+          id="client-postal-code"
+          className={inputClass}
+          autoComplete="off"
+          {...form.register("postalCode")}
+        />
+      </Field>
+
+      <Field label="Ville" htmlFor="client-city" error={errors.city?.message} hint="Facultatif.">
+        <input
+          id="client-city"
+          className={inputClass}
+          autoComplete="off"
+          {...form.register("city")}
+        />
+      </Field>
+
+      <Field label="Pays" htmlFor="client-country" error={errors.country?.message}>
+        <input
+          id="client-country"
+          className={inputClass}
+          autoComplete="off"
+          {...form.register("country")}
+        />
+      </Field>
+
+      <Field
+        label="N° de TVA"
+        htmlFor="client-vat"
+        error={errors.vatNumber?.message}
+        hint="Facultatif."
+      >
+        <input
+          id="client-vat"
+          className={inputClass}
+          autoComplete="off"
+          {...form.register("vatNumber")}
         />
       </Field>
 

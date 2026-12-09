@@ -66,6 +66,19 @@ export const AUDIT_ACTIONS = [
   "ai_budget.delete",
   "ai_subscription.create",
   "ai_subscription.cancel",
+  // Estimate versions (M10-04). Kept for the trail's history: the feature was replaced
+  // by quotes, but the trail is append-only and old rows may carry these codes.
+  "estimate.version_create",
+  "estimate.approve",
+  // Quotes (M10-04 replacement): the document's lifecycle and its deliveries.
+  "quote.create",
+  "quote.update",
+  "quote.duplicate",
+  "quote.delete",
+  "quote.pdf",
+  "quote.export",
+  "quote.import",
+  "quote.settings_write",
   "module.enable",
   "module.disable",
   // Workspace membership lifecycle (M8-01). The invitation token and the invited
@@ -87,6 +100,11 @@ export const AUDIT_ACTIONS = [
   "bank.access_refused",
   "bank.link_account",
   "bank.unlink_account",
+  // AI provider credentials (M11-05): the secret itself is never recorded.
+  "ai_connection.connect",
+  "ai_connection.rotate",
+  "ai_connection.validate",
+  "ai_connection.revoke",
   // Operator procedures, recorded by a server-side job rather than the browser.
   "backup.run",
   "restore.run",
@@ -119,6 +137,9 @@ export const AUDIT_ENTITY_TYPES = [
   "COST_IMPORT",
   "COST_ENTRY",
   "LOAN",
+  "ESTIMATE",
+  "QUOTE",
+  "QUOTE_SETTINGS",
   "MODULE",
   "ALERT_RULE",
   "AI_BUDGET",

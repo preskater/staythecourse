@@ -85,6 +85,59 @@ enum BusinessExpenseKind {
   RESERVE
 }
 
+/// The nature of a quote, printed in its header. A single quote is either a sale of
+/// goods or a provision of services; the two carry different legal mentions.
+enum QuoteSaleType {
+  GOODS_DELIVERY
+  SERVICE_PROVISION
+}
+
+/// The lifecycle of a quote. Drafts are autosaved; the other states are set by the
+/// owner when the client answers. Nothing is derived: the stored status is what the
+/// list displays.
+enum QuoteStatus {
+  BROUILLON
+  ENVOYE
+  ACCEPTE
+  REFUSE
+  EXPIRE
+}
+
+/// How a quote line is measured. `CUSTOM` carries its own free-text label in
+/// `customUnit`; the others have a fixed French label.
+enum QuoteUnit {
+  UNIT
+  KG
+  G
+  HOUR
+  DAY
+  MONTH
+  FLAT_RATE
+  METER
+  SQUARE_METER
+  LITER
+  CUSTOM
+}
+
+/// How a line discount is expressed. `PERCENT` is a percentage of the line's gross
+/// amount; `AMOUNT` is deducted as an exact amount in the quote's currency.
+enum QuoteDiscountKind {
+  NONE
+  PERCENT
+  AMOUNT
+}
+
+/// How a quote is paid. The label is printed in the payment block; the bank details
+/// come from the selected `PaymentAccount` when one is chosen.
+enum QuotePaymentMethod {
+  BANK_TRANSFER
+  CARD
+  CHEQUE
+  CASH
+  DIRECT_DEBIT
+  OTHER
+}
+
 /// Recurring obligations of a property that are not financial transactions yet.
 enum PropertyEventKind {
   TAX
@@ -363,6 +416,9 @@ model Workspace {
   billingRates            BillingRate[]
   internalCostRates       InternalCostRate[]
   businessExpenses        BusinessExpense[]
+  sellerSetting           SellerSetting?
+  quotes                  Quote[]
+  paymentAccounts         PaymentAccount[]
   alerts                  Alert[]
   alertRules              AlertRule[]
   auditEvents             AuditEvent[]
@@ -376,6 +432,7 @@ model Workspace {
   agentRuns               AgentRun[]
   aiCostLines             AiCostLine[]
   aiUsageLines            AiUsageLine[]
+  aiConnections           AiProviderConnection[]
   allocationPolicies      AllocationPolicy[]
 }
 
@@ -1001,6 +1058,14 @@ model Client {
   contactName String?
   email       String?
   notes       String?
+  /// Registration identifier printed on quotes (SIREN, or the client's own id).
+  legalId     String?
+  addressLine1 String?
+  addressLine2 String?
+  postalCode   String?
+  city         String?
+  country      String   @default("France")
+  vatNumber    String?
   /// Null while active; set by an archive and cleared by a restore.
   archivedAt  DateTime? @db.Timestamptz(3)
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
@@ -1010,6 +1075,7 @@ model Client {
   projects         Project[]
   revenueDocuments RevenueDocument[]
   billingRates     BillingRate[]
+  quotes           Quote[]
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
@@ -1239,6 +1305,146 @@ model BusinessExpense {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, startDate])
+}
+
+/// Commercial identity and defaults of the micro-business workspace: the seller block
+/// printed on every quote, its bank details, the numbering pattern and the default
+/// legal texts. One row per workspace, like `SalarySetting`.
+///
+/// A quote snapshots this row when it is created, so editing the settings later never
+/// alters an existing quote. The logo is stored as a data URL (already resized by the
+/// browser) to keep the deployment free of a file store; it is small enough to be
+/// snapshotted with each quote.
+model SellerSetting {
+  id          String  @id @default(cuid())
+  workspaceId String  @unique
+  name        String
+  legalForm   String?
+  shareCapital Decimal? @db.Decimal(18, 2)
+  siren       String?
+  vatNumber   String?
+  email       String?
+  phone       String?
+  addressLine1 String?
+  addressLine2 String?
+  postalCode   String?
+  city         String?
+  country      String  @default("France")
+  /// Data URL of the logo (PNG, JPEG or WebP, resized by the browser).
+  logoDataUrl  String? @db.Text
+  /// Legacy single-account fields, kept for quotes issued before payment accounts
+  /// existed. New quotes use `paymentAccountSnapshot`; this stays as a fallback.
+  bankName     String?
+  iban         String?
+  bic          String?
+  /// Default payment method and account proposed by a new quote.
+  defaultPaymentMethod    QuotePaymentMethod @default(BANK_TRANSFER)
+  defaultPaymentAccountId String?
+  defaultSpecialMention String?
+  defaultLatePenalties  String?
+  defaultRecoveryFee    Decimal @default(40) @db.Decimal(18, 2)
+  defaultDiscountText   String?
+  /// Numbering: `{PREFIX}`, `{YYYY}`, `{MM}` and `{SEQ:n}` are the only tokens.
+  numberPrefix  String  @default("D")
+  numberPattern String  @default("{PREFIX}-{YYYY}-{SEQ:4}")
+  counter       Int     @default(0)
+  /// Year the counter belongs to; a new year restarts it when `resetYearly`.
+  counterYear   Int?
+  resetYearly   Boolean @default(true)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  defaultPaymentAccount PaymentAccount? @relation("SellerDefaultAccount", fields: [defaultPaymentAccountId], references: [id], onDelete: SetNull)
+}
+
+/// A bank account the emitter can put on a quote: a label, the bank name and the
+/// IBAN/BIC. A workspace may hold several; `SellerSetting.defaultPaymentAccountId`
+/// proposes one and each quote snapshots the selected account.
+model PaymentAccount {
+  id          String   @id @default(cuid())
+  workspaceId String
+  label       String
+  bankName    String?
+  iban        String?
+  bic         String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  defaultForSeller SellerSetting[]  @relation("SellerDefaultAccount")
+  quotes           Quote[]
+
+  @@unique([workspaceId, label])
+  @@index([workspaceId])
+}
+///
+/// One French quote ("devis") of the micro-business workspace.
+///
+/// The seller and client blocks are snapshots taken at creation (JSON), so later edits
+/// to the settings or the client never rewrite a sent quote. Line amounts are stored
+/// exactly; totals are recomputed from the lines on every read. The number is unique
+/// per workspace and allocated from `SellerSetting` in the same transaction as the
+/// insert, so a re-run or a double click cannot create a duplicate.
+model Quote {
+  id          String      @id @default(cuid())
+  workspaceId String
+  clientId    String
+  number      String
+  issueDate   DateTime    @db.Date
+  expiryDate  DateTime    @db.Date
+  saleType    QuoteSaleType
+  status      QuoteStatus @default(BROUILLON)
+  /// EUR for now: a quote never mixes currencies.
+  currency    String      @default("EUR") @db.Char(3)
+  /// Seller block copied from `SellerSetting` at creation.
+  sellerSnapshot Json
+  /// Client block copied from `Client` at creation (refreshed when the client changes).
+  clientSnapshot Json
+  specialMention String?
+  latePenalties  String?
+  recoveryFee    Decimal @default(40) @db.Decimal(18, 2)
+  discountText   String?
+  /// Payment chosen for this quote and the selected account, snapshotted at save.
+  paymentMethod    QuotePaymentMethod @default(BANK_TRANSFER)
+  paymentAccountId String?
+  paymentAccountSnapshot Json?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client    Client      @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  paymentAccount PaymentAccount? @relation(fields: [paymentAccountId], references: [id], onDelete: SetNull)
+  lines     QuoteLine[]
+
+  @@unique([workspaceId, number])
+  @@index([workspaceId, status, issueDate])
+  @@index([workspaceId, clientId])
+}
+
+/// One product line of a quote. `description` holds the bullet list printed under the
+/// product name, one entry per line. The position is unique inside the quote and is
+/// what the editor reorders.
+model QuoteLine {
+  id          String            @id @default(cuid())
+  quoteId     String
+  position    Int
+  name        String
+  /// Bullet list under the product name, one entry per line.
+  description String[]          @default([])
+  quantity    Decimal           @db.Decimal(18, 3)
+  unit        QuoteUnit         @default(UNIT)
+  /// Free-text label used when `unit` is `CUSTOM`.
+  customUnit  String?
+  unitPriceHT Decimal           @db.Decimal(18, 2)
+  vatRate     Decimal           @db.Decimal(4, 1)
+  discountKind  QuoteDiscountKind @default(NONE)
+  discountValue Decimal         @default(0) @db.Decimal(18, 2)
+
+  quote Quote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+
+  @@unique([quoteId, position])
+  @@index([quoteId])
 }
 
 /// A dated obligation of a property: a tax, an insurance premium, a lease renewal,
@@ -2184,6 +2390,49 @@ model AgentRunCost {
 
   @@id([runId, costEntryId])
   @@index([costEntryId])
+}
+
+/// State of a stored AI provider credential (M11-05).
+enum AiConnectionStatus {
+  /// The last authentication test passed.
+  VALID
+  /// The last authentication test failed: the credential is kept but not trusted.
+  INVALID
+  /// The credential was destroyed here: nothing can be read with it any more.
+  REVOKED
+}
+
+/// One AI provider credential of a workspace (M11-05), separate from the code-hosting
+/// `IntegrationConnection`s. The secret is stored encrypted (AES-256-GCM,
+/// `INTEGRATION_ENCRYPTION_KEY`) and never read back into a response; revoking it
+/// erases the ciphertext and keeps the row, so imported lines keep their connection.
+model AiProviderConnection {
+  id                    String             @id @default(cuid())
+  workspaceId           String
+  /// `AiProvider` code, for example `ANTHROPIC`.
+  provider              String
+  /// Empty string means the provider's public API (see `resolveAiBaseUrl`).
+  instanceUrl           String             @default("")
+  /// `NULL` once revoked.
+  credentialsCiphertext String?
+  /// Display label the provider returned; never the credential.
+  accountLabel          String?
+  /// Permissions the provider reported for the credential, when it reports any.
+  grantedScopes         String[]           @default([])
+  scopesReported        Boolean            @default(false)
+  status                AiConnectionStatus @default(VALID)
+  lastValidatedAt       DateTime?          @db.Timestamptz(3)
+  /// Safe error code of the last failed test, for example `UNAUTHORIZED`.
+  lastValidationError   String?
+  /// Last time a new secret was stored (first connection or rotation).
+  credentialUpdatedAt   DateTime           @db.Timestamptz(3)
+  revokedAt             DateTime?          @db.Timestamptz(3)
+  createdAt             DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime           @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, provider, instanceUrl])
 }
 
 /// Imported AI provider usage lines (M11-03): token and request counts, metadata only.

@@ -126,6 +126,13 @@ describe("client input", () => {
       contactName: null,
       email: null,
       notes: null,
+      legalId: null,
+      addressLine1: null,
+      addressLine2: null,
+      postalCode: null,
+      city: null,
+      country: null,
+      vatNumber: null,
     });
   });
 
@@ -184,6 +191,13 @@ describe("form initial values", () => {
     contactName: null,
     email: null,
     notes: null,
+    legalId: null,
+    addressLine1: null,
+    addressLine2: null,
+    postalCode: null,
+    city: null,
+    country: "France",
+    vatNumber: null,
     archived: false,
     projectCount: 0,
     activeProjectCount: 0,
@@ -205,6 +219,13 @@ describe("form initial values", () => {
       contactName: "",
       email: "",
       notes: "",
+      legalId: "",
+      addressLine1: "",
+      addressLine2: "",
+      postalCode: "",
+      city: "",
+      country: "France",
+      vatNumber: "",
     });
   });
 });
