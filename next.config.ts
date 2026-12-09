@@ -7,6 +7,9 @@ const nextConfig: NextConfig = {
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   // Route Handlers, authentication and PostgreSQL access must stay enabled.
   // Do not replace this with `output: "export"`: a static export cannot serve them.
+  // Playwright loads its own browser binary from disk; bundling it would break the
+  // path resolution. The Dockerfile installs Chromium next to the standalone output.
+  serverExternalPackages: ["playwright"],
 };
 
 export default nextConfig;

@@ -29,6 +29,10 @@ const PAGES: { path: string; moduleKey: ModuleKey; load: () => Promise<{ default
   { path: "/real-estate/[id]", moduleKey: "real-estate", load: () => import("./real-estate/[id]/page") },
   { path: "/micro-business", moduleKey: "micro-business", load: () => import("./micro-business/page") },
   { path: "/micro-business/mapping", moduleKey: "micro-business", load: () => import("./micro-business/mapping/page") },
+  { path: "/micro-business/estimates", moduleKey: "micro-business", load: () => import("./micro-business/estimates/page") },
+  { path: "/micro-business/estimates/new", moduleKey: "micro-business", load: () => import("./micro-business/estimates/new/page") },
+  { path: "/micro-business/estimates/[id]", moduleKey: "micro-business", load: () => import("./micro-business/estimates/[id]/page") },
+  { path: "/micro-business/settings", moduleKey: "micro-business", load: () => import("./micro-business/settings/page") },
   { path: "/integrations", moduleKey: "development", load: () => import("./integrations/page") },
   { path: "/ai-costs", moduleKey: "ai-costs", load: () => import("./ai-costs/page") },
 ];

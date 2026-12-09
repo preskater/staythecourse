@@ -57,8 +57,12 @@ export async function createClientAction(values: unknown): Promise<ActionResult>
     return invalidResult(parsed.error);
   }
 
+  let created: { id: string };
   try {
-    await createClient({ workspaceId: guard.user.workspace.id, ...parsed.data });
+    created = await createClient({
+      workspaceId: guard.user.workspace.id,
+      ...parsed.data,
+    });
   } catch (error) {
     if (isUniqueConstraintError(error)) {
       return rejectedResult("name", DUPLICATE_CLIENT);
@@ -68,7 +72,8 @@ export async function createClientAction(values: unknown): Promise<ActionResult>
   }
 
   refreshBusinessPages();
-  return { status: "ok" };
+  // The id lets the quote editor select a client created inline.
+  return { status: "ok", data: { id: created.id } };
 }
 
 export async function updateClientAction(values: unknown): Promise<ActionResult> {

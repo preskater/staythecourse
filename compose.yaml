@@ -45,6 +45,9 @@ services:
     build:
       context: .
     restart: unless-stopped
+    # Chromium renders quote PDFs. The launch flags already avoid /dev/shm, and this
+    # keeps a comfortable margin if that changes.
+    shm_size: "512mb"
     depends_on:
       db:
         condition: service_healthy

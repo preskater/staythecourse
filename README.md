@@ -177,8 +177,9 @@ Working today:
   explicit billing model (`FIXED_PRICE`, `TIME_AND_MATERIALS`, `RETAINER`, `INTERNAL`,
   `NON_BILLABLE`), a status, its own reference currency and optional start/end dates; a
   billable model requires a client, and `INTERNAL`/`NON_BILLABLE` are shown as producing
-  no revenue. Create/edit through `?editClient=` / `?editProject=`. Only `OWNER` and
-  `ADMIN` write; every member of the workspace reads.
+  no revenue. Create/edit through `?editClient=` / `?editProject=`. A client record also
+  carries the address and legal identifiers (SIREN/ID, VAT number) printed on quotes.
+  Only `OWNER` and `ADMIN` write; every member of the workspace reads.
 - Revenue (`/micro-business/revenue`): invoices and explicit credit notes, plus dated
   payments, refunds and write-offs (all positive magnitudes). Amounts, paid, outstanding
   and the status (open, partially paid, paid, overdue, written off, credited) are
@@ -201,6 +202,21 @@ Working today:
   occurrence, and nothing is written to the budget. Every amount is a planning estimate:
   no payment is made and this is not tax advice. Definitions are created and deleted;
   no occurrence row exists to edit.
+- Quotes (`/micro-business/estimates`, « Devis »): a real French quote editor. The
+  seller block, the payment accounts and their default method, the logo (with a built-in
+  default) and the default legal texts live in the workspace settings
+  (`/micro-business/settings`); each quote copies them at creation, so later edits never
+  rewrite an issued document. The number follows a configurable pattern (`{PREFIX}`,
+  `{YYYY}`, `{MM}`, `{SEQ:n}`), allocated atomically in a transaction with an optional
+  yearly reset and a manual override that can move the counter; totals are computed in
+  integer cents, rounded once per line, with the VAT detail grouped by rate. The editor
+  shows a live A4 preview of the same document the PDF route prints with Chromium; the
+  printed footer numbers every page and long quotes repeat the table header without
+  splitting a row. A quote selects one of the registered bank accounts and a payment
+  method (transfer, card, cheque, cash, direct debit); the payment block prints the
+  snapshot of both. Drafts autosave, and a JSON backup exports or imports the seller,
+  payment accounts, clients, quotes and lines. The reference PDF and the real local
+  seed stay in the gitignored `reference/`.
 - Property events (real-estate, « Échéances et obligations »): taxes, insurance,
   maintenance, leases, inspections, loan deadlines and renovation tracked as dated
   reminders — kind, optional calendar date, status (planned, done, cancelled), notes and
@@ -297,9 +313,19 @@ docker compose up -d --wait db
 npm run db:migrate
 npm run db:seed          # creates the owner and their personal workspace from SEED_* variables
 
-# 4. Run
+# 4. Quote PDFs (used by the « Devis » tab)
+npx playwright install chromium
+
+# 5. Run
 npm run dev              # http://localhost:3000
 ```
+
+The quote seed is data-safe by design. `SEED_QUOTE_DEMO=true` seeds a fictitious demo
+quote on CI or a throwaway database. On a workstation, the real reference document is
+never committed: put its export in `reference/devis.local.json` (the folder is
+gitignored and excluded from the Docker build) and `npm run db:seed` reads it. The
+fictitious demo is not seeded when the real file is present, and an existing seller
+setting is never overwritten by the seed.
 
 Ports 3000 (application or proxy) and 5432 may already be used by another local project.
 Use `PORT=3100 npm run dev`, set `APP_PORT` or `PROXY_PORT` (see
@@ -498,7 +524,7 @@ secret must never be added to that block.
 | `npm run db:generate` | Generate the Prisma client into `src/generated/prisma` (required before typecheck, tests or build) |
 | `npm run db:migrate` | Create and apply a migration (development) |
 | `npm run db:deploy` | Apply pending migrations (deployment) |
-| `npm run db:seed` | Create the owner, their personal workspace and initial modules, or refresh the owner name (the stored password is kept) |
+| `npm run db:seed` | Create the owner, their personal workspace and initial modules, or refresh the owner name (the stored password is kept); seed the quotes from `reference/devis.local.json` when present, or the fictitious demo with `SEED_QUOTE_DEMO=true` |
 | `npm run db:verify-seed` | Check a fresh or throwaway database has one owner, one personal `OWNER` workspace and the selected modules, after running the seed twice |
 | `npm run db:cleanup` | Delete synchronisation runs older than 90 days (keeps the latest success per connection) and audit events older than 365 days |
 | `npm run audit:operation -- backup.run SUCCESS` | Record an operator backup/restore in the audit trail |
