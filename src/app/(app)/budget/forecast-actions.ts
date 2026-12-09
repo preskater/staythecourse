@@ -300,7 +300,12 @@ export async function confirmRecurringOccurrenceAction(values: unknown): Promise
       entityType: "TRANSACTION",
       entityId: transaction.id,
       outcome: "SUCCESS",
-      metadata: { type: entry.type, currency: resolved.account.currency, source: "forecast" },
+      metadata: {
+        type: entry.type,
+        currency: resolved.account.currency,
+        source: "forecast",
+        scope: "PRIVATE",
+      },
     });
 
     const decided = await decideRecurringOccurrence(user.workspace.id, occurrence.id, {

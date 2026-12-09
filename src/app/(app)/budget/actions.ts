@@ -51,6 +51,7 @@ import {
   deleteWorkDay,
   ensureCategory,
   findAccount,
+  findBudget,
   findBudgetByPeriod,
   findCategory,
   findManagedAccount,
@@ -112,8 +113,9 @@ export async function createAccountAction(values: unknown): Promise<ActionResult
     return invalidResult(parsed.error);
   }
 
+  let accountId: string;
   try {
-    await createAccount({
+    const account = await createAccount({
       workspaceId: user.workspace.id,
       userId: user.id,
       scope: parsed.data.scope,
@@ -122,9 +124,20 @@ export async function createAccountAction(values: unknown): Promise<ActionResult
       currency: parsed.data.currency,
       lowBalanceThreshold: parsed.data.lowBalanceThreshold,
     });
+    accountId = account.id;
   } catch (error) {
     return unexpectedResult("createAccount", error);
   }
+
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action: "account.create",
+    entityType: "ACCOUNT",
+    entityId: accountId,
+    outcome: "SUCCESS",
+    metadata: { scope: parsed.data.scope },
+  });
 
   revalidatePath("/budget");
   return { status: "ok" };
@@ -197,7 +210,7 @@ export async function createTransactionAction(values: unknown): Promise<ActionRe
     entityType: "TRANSACTION",
     entityId: transactionId,
     outcome: "SUCCESS",
-    metadata: { type: input.type, currency: resolved.account.currency },
+    metadata: { type: input.type, currency: resolved.account.currency, scope: input.scope },
   });
 
   revalidatePath("/budget");
@@ -268,6 +281,8 @@ export async function updateTransactionAction(values: unknown): Promise<ActionRe
     return resolved.result;
   }
 
+  let existingScope: "PRIVATE" | "SHARED" | "READ_ONLY" = "PRIVATE";
+
   try {
     // A leg of a linked transfer is one half of a movement: correcting it alone would
     // let the two halves diverge. The action refuses and names the way out.
@@ -283,6 +298,8 @@ export async function updateTransactionAction(values: unknown): Promise<ActionRe
     if (grouped) {
       return rejectedResult("id", grouped);
     }
+
+    existingScope = existing.scope;
 
     const updated = await updateTransaction(viewerOf(user), input.id, {
       accountId: resolved.account.id,
@@ -313,7 +330,11 @@ export async function updateTransactionAction(values: unknown): Promise<ActionRe
     entityType: "TRANSACTION",
     entityId: input.id,
     outcome: "SUCCESS",
-    metadata: { type: input.type, currency: resolved.account.currency },
+    metadata: {
+      type: input.type,
+      currency: resolved.account.currency,
+      scope: input.scope ?? existingScope,
+    },
   });
 
   revalidatePath("/budget");
@@ -347,8 +368,12 @@ export async function deleteTransactionAction(values: unknown): Promise<ActionRe
   }
 
   let grouped = false;
+  let deletedScope: "PRIVATE" | "SHARED" | "READ_ONLY" = "PRIVATE";
 
   try {
+    const existing = await findTransaction(viewerOf(user), parsed.data.id);
+    deletedScope = existing?.scope ?? "PRIVATE";
+
     const outcome = await deleteTransaction(viewerOf(user), parsed.data.id);
     if (!outcome.deleted) {
       return rejectedResult("id", "Opération introuvable : elle a peut-être déjà été supprimée.");
@@ -365,7 +390,7 @@ export async function deleteTransactionAction(values: unknown): Promise<ActionRe
     entityType: "TRANSACTION",
     entityId: parsed.data.id,
     outcome: "SUCCESS",
-    metadata: { grouped },
+    metadata: { grouped, scope: deletedScope },
   });
 
   revalidatePath("/budget");
@@ -429,8 +454,9 @@ export async function createBudgetAction(values: unknown): Promise<ActionResult>
     return resolved.result;
   }
 
+  let budgetId: string;
   try {
-    await createBudget({
+    const budget = await createBudget({
       workspaceId: user.workspace.id,
       userId: user.id,
       scope: input.scope,
@@ -440,6 +466,7 @@ export async function createBudgetAction(values: unknown): Promise<ActionResult>
       currency: input.currency,
       amount: input.amount,
     });
+    budgetId = budget.id;
   } catch (error) {
     if (isUniqueConstraintError(error)) {
       return rejectedResult("categoryId", DUPLICATE_BUDGET_MESSAGE);
@@ -447,6 +474,16 @@ export async function createBudgetAction(values: unknown): Promise<ActionResult>
 
     return unexpectedResult("createBudget", error);
   }
+
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action: "budget.create",
+    entityType: "BUDGET",
+    entityId: budgetId,
+    outcome: "SUCCESS",
+    metadata: { scope: input.scope },
+  });
 
   revalidatePath("/budget");
   return { status: "ok" };
@@ -469,6 +506,14 @@ export async function updateBudgetAction(values: unknown): Promise<ActionResult>
   }
 
   try {
+    const existing = await findBudget(viewerOf(user), input.id);
+    if (!existing) {
+      return rejectedResult(
+        "id",
+        "Budget introuvable : il a peut-être été supprimé entre-temps.",
+      );
+    }
+
     const updated = await updateBudget(viewerOf(user), input.id, {
       categoryId: resolved.category.id,
       year: input.month.year,
@@ -484,6 +529,16 @@ export async function updateBudgetAction(values: unknown): Promise<ActionResult>
         "Budget introuvable : il a peut-être été supprimé entre-temps.",
       );
     }
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "budget.update",
+      entityType: "BUDGET",
+      entityId: input.id,
+      outcome: "SUCCESS",
+      metadata: { scope: input.scope ?? existing.scope },
+    });
   } catch (error) {
     if (isUniqueConstraintError(error)) {
       return rejectedResult("categoryId", DUPLICATE_BUDGET_MESSAGE);
@@ -506,10 +561,25 @@ export async function deleteBudgetAction(values: unknown): Promise<ActionResult>
   }
 
   try {
+    const existing = await findBudget(viewerOf(user), parsed.data.id);
+    if (!existing) {
+      return rejectedResult("id", "Budget introuvable : il a peut-être déjà été supprimé.");
+    }
+
     const deleted = await deleteBudget(viewerOf(user), parsed.data.id);
     if (!deleted) {
       return rejectedResult("id", "Budget introuvable : il a peut-être déjà été supprimé.");
     }
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "budget.delete",
+      entityType: "BUDGET",
+      entityId: parsed.data.id,
+      outcome: "SUCCESS",
+      metadata: { scope: existing.scope },
+    });
   } catch (error) {
     return unexpectedResult("deleteBudget", error);
   }
@@ -792,6 +862,7 @@ export async function bookSalaryAction(values: unknown): Promise<ActionResult> {
     metadata: {
       month: `${month.year}-${String(month.month).padStart(2, "0")}`,
       currency: salaryCurrency,
+      scope: "PRIVATE",
     },
   });
 
@@ -845,6 +916,16 @@ export async function updateAccountAction(values: unknown): Promise<ActionResult
     if (!updated) {
       return rejectedResult("id", "Compte introuvable : il a peut-être été supprimé entre-temps.");
     }
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "account.update",
+      entityType: "ACCOUNT",
+      entityId: input.id,
+      outcome: "SUCCESS",
+      metadata: { scope: input.scope ?? account.scope },
+    });
   } catch (error) {
     if (isUniqueConstraintError(error)) {
       return rejectedResult("name", "Un compte porte déjà ce nom.");
@@ -873,10 +954,25 @@ export async function setAccountArchivedAction(values: unknown): Promise<ActionR
   }
 
   try {
+    const account = await findManagedAccount(viewerOf(user), parsed.data.id);
+    if (!account) {
+      return rejectedResult("id", "Compte introuvable : il a peut-être été supprimé entre-temps.");
+    }
+
     const updated = await setAccountArchived(viewerOf(user), parsed.data.id, parsed.data.archived);
     if (!updated) {
       return rejectedResult("id", "Compte introuvable : il a peut-être été supprimé entre-temps.");
     }
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "account.archive",
+      entityType: "ACCOUNT",
+      entityId: parsed.data.id,
+      outcome: "SUCCESS",
+      metadata: { scope: account.scope, archived: parsed.data.archived },
+    });
   } catch (error) {
     return unexpectedResult("setAccountArchived", error);
   }
@@ -1119,7 +1215,7 @@ export async function createTransferAction(values: unknown): Promise<ActionResul
     entityType: "TRANSFER",
     entityId: transfer.groupId,
     outcome: "SUCCESS",
-    metadata: { currency, legs: transfer.transactionIds.length },
+    metadata: { currency, legs: transfer.transactionIds.length, scope: "PRIVATE" },
   });
 
   revalidatePath("/budget");
@@ -1146,7 +1242,12 @@ export async function setTransactionReconciledAction(values: unknown): Promise<A
     return invalidResult(parsed.error);
   }
 
+  let reconciledScope: "PRIVATE" | "SHARED" | "READ_ONLY" = "PRIVATE";
+
   try {
+    const existing = await findTransaction(viewerOf(user), parsed.data.id);
+    reconciledScope = existing?.scope ?? "PRIVATE";
+
     const updated = await setTransactionReconciled(viewerOf(user), {
       transactionId: parsed.data.id,
       reconciled: parsed.data.reconciled,
@@ -1166,7 +1267,7 @@ export async function setTransactionReconciledAction(values: unknown): Promise<A
     entityType: "TRANSACTION",
     entityId: parsed.data.id,
     outcome: "SUCCESS",
-    metadata: { reconciled: parsed.data.reconciled },
+    metadata: { reconciled: parsed.data.reconciled, scope: reconciledScope },
   });
 
   revalidatePath("/budget");
@@ -1194,10 +1295,22 @@ export async function copyBudgetsAction(values: unknown): Promise<ActionResult> 
     const previousKey = shiftMonthKey(budgetMonthKey(target.year, target.month), -1);
     const { year: previousYear, month: previousMonth } = parseMonthKey(previousKey);
 
-    const { created, skipped } = await copyBudgets(viewerOf(user), {
+    const { created, skipped, hasShared } = await copyBudgets(viewerOf(user), {
       from: { year: previousYear, month: previousMonth },
       to: target,
     });
+
+    if (created > 0) {
+      await recordAuditEventSafely({
+        workspaceId: user.workspace.id,
+        actorId: user.id,
+        action: "budget.copy",
+        entityType: "BUDGET",
+        outcome: "SUCCESS",
+        // Scope only: a count would mix private and shared copies in one number.
+        metadata: { scope: hasShared ? "SHARED" : "PRIVATE" },
+      });
+    }
 
     revalidatePath("/budget");
 

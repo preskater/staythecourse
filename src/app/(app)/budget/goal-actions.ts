@@ -9,6 +9,7 @@ import {
 } from "@/lib/actions";
 import { requireModule } from "@/lib/auth/guard";
 import { recordIdInput } from "@/lib/validation";
+import { recordAuditEventSafely } from "@/modules/audit/repository";
 import { viewerOf, type RecordScope, type Viewer } from "@/modules/identity/scope";
 import {
   GOAL_CONTRIBUTION_LINKED_MESSAGE,
@@ -27,6 +28,7 @@ import {
   deleteGoalContribution,
   findAccount,
   findGoal,
+  findGoalContributionContext,
   updateGoal,
 } from "@/modules/budget/repository";
 
@@ -92,13 +94,15 @@ export async function createGoalAction(values: unknown): Promise<ActionResult> {
     return invalidResult(parsed.error);
   }
 
+  const scope = parsed.data.scope ?? "PRIVATE";
+  let goalId: string;
   try {
     const resolved = await resolveGoalInput(viewerOf(user), parsed.data);
     if (!resolved.ok) {
       return resolved.result;
     }
 
-    await createGoal({
+    const created = await createGoal({
       workspaceId: user.workspace.id,
       userId: user.id,
       scope: resolved.input.scope ?? "PRIVATE",
@@ -110,9 +114,20 @@ export async function createGoalAction(values: unknown): Promise<ActionResult> {
       currentAmount: resolved.input.currentAmount,
       accountId: resolved.input.accountId,
     });
+    goalId = created.id;
   } catch (error) {
     return unexpectedResult("createGoal", error);
   }
+
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action: "goal.create",
+    entityType: "GOAL",
+    entityId: goalId,
+    outcome: "SUCCESS",
+    metadata: { scope },
+  });
 
   revalidatePath("/budget");
   return { status: "ok" };
@@ -135,10 +150,25 @@ export async function updateGoalAction(values: unknown): Promise<ActionResult> {
       return resolved.result;
     }
 
+    const existing = await findGoal(viewerOf(user), id);
+    if (!existing) {
+      return rejectedResult("id", "Objectif introuvable : il a peut-être été supprimé entre-temps.");
+    }
+
     const updated = await updateGoal(viewerOf(user), id, resolved.input);
     if (!updated) {
       return rejectedResult("id", "Objectif introuvable : il a peut-être été supprimé entre-temps.");
     }
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "goal.update",
+      entityType: "GOAL",
+      entityId: id,
+      outcome: "SUCCESS",
+      metadata: { scope: resolved.input.scope ?? existing.scope },
+    });
   } catch (error) {
     return unexpectedResult("updateGoal", error);
   }
@@ -157,10 +187,25 @@ export async function deleteGoalAction(values: unknown): Promise<ActionResult> {
   }
 
   try {
+    const existing = await findGoal(viewerOf(user), parsed.data.id);
+    if (!existing) {
+      return rejectedResult("id", "Objectif introuvable : il a peut-être déjà été supprimé.");
+    }
+
     const deleted = await deleteGoal(viewerOf(user), parsed.data.id);
     if (!deleted) {
       return rejectedResult("id", "Objectif introuvable : il a peut-être déjà été supprimé.");
     }
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "goal.delete",
+      entityType: "GOAL",
+      entityId: parsed.data.id,
+      outcome: "SUCCESS",
+      metadata: { scope: existing.scope },
+    });
   } catch (error) {
     return unexpectedResult("deleteGoal", error);
   }
@@ -210,6 +255,16 @@ export async function addGoalContributionAction(values: unknown): Promise<Action
       date: parsed.data.date,
       note: parsed.data.note,
     });
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "goal.contribution_create",
+      entityType: "GOAL",
+      entityId: goal.id,
+      outcome: "SUCCESS",
+      metadata: { scope: goal.scope },
+    });
   } catch (error) {
     return unexpectedResult("addGoalContribution", error);
   }
@@ -228,9 +283,23 @@ export async function deleteGoalContributionAction(values: unknown): Promise<Act
   }
 
   try {
+    const context = await findGoalContributionContext(viewerOf(user), parsed.data.id);
+
     const deleted = await deleteGoalContribution(viewerOf(user), parsed.data.id);
     if (!deleted) {
       return rejectedResult("id", "Contribution introuvable : elle a peut-être déjà été supprimée.");
+    }
+
+    if (context) {
+      await recordAuditEventSafely({
+        workspaceId: user.workspace.id,
+        actorId: user.id,
+        action: "goal.contribution_delete",
+        entityType: "GOAL",
+        entityId: context.goalId,
+        outcome: "SUCCESS",
+        metadata: { scope: context.goalScope },
+      });
     }
   } catch (error) {
     return unexpectedResult("deleteGoalContribution", error);

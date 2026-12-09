@@ -2244,6 +2244,30 @@ export async function createGoalContribution(input: {
   });
 }
 
+/**
+ * The goal a contribution belongs to, and that goal's scope.
+ *
+ * Read before a deletion: the audit entry must name the scope the contribution was
+ * visible under, and the deleted row is gone afterwards.
+ */
+export async function findGoalContributionContext(
+  viewer: Viewer,
+  contributionId: string,
+): Promise<{ goalId: string; goalScope: RecordScope } | null> {
+  const row = await getPrisma().goalContribution.findFirst({
+    where: {
+      id: contributionId,
+      workspaceId: viewer.workspaceId,
+      goal: visibleTo(viewer),
+    },
+    select: { goalId: true, goal: { select: { scope: true } } },
+  });
+
+  return row
+    ? { goalId: row.goalId, goalScope: row.goal.scope as RecordScope }
+    : null;
+}
+
 /** Deletes one contribution; `false` means "already gone or not yours". */
 export async function deleteGoalContribution(
   viewer: Viewer,
@@ -2664,7 +2688,7 @@ export async function listImportCandidates(input: {
 export async function copyBudgets(viewer: Viewer, input: {
   from: { year: number; month: number };
   to: { year: number; month: number };
-}): Promise<{ created: number; skipped: number }> {
+}): Promise<{ created: number; skipped: number; hasShared: boolean }> {
   const prisma = getPrisma();
   const source = await prisma.budget.findMany({
     where: {
@@ -2677,7 +2701,7 @@ export async function copyBudgets(viewer: Viewer, input: {
   });
 
   if (source.length === 0) {
-    return { created: 0, skipped: 0 };
+    return { created: 0, skipped: 0, hasShared: false };
   }
 
   const { count } = await prisma.budget.createMany({
@@ -2694,7 +2718,12 @@ export async function copyBudgets(viewer: Viewer, input: {
     skipDuplicates: true,
   });
 
-  return { created: count, skipped: source.length - count };
+  return {
+    created: count,
+    skipped: source.length - count,
+    // The audit entry names one scope, never a count that would mix private rows in.
+    hasShared: source.some((budget) => budget.scope === "SHARED"),
+  };
 }
 
 /**

@@ -1,7 +1,9 @@
 import { getPrisma } from "@/lib/db";
+import type { Viewer } from "@/modules/identity/scope";
 import {
   looksLikeCredential,
   redactAuditMetadata,
+  RECORD_AUDIT_ENTITY_TYPES,
   type AuditAction,
   type AuditEntityType,
   type AuditMetadata,
@@ -97,14 +99,21 @@ export type AuditEventRecord = {
 };
 
 /**
- * Reads one page of the trail for a workspace, most recent first.
+ * Reads one page of the trail visible to one member, most recent first.
  *
- * The workspace filter is the authorisation boundary: a caller cannot ask for another
- * workspace's entries, and there is no query that returns rows across workspaces.
+ * The workspace filter is the first boundary. The second is the record scope (M8-04):
+ * an entry about a scoped record is shown only when its metadata names a scope the
+ * viewer may see — `SHARED` or `READ_ONLY` to every member, `PRIVATE` to its actor
+ * only. An entry carrying no scope code (written before M8-04) is hidden, because its
+ * visibility cannot be proven. Other entity families (exports, sessions, modules…) are
+ * workspace-level and stay visible to every member.
+ *
+ * `before` is an entry id from the previous page: the read continues after it. The
+ * page is always bounded; an unbounded trail would eventually become a payload.
  */
 export async function listAuditEvents(
-  workspaceId: string,
-  options: { action?: AuditAction | null; take?: number } = {},
+  viewer: Viewer,
+  options: { action?: AuditAction | null; before?: string | null; take?: number } = {},
 ): Promise<AuditEventRecord[]> {
   const take = Math.min(
     Math.max(options.take ?? AUDIT_EVENT_PAGE_SIZE, 1),
@@ -113,11 +122,23 @@ export async function listAuditEvents(
 
   const rows = await getPrisma().auditEvent.findMany({
     where: {
-      workspaceId,
+      workspaceId: viewer.workspaceId,
       ...(options.action ? { action: options.action } : {}),
+      OR: [
+        { entityType: { notIn: [...RECORD_AUDIT_ENTITY_TYPES] } },
+        { metadata: { path: ["scope"], equals: "SHARED" } },
+        { metadata: { path: ["scope"], equals: "READ_ONLY" } },
+        {
+          AND: [
+            { metadata: { path: ["scope"], equals: "PRIVATE" } },
+            { actorId: viewer.userId },
+          ],
+        },
+      ],
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take,
+    ...(options.before ? { cursor: { id: options.before }, skip: 1 } : {}),
     select: {
       id: true,
       createdAt: true,
