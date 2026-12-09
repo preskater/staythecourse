@@ -15,7 +15,7 @@ the pages that consume it.
 | --- | --- | --- |
 | `identity` | Accounts, workspace memberships (roles `OWNER`, `ADMIN`, `MEMBER`, `VIEWER`) and their permission presets, plus invitations and the membership lifecycle (invite, accept, revoke, remove, transfer ownership). No public sign-up: the seed creates the first account and its personal workspace; a valid single-use invitation creates the others. | `repository.ts`, `workspace.ts`, `permissions.ts`, `invitations.ts` |
 | `catalog` | Module catalog (stable keys, prerequisites, configuration schemas) and per-workspace activation. Navigation and the module guards read from it. | `catalog.ts`, `repository.ts` |
-| `budget` | Accounts, categories, transactions, monthly budgets, budget follow-up, salary simulation, recurring forecasts, financial goals, the savings threshold and monthly aggregation. | `domain.ts`, `totals.ts`, `salary.ts`, `report.ts`, `recurrence.ts`, `goals.ts`, `savings.ts`, `transactions.ts`, `repository.ts` |
+| `budget` | Accounts, categories, transactions, monthly budgets, budget follow-up, salary simulation, recurring forecasts, financial goals, the savings threshold, expense simulation and monthly aggregation. | `domain.ts`, `totals.ts`, `salary.ts`, `report.ts`, `recurrence.ts`, `goals.ts`, `savings.ts`, `transactions.ts`, `installments.ts`, `repository.ts` |
 | `real-estate` | Properties, cashflow entries, due dates, the double-counting rule, financing, property events and property indicators. | `domain.ts`, `events.ts`, `kpis.ts`, `repository.ts` |
 | `micro-business` | Clients and projects of a commercial workspace: billing model, status, reference currency, key dates, archive/restore. Revenue documents (invoices, credit notes) and their settling movements (payments, refunds, write-offs), with the derived statement per invoice.  Repository-to-project mappings (M14-01, `mapping.ts`): a repository, label, milestone, branch or folder resolves to one project, most specific level first (folder → branch → label → milestone → repository, longest folder wins); two projects at the deciding level is "ambiguous" and goes to the review queue of `/micro-business/mapping`, like unmapped activity — never attributed by guess. | `domain.ts`, `revenue.ts`, `mapping.ts`, `mapping.repository.ts`, `repository.ts` |
 | `ai-costs` | Exact cost entries (amount, currency, mandatory actuality, immutable source reference, billing period), their allocation across project/client/repository/developer/agent/issue/PR/environment/tag dimensions, and frozen exchange-rate snapshots used to normalise an amount into another currency (M9-04). Conservation is exact in cents; finalized entries are immutable. No provider call yet. | `domain.ts`, `actuality.ts`, `source.ts`, `money.ts`, `amount.ts`, `dimensions.ts`, `allocation.ts`, `ledger.ts`, `exchange.ts`, `overview.ts`, `explorer.ts`, `repository.ts` |
@@ -580,6 +580,13 @@ asked for: a cascade here would silently change what a property is worth.
   and changes no threshold.
   - The total is the sum of the payments; it is never typed separately. A scenario may
     split one expense into several dated payments, possibly on different accounts.
+  - *Paiement en plusieurs fois* turns one total into 2 to 24 monthly installments and
+    fills the payment list, which stays editable. The amount is split in cents so the
+    installments add up exactly to the total (extra cents on the earliest ones), and
+    each keeps the first payment's day, clamped to the end of its month (31 January →
+    28/29 February, then back to the 31st in March). A future first payment reduces the
+    number of installments the 24-month horizon can show (`installmentCapacity`), and
+    the horizon itself remains the hard bound.
   - A payment may omit its account. The engine then suggests a split: checking, cash
     and card accounts before other accounts, and savings last; within one family, the
     largest projected balance first. It tries to preserve the configured low-balance

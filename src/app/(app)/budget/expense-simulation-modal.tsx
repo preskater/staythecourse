@@ -13,7 +13,13 @@ import {
   tdClass,
   thClass,
 } from "@/components/ui";
-import { formatDateOnly, formatMonthLabel, parseMonthKey } from "@/lib/dates";
+import {
+  formatDateOnly,
+  formatMonthLabel,
+  parseDateOnly,
+  parseMonthKey,
+  toDateOnlyString,
+} from "@/lib/dates";
 import {
   formatMoney,
   parseAmountInput,
@@ -21,6 +27,13 @@ import {
   type Currency,
 } from "@/lib/money";
 import type { AccountSummary, CategorySummary } from "@/modules/budget/domain";
+import {
+  buildInstallments,
+  INSTALLMENT_MAX_COUNT,
+  INSTALLMENT_MIN_COUNT,
+  installmentCapacity,
+  type Installment,
+} from "@/modules/budget/installments";
 import type {
   SerializedSimulationResult,
 } from "@/modules/budget/simulation-contract";
@@ -35,6 +48,15 @@ type DraftPayment = {
   operationDate: string;
 };
 
+/** The "pay in several times" helper: a total, a count and the first payment. */
+type InstallmentDraft = {
+  total: string;
+  count: string;
+  firstDate: string;
+  accountId: string;
+  error: string | null;
+};
+
 type Stage = "form" | "summary";
 
 function todayDateInput(): string {
@@ -43,6 +65,16 @@ function todayDateInput(): string {
 
 function emptyPayment(accountId = ""): DraftPayment {
   return { accountId, amount: "", operationDate: todayDateInput() };
+}
+
+function emptyInstallmentPlan(): InstallmentDraft {
+  return {
+    total: "",
+    count: "3",
+    firstDate: todayDateInput(),
+    accountId: "",
+    error: null,
+  };
 }
 
 function monthLabel(key: string): string {
@@ -115,6 +147,9 @@ export function ExpenseSimulationModal({
   const [payments, setPayments] = useState<DraftPayment[]>([
     emptyPayment(accounts[0]?.id ?? ""),
   ]);
+  const [installmentPlan, setInstallmentPlan] = useState<InstallmentDraft>(
+    emptyInstallmentPlan,
+  );
   const [result, setResult] = useState<ExpenseSimulationActionResult | null>(null);
   const [pending, setPending] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -185,6 +220,12 @@ export function ExpenseSimulationModal({
           : payment;
       }),
     );
+    setInstallmentPlan((current) => {
+      const account = accounts.find((entry) => entry.id === current.accountId);
+      return account && account.currency !== next
+        ? { ...current, accountId: "" }
+        : current;
+    });
   }
 
   function updatePayment(index: number, patch: Partial<DraftPayment>) {
@@ -201,6 +242,98 @@ export function ExpenseSimulationModal({
 
   function removePayment(index: number) {
     setPayments((current) => current.filter((_, position) => position !== index));
+  }
+
+  function updateInstallmentPlan(patch: Partial<InstallmentDraft>) {
+    setInstallmentPlan((current) => ({ ...current, ...patch }));
+  }
+
+  function generateInstallments() {
+    const fail = (message: string) =>
+      setInstallmentPlan((current) => ({ ...current, error: message }));
+
+    const totalRaw = installmentPlan.total.trim();
+    if (totalRaw === "") {
+      fail("Saisissez le montant total de la dépense.");
+      return;
+    }
+
+    let total: Decimal;
+    try {
+      total = parseAmountInput(totalRaw);
+    } catch {
+      fail("Montant total invalide : utilisez par exemple 1 299,00.");
+      return;
+    }
+    if (!total.greaterThan(0)) {
+      fail("Le montant total doit être supérieur à zéro.");
+      return;
+    }
+
+    let firstDate: Date;
+    try {
+      firstDate = parseDateOnly(installmentPlan.firstDate);
+    } catch {
+      fail("Date de première échéance invalide.");
+      return;
+    }
+
+    const count = Number(installmentPlan.count);
+    if (!Number.isInteger(count) || count < INSTALLMENT_MIN_COUNT) {
+      fail(
+        `Choisissez entre ${INSTALLMENT_MIN_COUNT} et ${INSTALLMENT_MAX_COUNT} mensualités.`,
+      );
+      return;
+    }
+
+    const capacity = installmentCapacity(firstDate);
+    if (capacity < INSTALLMENT_MIN_COUNT) {
+      fail(
+        "La première échéance est trop lointaine : l'horizon de simulation est limité à 24 mois.",
+      );
+      return;
+    }
+    if (count > capacity) {
+      fail(
+        `Avec une première échéance en ${monthLabel(
+          toDateOnlyString(firstDate).slice(0, 7),
+        )}, l'horizon de simulation accepte ${capacity} mensualités au maximum.`,
+      );
+      return;
+    }
+
+    let generated: Installment[];
+    try {
+      generated = buildInstallments({ total, count, firstDate });
+    } catch {
+      fail(
+        `Le montant total doit couvrir au moins ${formatMoney({
+          amount: new Decimal(count).dividedBy(100),
+          currency,
+        })} (${count} × 0,01).`,
+      );
+      return;
+    }
+
+    const accountId = currencyAccounts.some(
+      (account) => account.id === installmentPlan.accountId,
+    )
+      ? installmentPlan.accountId
+      : "";
+
+    setPayments(
+      generated.map((installment) => ({
+        accountId,
+        amount: installment.amount.toFixed(2),
+        operationDate: toDateOnlyString(installment.date),
+      })),
+    );
+    setInstallmentPlan((current) => ({
+      ...current,
+      accountId,
+      error: null,
+    }));
+    setResult(null);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -301,6 +434,9 @@ export function ExpenseSimulationModal({
                   updatePayment={updatePayment}
                   addPayment={addPayment}
                   removePayment={removePayment}
+                  installmentPlan={installmentPlan}
+                  updateInstallmentPlan={updateInstallmentPlan}
+                  generateInstallments={generateInstallments}
                   computedTotal={computedTotal}
                   pending={pending}
                   formError={formError}
@@ -412,6 +548,9 @@ function SimulationForm({
   updatePayment,
   addPayment,
   removePayment,
+  installmentPlan,
+  updateInstallmentPlan,
+  generateInstallments,
   computedTotal,
   pending,
   formError,
@@ -430,6 +569,9 @@ function SimulationForm({
   updatePayment: (index: number, patch: Partial<DraftPayment>) => void;
   addPayment: () => void;
   removePayment: (index: number) => void;
+  installmentPlan: InstallmentDraft;
+  updateInstallmentPlan: (patch: Partial<InstallmentDraft>) => void;
+  generateInstallments: () => void;
   computedTotal: Decimal | null;
   pending: boolean;
   formError: string | null;
@@ -446,6 +588,20 @@ function SimulationForm({
     completePayments &&
     computedTotal !== null &&
     computedTotal.greaterThan(0);
+
+  let installmentFirstDate: Date | null = null;
+  try {
+    installmentFirstDate = parseDateOnly(installmentPlan.firstDate);
+  } catch {
+    installmentFirstDate = null;
+  }
+  const installmentRoom = installmentFirstDate
+    ? installmentCapacity(installmentFirstDate)
+    : null;
+  const installmentMax =
+    installmentRoom !== null && installmentRoom >= INSTALLMENT_MIN_COUNT
+      ? installmentRoom
+      : INSTALLMENT_MAX_COUNT;
 
   return (
     <form onSubmit={submit} className="space-y-5" noValidate aria-busy={pending}>
@@ -535,6 +691,115 @@ function SimulationForm({
         </div>
 
         <div className="space-y-3 p-4">
+          <div
+            role="group"
+            aria-labelledby="installment-heading"
+            className="rounded-md border border-dashed border-zinc-300 p-3 dark:border-zinc-700"
+          >
+            <h4 id="installment-heading" className="text-sm font-medium">
+              Paiement en plusieurs fois
+            </h4>
+            <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+              Répartissez un montant total sur des mensualités consécutives, par
+              exemple un ordinateur payé en 3 ou 4 fois. La liste ci-dessous est
+              remplie puis reste modifiable.
+            </p>
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label="Montant total" htmlFor="installment-total">
+                <input
+                  id="installment-total"
+                  className={inputClass}
+                  inputMode="decimal"
+                  value={installmentPlan.total}
+                  onChange={(event) =>
+                    updateInstallmentPlan({ total: event.target.value })
+                  }
+                  placeholder="0,00"
+                />
+              </Field>
+
+              <Field
+                label="Mensualités"
+                htmlFor="installment-count"
+                hint={
+                  installmentRoom === null
+                    ? `${INSTALLMENT_MIN_COUNT} à ${INSTALLMENT_MAX_COUNT}`
+                    : installmentRoom < INSTALLMENT_MIN_COUNT
+                      ? "Première échéance au-delà de l'horizon"
+                      : `${INSTALLMENT_MIN_COUNT} à ${installmentRoom} depuis cette date`
+                }
+              >
+                <input
+                  id="installment-count"
+                  type="number"
+                  inputMode="numeric"
+                  min={INSTALLMENT_MIN_COUNT}
+                  max={installmentMax}
+                  step={1}
+                  className={inputClass}
+                  value={installmentPlan.count}
+                  onChange={(event) =>
+                    updateInstallmentPlan({ count: event.target.value })
+                  }
+                />
+              </Field>
+
+              <Field label="Première échéance" htmlFor="installment-date">
+                <input
+                  id="installment-date"
+                  type="date"
+                  className={inputClass}
+                  value={installmentPlan.firstDate}
+                  onChange={(event) =>
+                    updateInstallmentPlan({ firstDate: event.target.value })
+                  }
+                />
+              </Field>
+
+              <Field label="Compte (facultatif)" htmlFor="installment-account">
+                <select
+                  id="installment-account"
+                  className={inputClass}
+                  value={installmentPlan.accountId}
+                  onChange={(event) =>
+                    updateInstallmentPlan({ accountId: event.target.value })
+                  }
+                >
+                  <option value="">Répartition automatique</option>
+                  {currencyAccounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+
+            {installmentPlan.error ? (
+              <p
+                role="alert"
+                className="mt-2 text-xs text-rose-700 dark:text-rose-400"
+              >
+                {installmentPlan.error}
+              </p>
+            ) : null}
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={generateInstallments}
+                className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              >
+                Générer les échéances
+              </button>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Remplace les paiements listés. Les centimes en trop vont sur les
+                premières échéances.
+              </p>
+            </div>
+          </div>
+
           {payments.map((payment, index) => (
             <div
               key={index}
