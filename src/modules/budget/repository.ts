@@ -364,19 +364,43 @@ export async function deleteTransaction(
     return { deleted: false, deletedCount: 0, grouped: false };
   }
 
-  if (row.transferGroupId) {
-    const { count } = await prisma.transaction.deleteMany({
-      where: { workspaceId, transferGroupId: row.transferGroupId },
+  const where = row.transferGroupId
+    ? { workspaceId, transferGroupId: row.transferGroupId }
+    : { id: transactionId, workspaceId };
+
+  // One transaction: the deletion and the tombstones for imported bank rows land
+  // together, so a deleted bank transaction can never come back on the next sync.
+  return prisma.$transaction(async (tx) => {
+    const rows = await tx.transaction.findMany({
+      where,
+      select: { externalRef: true },
     });
+    const ignoredRefs = rows
+      .map((candidate) => candidate.externalRef)
+      .filter(
+        (ref): ref is string =>
+          typeof ref === "string" && ref.startsWith("finapi:"),
+      );
 
-    return { deleted: count > 0, deletedCount: count, grouped: true };
-  }
+    const { count } = await tx.transaction.deleteMany({ where });
 
-  const { count } = await prisma.transaction.deleteMany({
-    where: { id: transactionId, workspaceId },
+    if (ignoredRefs.length > 0) {
+      await tx.bankIgnoredTransaction.createMany({
+        data: ignoredRefs.map((externalRef) => ({
+          workspaceId,
+          externalRef,
+          reason: "deleted_imported",
+        })),
+        skipDuplicates: true,
+      });
+    }
+
+    return {
+      deleted: count > 0,
+      deletedCount: count,
+      grouped: row.transferGroupId !== null,
+    };
   });
-
-  return { deleted: count === 1, deletedCount: count, grouped: false };
 }
 
 /**

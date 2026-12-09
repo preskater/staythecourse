@@ -124,6 +124,24 @@ enum SyncRunStatus {
   FAILED
 }
 
+/// Lifecycle of a read-only bank connection authorised through finAPI's hosted form.
+/// `PENDING` means the owner started the flow but finAPI has not finalised it yet;
+/// `REAUTH_REQUIRED` means the bank consent expired or the bank asked for a new SCA.
+enum BankConnectionStatus {
+  PENDING
+  CONNECTED
+  REAUTH_REQUIRED
+  ERROR
+  DISCONNECTED
+}
+
+/// What a hosted authorisation attempt is for: a new connection, or restoring an
+/// existing connection's expired consent without creating a second one.
+enum BankAuthorizationAction {
+  CONNECT
+  REAUTHORIZE
+}
+
 /// The two levels of the salary calendar: a day is planned (the simulated budget),
 /// then really worked (the amount actually earned). One state at a time.
 enum WorkDayStatus {
@@ -319,43 +337,46 @@ model Workspace {
   modules     WorkspaceModule[]
   invitations WorkspaceInvitation[]
 
-  accounts             Account[]
-  categories           Category[]
-  transactions         Transaction[]
-  budgets              Budget[]
-  salarySetting        SalarySetting?
-  salaryRates          SalaryRate[]
-  workDays             WorkDay[]
-  recurringEntries     RecurringEntry[]
-  recurringOccurrences RecurringOccurrence[]
-  goals                Goal[]
-  goalContributions    GoalContribution[]
-  properties           Property[]
+  accounts                Account[]
+  categories              Category[]
+  transactions            Transaction[]
+  budgets                 Budget[]
+  salarySetting           SalarySetting?
+  salaryRates             SalaryRate[]
+  workDays                WorkDay[]
+  recurringEntries        RecurringEntry[]
+  recurringOccurrences    RecurringOccurrence[]
+  goals                   Goal[]
+  goalContributions       GoalContribution[]
+  properties              Property[]
+  connections             IntegrationConnection[]
   loans                Loan[]
-  connections          IntegrationConnection[]
-  clients              Client[]
-  projects             Project[]
-  revenueDocuments     RevenueDocument[]
-  revenuePayments      RevenuePayment[]
-  revenueRefunds       RevenueRefund[]
-  revenueWriteOffs     RevenueWriteOff[]
-  billingRates         BillingRate[]
-  internalCostRates    InternalCostRate[]
-  businessExpenses     BusinessExpense[]
-  alerts               Alert[]
-  alertRules           AlertRule[]
-  auditEvents          AuditEvent[]
-  exchangeRates        ExchangeRateSnapshot[]
-  costEntries          CostEntry[]
-  aiBudgets            AiBudget[]
-  aiSubscriptions      AiSubscription[]
-  projectMappings      ProjectMapping[]
-  costImportMappings   CostImportMapping[]
-  agents               Agent[]
-  agentRuns            AgentRun[]
-  aiCostLines          AiCostLine[]
-  aiUsageLines         AiUsageLine[]
-  allocationPolicies   AllocationPolicy[]
+  bankConnections         BankConnection[]
+  bankStates              BankAuthorizationState[]
+  bankIgnoredTransactions BankIgnoredTransaction[]
+  clients                 Client[]
+  projects                Project[]
+  revenueDocuments        RevenueDocument[]
+  revenuePayments         RevenuePayment[]
+  revenueRefunds          RevenueRefund[]
+  revenueWriteOffs        RevenueWriteOff[]
+  billingRates            BillingRate[]
+  internalCostRates       InternalCostRate[]
+  businessExpenses        BusinessExpense[]
+  alerts                  Alert[]
+  alertRules              AlertRule[]
+  auditEvents             AuditEvent[]
+  exchangeRates           ExchangeRateSnapshot[]
+  costEntries             CostEntry[]
+  aiBudgets               AiBudget[]
+  aiSubscriptions         AiSubscription[]
+  projectMappings         ProjectMapping[]
+  costImportMappings      CostImportMapping[]
+  agents                  Agent[]
+  agentRuns               AgentRun[]
+  aiCostLines             AiCostLine[]
+  aiUsageLines            AiUsageLine[]
+  allocationPolicies      AllocationPolicy[]
 }
 
 /// Activation of one catalog module (`src/modules/catalog`) in one workspace. The key is
@@ -495,6 +516,7 @@ model Account {
   transactions     Transaction[]
   recurringEntries RecurringEntry[]
   goals            Goal[]
+  bankLink         BankAccountLink?
 
   @@unique([workspaceId, name])
   @@index([workspaceId])
@@ -2199,4 +2221,128 @@ model AiUsageLine {
 
   @@unique([workspaceId, connectionKey, externalId])
   @@index([workspaceId, connectionKey, periodStart])
+}
+
+/// A read-only bank connection authorised through finAPI's hosted Web Form (M20-02).
+///
+/// `externalConnectionId` is null while the owner is still in the hosted form: no
+/// finAPI connection exists yet. It is set once finAPI finalises the flow, and the
+/// unique constraint then prevents the same external connection being attached twice
+/// to one workspace. Imported transactions never hang off this row, so disconnecting
+/// or deleting the connection cannot delete ledger rows.
+model BankConnection {
+  id                     String               @id @default(cuid())
+  workspaceId            String
+  externalConnectionId   String?
+  bankName               String
+  status                 BankConnectionStatus @default(PENDING)
+  /// Expiry of the hosted authorisation, when finAPI returns one.
+  authorisationExpiresAt DateTime?            @db.Timestamptz(3)
+  /// Instant of the last successful transaction synchronisation (M20-04).
+  lastSyncedAt           DateTime?            @db.Timestamptz(3)
+  /// Safe error code of the last failed attempt, never a payload or an IBAN.
+  lastSyncError          String?
+  /// Run counters of the last attempt (counts only, no labels or amounts).
+  lastRunCounters        Json?
+  /// Atomic per-connection run guard. Cleared when the run finishes; a stale value
+  /// older than the takeover window can be replaced (M20-04).
+  syncStartedAt          DateTime?            @db.Timestamptz(3)
+  /// Instant of the last attempt, manual or scheduled (diagnostics and cooldown).
+  lastAttemptAt          DateTime?            @db.Timestamptz(3)
+  /// UTC calendar day and count of provider updates, capped at four per day (M20-05).
+  syncAttemptDate        DateTime?            @db.Date
+  syncAttemptsCount      Int                  @default(0)
+  createdAt              DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime             @updatedAt @db.Timestamptz(3)
+
+  workspace    Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  identity     BankIdentity?
+  states       BankAuthorizationState[]
+  accountLinks BankAccountLink[]
+
+  @@unique([workspaceId, externalConnectionId])
+  @@index([workspaceId])
+  @@index([workspaceId, status])
+}
+
+/// One external bank account mapped to one internal budget account (M20-03).
+///
+/// The full IBAN is never stored, only a masked display label. An internal account has
+/// at most one bank source, and an external account is mapped once per connection.
+/// Deleting the link (or the connection) never deletes an imported transaction: the
+/// ledger rows belong to the internal account, not to this row.
+model BankAccountLink {
+  id                String   @id @default(cuid())
+  connectionId      String
+  accountId         String
+  externalAccountId String
+  maskedIban        String
+  currency          String   @db.Char(3)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  connection BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  account    Account        @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalAccountId])
+  @@unique([accountId])
+  @@index([connectionId])
+}
+
+/// The application-managed finAPI user identity that authorises data reads for one
+/// connection. Both credentials are encrypted with INTEGRATION_ENCRYPTION_KEY; they
+/// are decrypted only server-side to obtain a user token and never returned.
+model BankIdentity {
+  connectionId       String   @id
+  usernameCiphertext String
+  passwordCiphertext String
+  createdAt          DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+
+  connection BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+}
+
+/// One hosted authorisation attempt (M20-02).
+///
+/// `id` is an unguessable single-use token carried in the callback and browser-return
+/// URLs. It is bound to the session, user, workspace and connection, expires quickly,
+/// and `usedAt` makes the browser return replay-proof. The row is kept after use so a
+/// late server-side callback can still resolve the connection. `userId` and
+/// `sessionId` have no foreign key: the state must remain readable long enough for the
+/// callback even if the session is revoked or the account is re-seeded.
+model BankAuthorizationState {
+  id           String                  @id
+  workspaceId  String
+  userId       String
+  sessionId    String
+  connectionId String
+  action       BankAuthorizationAction
+  /// finAPI's hosted form identifier; a callback must name the same form.
+  webFormId    String
+  expiresAt    DateTime                @db.Timestamptz(3)
+  usedAt       DateTime?               @db.Timestamptz(3)
+  createdAt    DateTime                @default(now()) @db.Timestamptz(3)
+
+  workspace  Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, webFormId])
+  @@index([expiresAt])
+}
+
+/// A deleted imported bank transaction that must not come back on the next sync
+/// (M20-04). Written in the same database transaction as the deletion; it carries the
+/// external reference only, never a label or an amount.
+model BankIgnoredTransaction {
+  id          String   @id @default(cuid())
+  workspaceId String
+  externalRef String
+  /// Safe reason code, for example "deleted_imported".
+  reason      String
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, externalRef])
+  @@index([workspaceId, createdAt])
 }

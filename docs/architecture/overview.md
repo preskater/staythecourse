@@ -22,6 +22,7 @@ the pages that consume it.
 | `ai-costs` | Exact cost entries (amount, currency, mandatory actuality, immutable source reference, billing period), their allocation across project/client/repository/developer/agent/issue/PR/environment/tag dimensions, and frozen exchange-rate snapshots used to normalise an amount into another currency (M9-04). Conservation is exact in cents; finalized entries are immutable. No provider call yet. | `domain.ts`, `actuality.ts`, `source.ts`, `money.ts`, `amount.ts`, `dimensions.ts`, `allocation.ts`, `ledger.ts`, `exchange.ts`, `overview.ts`, `explorer.ts`, `repository.ts` |
 | `profitability` | Project profitability (M15-01): one pure, versioned calculation (`rules.ts`, rules `v1`) of recognised revenue, direct cost, overhead spread by revenue, contribution margin and project result, per currency, never converted. Every result carries its rule version; costs are attributed once (allocations first, remainder to the entry's project) and conserve per currency. `service.ts` is the single entry point and requires `read-internal-rates`. No page yet (M15-03). | `rules.ts`, `repository.ts`, `service.ts` |
 | `integrations` | Read-only GitHub and GitLab connections, provider adapters, snapshots, GitHub delivery history (M14-02). | `domain.ts`, `adapter.ts`, `github.ts`, `github-delivery.ts`, `github-delivery.query.ts`, `gitlab.ts`, `repository.ts` |
+| `bank` | Read-only bank connections through finAPI Access and hosted Web Form 2.0 (M20-02 to M20-06): client and user tokens, connection lifecycle, single-use authorisation state, revocation, workspace-scoped account links, an idempotent insert-only transaction import with tombstones, an atomic per-connection run lock, manual/scheduled triggers with provider limits and persisted counters. No bank credential or full IBAN is stored; personal workspaces are owner-only. Scheduling is an external job. | `config.ts`, `finapi-client.ts`, `domain.ts`, `connection-service.ts`, `sync.ts`, `repository.ts` |
 | `alerts` | Deterministic warning engine: rule configuration, one bounded evaluation pass, episode lifecycle (fingerprint suppression, dismissal). Rules sit next to their data: `budget/alerts.ts`, `integrations/alerts.ts`, `real-estate/alerts.ts`. | `domain.ts`, `lifecycle.ts`, `refresh.ts`, `repository.ts` |
 | `search` | Global search across the owner's own entities and provider snapshots, one bounded and grouped result set per query. | `domain.ts`, `repository.ts` |
 | `dashboard` | Read-only aggregation for the home page, plus the situation summary exported as Markdown. | `queries.ts`, `summary.ts`, `summary-markdown.ts` |
@@ -84,6 +85,37 @@ only matrix; the guards compose it with the session and the active workspace.
   ownership moves only through the explicit, owner-only transfer action (M8-01).
 - **Server-side only.** Pages may hide a control for comfort, but no component decides
   access: the role is read from the session's membership on every request.
+
+### Bank connections (M20-02)
+
+`bank` is separate from `integrations`: finAPI is an AIS provider, and its hosted Web
+Form owns the bank credentials and the SCA. A `BankConnection` is workspace-scoped; its
+`BankIdentity` holds the application-managed finAPI user credentials, encrypted with
+`INTEGRATION_ENCRYPTION_KEY`. A `BankAuthorizationState` is an unguessable single-use
+token bound to the session, user, workspace and connection, valid for 30 minutes, and
+carried in both the server callback URL and the browser return URL.
+
+- `POST /api/bank/callback` is server-to-server and has no session: the state and the
+  matching `webFormId` authenticate it, and it always answers an empty `204`.
+- `GET /api/bank/return` requires a session, consumes the state atomically and redirects
+  to a fixed path; a `returnTo` parameter is ignored.
+- `startBankConnectionAction`, `reauthorizeBankConnectionAction` and
+  `disconnectBankConnectionAction` start from `requireModule("budget", "write")`.
+- Disconnect revokes at finAPI, deletes the identity and keeps local transactions. The
+  operator procedure is [Bank connections](../operations/bank-connections.md).
+
+Account mapping (M20-03): `/budget/bank` reads the external accounts with the user
+token and shows only a masked identifier (last four characters) and the currency. A
+`BankAccountLink` maps one external account to one internal account: the internal
+account is unique (one bank source), its currency must equal the external one, and an
+archived account is refused. Unmapping deletes the link only; imported transactions,
+once M20-04 exists, stay on the internal account.
+
+The bank feature is owner-only in a personal workspace, stores no full IBAN, BIC,
+holder identity or raw payload, and the sync job is an external, bounded pass (at most
+once a day, four provider updates per connection per UTC day, manual cooldown). The
+privacy, retention, revocation and rollback procedure is in
+[Bank connections](../operations/bank-connections.md).
 
 ### Write path
 
