@@ -11,7 +11,7 @@ import { z } from "zod";
  * be replayed by hand.
  */
 export type ActionResult =
-  | { status: "ok"; message?: string }
+  | { status: "ok"; message?: string; /** Plain values a form may need, e.g. a new id. */ data?: Record<string, unknown> }
   | { status: "invalid"; message: string; fieldErrors: Record<string, string[]> }
   | { status: "error"; message: string };
 

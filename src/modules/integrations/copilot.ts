@@ -274,7 +274,11 @@ export function copilotUsageRecords(org: string, day: string, raw: Record<string
       periodEnd: dayStart(nextDay(day)),
       inputTokens: sum.input,
       outputTokens: sum.output,
+      // GitHub reports neither a cache/reasoning split nor extra dimensions.
+      cachedInputTokens: null,
+      reasoningTokens: null,
       requests: sum.requests,
+      dimensions: {},
     };
     assertUsageRecord(record);
     return record;

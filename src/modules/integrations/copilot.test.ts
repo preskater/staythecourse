@@ -167,7 +167,10 @@ describe("copilotAdapter.listUsage", () => {
         periodEnd: new Date("2026-10-02T00:00:00Z"),
         inputTokens: 110,
         outputTokens: 55,
+        cachedInputTokens: null,
+        reasoningTokens: null,
         requests: 6,
+        dimensions: {},
       },
     ]);
   });

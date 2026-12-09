@@ -46,6 +46,10 @@ next-env.d.ts
 /infra/backups/*.partial
 /exports
 
+# real quotes and the reference document contain a client's data, SIREN, VAT and IBAN
+/reference/
+*.local.json
+
 /src/generated/prisma
 
 *override*.yaml
