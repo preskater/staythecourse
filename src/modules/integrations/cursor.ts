@@ -255,7 +255,9 @@ async function listMembers(request: AiRequest): Promise<AiScope[]> {
   });
 }
 
-export const cursorAdapter: AiProviderAdapter = {
+// Cursor implements both lists: keep that in the type so callers need no optional check.
+export const cursorAdapter: AiProviderAdapter &
+  Required<Pick<AiProviderAdapter, "listUsage" | "listCosts">> = {
   provider: "CURSOR",
   requiredScopes: ["read:*"],
 
