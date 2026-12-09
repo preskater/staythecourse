@@ -53,7 +53,7 @@ export type AiProviderTotals = (request: Omit<AiPageRequest, "cursor">) => Promi
 
 export type AiImportDependencies = {
   provider: AiProvider;
-  adapter: Pick<AiProviderAdapter, "listCosts" | "listUsage">;
+  adapter: Required<Pick<AiProviderAdapter, "listCosts">> & Pick<AiProviderAdapter, "listUsage">;
   organizationTotals: AiProviderTotals;
   now: () => Date;
 };

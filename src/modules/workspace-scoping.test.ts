@@ -35,6 +35,8 @@ const prisma = {
   integrationConnection: table,
   issueSnapshot: table,
   agent: table,
+  copilotSeatSnapshot: table,
+  copilotUsageDay: table,
   providerInvoice: table,
   // Interactive transactions hand the same fake client back to the callback.
   $transaction: vi.fn(async (callback: (tx: unknown) => unknown) => callback(prisma)),
@@ -59,6 +61,7 @@ const { findConnectionForSync, listIssues } = await import("./integrations/repos
 const { findExchangeRateSnapshotById, readAiCostOverviewLedger, recordExchangeRate } =
   await import("./ai-costs/repository");
 const { findAgent, updateAgentDetails } = await import("./agents/repository");
+const { readCopilotOverview } = await import("./ai-costs/copilot.repository");
 const { createProviderInvoice, deleteProviderInvoice, InvalidInvoiceError } = await import(
   "./ai-costs/invoice.repository"
 );
@@ -290,6 +293,16 @@ describe("ai-costs", () => {
     ).rejects.toBeInstanceOf(InvalidInvoiceError);
     expect(where(findFirstMock)).toEqual({ id: "foreign-rate", workspaceId: "ws-1" });
     expect(createMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("copilot", () => {
+  it("reads seats and activity from the given workspace only", async () => {
+    findManyMock.mockResolvedValue([]);
+    expect(await readCopilotOverview(FOREIGN)).toEqual({ seats: [], days: [] });
+    for (const call of findManyMock.mock.calls) {
+      expect((call[0] as { where: unknown }).where).toEqual({ workspaceId: FOREIGN });
+    }
   });
 });
 

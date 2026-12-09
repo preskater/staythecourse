@@ -300,7 +300,7 @@ async function listWorkspaces(request: AiRequest, maxPages: number): Promise<AiS
   return outcome.records;
 }
 
-export const anthropicAdapter: AiProviderAdapter = {
+export const anthropicAdapter = {
   provider: "ANTHROPIC",
   // Only reads are made, but a Console Admin API key cannot be scoped down: it can also
   // manage the organization, so it must stay server-side and encrypted (M11-05).
@@ -322,7 +322,7 @@ export const anthropicAdapter: AiProviderAdapter = {
 
   listCosts: (request) =>
     readAnalytics(request, "/organizations/analytics/cost", ANTHROPIC_COST_GROUP_BY, normaliseCost),
-};
+} satisfies AiProviderAdapter;
 
 /**
  * Organization total for the same window, without any grouping: the figure Anthropic

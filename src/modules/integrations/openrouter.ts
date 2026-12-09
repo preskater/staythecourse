@@ -298,7 +298,7 @@ function toCost(line: Line): AiCostRecord {
   return record;
 }
 
-export const openRouterAdapter: AiProviderAdapter = {
+export const openRouterAdapter = {
   provider: "OPENROUTER",
   // A management key: OpenRouter has no narrower key for activity. Only reads are made,
   // but the key can also create and delete keys, so it stays server-side and encrypted (M11-05).
@@ -325,7 +325,7 @@ export const openRouterAdapter: AiProviderAdapter = {
 
   listUsage: (request) => readLines(request, toUsage),
   listCosts: (request) => readLines(request, toCost),
-};
+} satisfies AiProviderAdapter;
 
 /**
  * Account total for the window, read without any key filter: the spend OpenRouter itself
