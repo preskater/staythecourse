@@ -32,6 +32,12 @@ import {
   type RecurringOccurrenceStatus,
 } from "./recurrence";
 import type { GoalContributionRecord, GoalRecord, GoalStatus } from "./goals";
+import type {
+  HouseholdBudgetRow,
+  HouseholdContributionRow,
+  HouseholdGoalRow,
+  HouseholdTransactionRow,
+} from "./household";
 import type { LabelUsage } from "./suggestions";
 import { signedTransferLegs } from "./transfers";
 
@@ -2282,6 +2288,188 @@ export async function readAccountBalance(
     // is what the caller reads first.
     balance: new Decimal(result._sum.amount?.toString() ?? "0"),
   };
+}
+
+/* Household overview (M8-03)                                                    */
+
+/**
+ * The month's shared transactions, on shared accounts.
+ *
+ * `SHARED` is written explicitly, not through `visibleTo`: the household view excludes
+ * the viewer's own private rows too, and `READ_ONLY` rows are not household money. The
+ * account filter keeps the totals equal to what the ledger shows the other members.
+ * Bounded like the chart windows; a cut is reported rather than silently under-summed.
+ */
+export async function listHouseholdTransactions(
+  viewer: Viewer,
+  window: { from: Date; to: Date },
+): Promise<{ rows: HouseholdTransactionRow[]; truncated: boolean }> {
+  const rows = await getPrisma().transaction.findMany({
+    where: {
+      workspaceId: viewer.workspaceId,
+      scope: "SHARED",
+      account: { scope: "SHARED" },
+      operationDate: { gte: window.from, lt: window.to },
+    },
+    orderBy: [{ operationDate: "asc" }, { id: "asc" }],
+    take: SERIES_ROW_LIMIT + 1,
+    select: {
+      userId: true,
+      type: true,
+      amount: true,
+      currency: true,
+      scope: true,
+      account: { select: { scope: true } },
+    },
+  });
+  const truncated = rows.length > SERIES_ROW_LIMIT;
+
+  return {
+    rows: (truncated ? rows.slice(0, SERIES_ROW_LIMIT) : rows).map((row) => ({
+      userId: row.userId,
+      type: row.type as TransactionType,
+      amount: new Decimal(row.amount.toString()),
+      currency: assertCurrency(row.currency),
+      scope: row.scope as RecordScope,
+      accountScope: row.account.scope as RecordScope,
+    })),
+    truncated,
+  };
+}
+
+/** The month's shared budget envelopes, per category and currency. */
+export async function listHouseholdBudgets(
+  viewer: Viewer,
+  period: { year: number; month: number },
+): Promise<HouseholdBudgetRow[]> {
+  const rows = await getPrisma().budget.findMany({
+    where: {
+      workspaceId: viewer.workspaceId,
+      scope: "SHARED",
+      year: period.year,
+      month: period.month,
+    },
+    orderBy: [{ currency: "asc" }, { category: { name: "asc" } }],
+    select: {
+      amount: true,
+      currency: true,
+      scope: true,
+      category: { select: { name: true, kind: true } },
+    },
+  });
+
+  return rows.map((row) => ({
+    categoryName: row.category.name,
+    categoryKind: row.category.kind as CategoryKind,
+    currency: assertCurrency(row.currency),
+    amount: new Decimal(row.amount.toString()),
+    scope: row.scope as RecordScope,
+  }));
+}
+
+/** The household's shared goals, with whether their linked account is shared too. */
+export async function listHouseholdGoals(
+  viewer: Viewer,
+): Promise<HouseholdGoalRow[]> {
+  const rows = await getPrisma().goal.findMany({
+    where: { workspaceId: viewer.workspaceId, scope: "SHARED" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: {
+      id: true,
+      name: true,
+      targetAmount: true,
+      currency: true,
+      targetDate: true,
+      status: true,
+      currentAmount: true,
+      accountId: true,
+      scope: true,
+      account: { select: { scope: true } },
+    },
+  });
+
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    targetAmount: new Decimal(row.targetAmount.toString()),
+    currency: assertCurrency(row.currency),
+    targetDate: row.targetDate,
+    status: row.status as GoalStatus,
+    currentAmount:
+      row.currentAmount === null
+        ? null
+        : new Decimal(row.currentAmount.toString()),
+    accountId: row.accountId,
+    accountShared: row.account?.scope === "SHARED",
+    scope: row.scope as RecordScope,
+  }));
+}
+
+/**
+ * Contributions made to the household's shared goals.
+ *
+ * A contribution has no scope of its own: it follows its goal, so only contributions
+ * whose goal is shared are read. Bounded like the other household reads.
+ */
+export async function listHouseholdGoalContributions(
+  viewer: Viewer,
+): Promise<{ rows: HouseholdContributionRow[]; truncated: boolean }> {
+  const rows = await getPrisma().goalContribution.findMany({
+    where: { workspaceId: viewer.workspaceId, goal: { scope: "SHARED" } },
+    orderBy: [{ date: "asc" }, { id: "asc" }],
+    take: SERIES_ROW_LIMIT + 1,
+    select: {
+      userId: true,
+      goalId: true,
+      amount: true,
+      goal: { select: { scope: true } },
+    },
+  });
+  const truncated = rows.length > SERIES_ROW_LIMIT;
+
+  return {
+    rows: (truncated ? rows.slice(0, SERIES_ROW_LIMIT) : rows).map((row) => ({
+      userId: row.userId,
+      goalId: row.goalId,
+      amount: new Decimal(row.amount.toString()),
+      goalScope: row.goal.scope as RecordScope,
+    })),
+    truncated,
+  };
+}
+
+/**
+ * Recorded balances of shared accounts, summed over shared transactions only.
+ *
+ * An account absent from the map has nothing recorded among shared rows: its balance
+ * is unknown, never zero. A goal linked to an account that is not shared is handled by
+ * the caller (unknown progress) and is not queried here.
+ */
+export async function listHouseholdAccountBalances(
+  viewer: Viewer,
+  accountIds: readonly string[],
+): Promise<Map<string, Decimal>> {
+  if (accountIds.length === 0) {
+    return new Map();
+  }
+
+  const rows = await getPrisma().transaction.groupBy({
+    by: ["accountId"],
+    where: {
+      workspaceId: viewer.workspaceId,
+      accountId: { in: [...accountIds] },
+      scope: "SHARED",
+      account: { scope: "SHARED" },
+    },
+    _sum: { amount: true },
+  });
+
+  return new Map(
+    rows.map((row) => [
+      row.accountId,
+      new Decimal(row._sum.amount?.toString() ?? "0"),
+    ]),
+  );
 }
 
 /**

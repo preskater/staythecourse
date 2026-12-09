@@ -15,6 +15,7 @@ import { BudgetsSection } from "./budgets-section";
 import { ForecastSection } from "./forecast-section";
 import { GoalsSection } from "./goals-section";
 import { LoansSection } from "./loans/loans-section";
+import { HouseholdSection } from "./household-section";
 import { OperationsSection } from "./operations-section";
 import { ReportSection } from "./report-section";
 import { SalarySection } from "./salary-section";
@@ -87,11 +88,13 @@ export default async function BudgetPage({
   const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
   const scopeAll = readSearchParam(params, "all") === "1";
 
+  const householdEnabled = user.workspace.kind === "FAMILY";
   const tab = resolveBudgetTab(readSearchParam(params, "tab"), {
     editBudgetId,
     editGoalId,
     editRecurringId,
     editLoanId,
+    includeHousehold: householdEnabled,
   });
 
   // Month and filters travel from tab to tab (and to the CSV export), so switching a
@@ -109,6 +112,7 @@ export default async function BudgetPage({
   if (scopeAll) baseParams.set("all", "1");
 
   const descriptions: Record<BudgetTab, string> = {
+    household: `Vue du foyer pour ${monthLabel} : revenus, dépenses, enveloppes et objectifs partagés, et les contributions de chaque membre. Seules les données marquées « Partagé » comptent, les devises ne sont jamais converties, et un mois sans donnée partagée est dit vide — jamais zéro.`,
     operations: scopeAll
       ? "Recherche dans tous les mois, tous les résultats filtrés. Les montants sont signés : une sortie est négative."
       : `Opérations de ${monthLabel}. Les montants sont signés : une sortie est négative.`,
@@ -201,7 +205,15 @@ export default async function BudgetPage({
         }
       />
 
-      <BudgetTabs current={tab} baseParams={baseParams} />
+      <BudgetTabs
+        current={tab}
+        baseParams={baseParams}
+        includeHousehold={householdEnabled}
+      />
+
+      {tab === "household" ? (
+        <HouseholdSection viewer={viewerOf(user)} monthKey={monthKey} />
+      ) : null}
 
       {tab === "operations" ? (
         <OperationsSection
