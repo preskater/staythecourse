@@ -240,6 +240,12 @@ enum AlertKind {
   OVERDUE_EVENT
   AI_BUDGET_OVERRUN
   AI_BUDGET_THRESHOLD
+  UNUSUAL_BURN
+  IDLE_SEATS
+  DUPLICATED_TOOLS
+  RUNAWAY_KEY
+  EXPENSIVE_FALLBACK
+  EXPIRING_CREDITS
 }
 
 /// The lifecycle of one alert. `DISMISSED` is the owner's choice and sticks while the

@@ -153,6 +153,62 @@ describe("describeAlert", () => {
     expect(unknown.reason).toMatch(/montant inconnu/);
   });
 
+  it("reads a cost-waste finding from its stored inputs", () => {
+    const burn = describeAlert({
+      kind: "UNUSUAL_BURN",
+      inputs: {
+        currency: "EUR",
+        month: "2026-10",
+        windowDays: "7",
+        baselineDays: "28",
+        recentTotal: "140.00",
+        baselineTotal: "280.00",
+        recentDaily: "20.00",
+        baselineDaily: "10.00",
+        increasePercent: "100.0",
+        thresholdPercent: "50",
+      },
+    });
+    expect(burn.reason).toMatch(/140,00/);
+    expect(burn.reason).toMatch(/100 %/);
+    expect(burn.reason).toMatch(/octobre 2026/);
+
+    const seats = describeAlert({
+      kind: "IDLE_SEATS",
+      inputs: {
+        organization: "acme",
+        day: "2026-10-06",
+        total: "10",
+        inactive: "4",
+        active: "6",
+        inactiveShare: "40.0",
+        thresholdPercent: "25",
+        maxAgeDays: "14",
+      },
+    });
+    expect(seats.reason).toMatch(/acme/);
+    expect(seats.reason).toMatch(/4 sièges inactifs/);
+    expect(seats.reason).toMatch(/06\/10\/2026/);
+
+    const credits = describeAlert({
+      kind: "EXPIRING_CREDITS",
+      inputs: {
+        provider: "OpenAI",
+        plan: "Team",
+        currency: "EUR",
+        allowance: "100.00",
+        used: "58.00",
+        remaining: "42.00",
+        renewalDate: "2026-10-15",
+        daysUntil: "6",
+        thresholdDays: "7",
+      },
+    });
+    expect(credits.reason).toMatch(/42,00/);
+    expect(credits.reason).toMatch(/6 jours/);
+    expect(credits.reason).toMatch(/15\/10\/2026/);
+  });
+
   it("explains unreadable inputs instead of rendering a blank reason", () => {
     const described = describeAlert({ kind: "BUDGET_OVERRUN", inputs: { nonsense: true } });
 
@@ -222,6 +278,12 @@ const VALID_FORM = {
   overdueEvent: { enabled: true, thresholdDays: "0" },
   aiBudgetOverrun: { enabled: true, thresholdPercent: "5" },
   aiBudgetThreshold: { enabled: true, thresholdPercent: "75" },
+  unusualBurn: { enabled: true, thresholdPercent: "50", thresholdDays: "7" },
+  idleSeats: { enabled: true, thresholdPercent: "25", thresholdDays: "14" },
+  duplicatedTools: { enabled: true },
+  runawayKey: { enabled: true, thresholdPercent: "100", thresholdDays: "7" },
+  expensiveFallback: { enabled: true, thresholdPercent: "0", thresholdDays: "30" },
+  expiringCredits: { enabled: true, thresholdDays: "7" },
 };
 
 describe("alertRulesInputSchema", () => {
@@ -247,6 +309,12 @@ describe("alertRulesInputSchema", () => {
       overdueEvent: { enabled: false, thresholdDays: "" },
       aiBudgetOverrun: { enabled: false, thresholdPercent: "" },
       aiBudgetThreshold: { enabled: true, thresholdPercent: "" },
+      unusualBurn: { enabled: true, thresholdPercent: "", thresholdDays: "" },
+      idleSeats: { enabled: true, thresholdPercent: "", thresholdDays: "" },
+      duplicatedTools: { enabled: true },
+      runawayKey: { enabled: true, thresholdPercent: "", thresholdDays: "" },
+      expensiveFallback: { enabled: true, thresholdPercent: "", thresholdDays: "" },
+      expiringCredits: { enabled: true, thresholdDays: "" },
     });
 
     expect(parsed.success).toBe(true);

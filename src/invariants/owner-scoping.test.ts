@@ -273,6 +273,7 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
       new Date("2026-02-01T00:00:00.000Z"),
     ],
     readForecastInputs: [OWNER, { start: date, end: date, today: date }],
+    readWasteSignals: [OWNER, { now: date }],
     readCostExplorer: [
       OWNER,
       { dimensions: {}, from: date, to: date, groupBy: "provider", page: 1 },
@@ -310,6 +311,7 @@ const MODULES = {
   profitability: () => import("@/modules/profitability/repository"),
   aiSubscriptions: () => import("@/modules/ai-costs/subscription.repository"),
   aiConnections: () => import("@/modules/ai-costs/connections.repository"),
+  costWaste: () => import("@/modules/ai-costs/waste.repository"),
   agents: () => import("@/modules/agents/repository"),
 };
 

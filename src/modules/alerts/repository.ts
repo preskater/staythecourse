@@ -267,6 +267,19 @@ function ruleRowData(rule: AlertRuleConfig): {
     case "AI_BUDGET_OVERRUN":
     case "AI_BUDGET_THRESHOLD":
       return { ...empty, thresholdPercent: rule.thresholdPercent?.toFixed(2) ?? null };
+    case "UNUSUAL_BURN":
+    case "IDLE_SEATS":
+    case "RUNAWAY_KEY":
+    case "EXPENSIVE_FALLBACK":
+      return {
+        ...empty,
+        thresholdPercent: rule.thresholdPercent?.toFixed(2) ?? null,
+        thresholdDays: rule.thresholdDays,
+      };
+    case "EXPIRING_CREDITS":
+      return { ...empty, thresholdDays: rule.thresholdDays };
+    case "DUPLICATED_TOOLS":
+      return empty;
     case "STALE_INTEGRATION":
     case "OVERDUE_EVENT":
       return { ...empty, thresholdDays: rule.thresholdDays };
