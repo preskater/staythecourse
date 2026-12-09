@@ -127,6 +127,13 @@ describe("module and workspace resolution", () => {
       contactName: null,
       email: null,
       notes: null,
+      legalId: null,
+      addressLine1: null,
+      addressLine2: null,
+      postalCode: null,
+      city: null,
+      country: null,
+      vatNumber: null,
     });
     expect(revalidatePathMock).toHaveBeenCalledWith("/micro-business");
   });

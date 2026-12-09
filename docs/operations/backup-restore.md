@@ -7,6 +7,14 @@ file format are documented in [infra/backups/README.md](../../infra/backups/READ
 A dump contains personal financial data. It is git-ignored, excluded from the Docker
 build context, and must never be committed, attached to a ticket or pasted into chat.
 
+The dump is the whole database, so it includes the bank tables added by M20:
+`BankConnection`, `BankIdentity`, `BankAuthorizationState`, `BankAccountLink` and
+`BankIgnoredTransaction`. Imported bank transactions are ordinary `Transaction` rows.
+The dump does **not** contain `INTEGRATION_ENCRYPTION_KEY`: restore it together with the
+database, or the encrypted finAPI identities (and provider tokens) are unreadable. A
+restore rehearsal should count these tables among the restored ones; the bank operator
+procedure is [Bank connections](./bank-connections.md).
+
 ## What the scripts do
 
 | Script | Effect |

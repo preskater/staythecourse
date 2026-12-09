@@ -177,8 +177,9 @@ Working today:
   explicit billing model (`FIXED_PRICE`, `TIME_AND_MATERIALS`, `RETAINER`, `INTERNAL`,
   `NON_BILLABLE`), a status, its own reference currency and optional start/end dates; a
   billable model requires a client, and `INTERNAL`/`NON_BILLABLE` are shown as producing
-  no revenue. Create/edit through `?editClient=` / `?editProject=`. Only `OWNER` and
-  `ADMIN` write; every member of the workspace reads.
+  no revenue. Create/edit through `?editClient=` / `?editProject=`. A client record also
+  carries the address and legal identifiers (SIREN/ID, VAT number) printed on quotes.
+  Only `OWNER` and `ADMIN` write; every member of the workspace reads.
 - Revenue (`/micro-business/revenue`): invoices and explicit credit notes, plus dated
   payments, refunds and write-offs (all positive magnitudes). Amounts, paid, outstanding
   and the status (open, partially paid, paid, overdue, written off, credited) are
@@ -201,6 +202,21 @@ Working today:
   occurrence, and nothing is written to the budget. Every amount is a planning estimate:
   no payment is made and this is not tax advice. Definitions are created and deleted;
   no occurrence row exists to edit.
+- Quotes (`/micro-business/estimates`, « Devis »): a real French quote editor. The
+  seller block, the payment accounts and their default method, the logo (with a built-in
+  default) and the default legal texts live in the workspace settings
+  (`/micro-business/settings`); each quote copies them at creation, so later edits never
+  rewrite an issued document. The number follows a configurable pattern (`{PREFIX}`,
+  `{YYYY}`, `{MM}`, `{SEQ:n}`), allocated atomically in a transaction with an optional
+  yearly reset and a manual override that can move the counter; totals are computed in
+  integer cents, rounded once per line, with the VAT detail grouped by rate. The editor
+  shows a live A4 preview of the same document the PDF route prints with Chromium; the
+  printed footer numbers every page and long quotes repeat the table header without
+  splitting a row. A quote selects one of the registered bank accounts and a payment
+  method (transfer, card, cheque, cash, direct debit); the payment block prints the
+  snapshot of both. Drafts autosave, and a JSON backup exports or imports the seller,
+  payment accounts, clients, quotes and lines. The reference PDF and the real local
+  seed stay in the gitignored `reference/`.
 - Property events (real-estate, « Échéances et obligations »): taxes, insurance,
   maintenance, leases, inspections, loan deadlines and renovation tracked as dated
   reminders — kind, optional calendar date, status (planned, done, cancelled), notes and
@@ -232,8 +248,22 @@ Working today:
   repository answers 304 and is not rewritten, and the page shows when each was
   checked versus changed. GitLab stays on project metadata, on purpose — pipelines
   included.
-- Global search (`/search`, with its field in the header of every page): one bounded
-  query across transactions, accounts, properties, projects, issues and milestones,
+- Bank connections (M20-02/M20-03): read-only finAPI Access through a hosted Web Form
+  2.0. Bank credentials and SCA never reach the application; an encrypted finAPI user
+  identity and a single-use 30-minute state drive the lifecycle, with a
+  server-to-server callback, a session-bound browser return, reauthorisation and
+  revocation. The `/budget/bank` page shows the six connection states, the masked
+  external accounts and maps each one to an existing or newly created internal account
+  (one bank source per internal account, same currency, no conversion). Import is
+  idempotent and insert-only: booked transactions only, external reference plus the
+  CSV duplicate identity (date, normalised label, amount), tombstones for locally
+  deleted rows, a per-connection run lock and persisted counters. Pending
+  transactions are counted but never imported. Manual and scheduled runs share a
+  four-updates-per-connection-per-day cap; a manual refresh has a 60-second cooldown.
+  A 401/451 marks the connection « Réautorisation requise » and stops further runs.
+  No full IBAN, BIC, holder identity or raw payload is stored; privacy, retention and
+  revocation are documented in `docs/operations/bank-connections.md`.
+- Global search (`/search`, with its field in the header of every page): one bounded  query across transactions, accounts, properties, projects, issues and milestones,
   grouped by type, with the `/` shortcut. Only the modules active in the workspace are
   searched, every read is owner-scoped, each type is limited to five rows (the page
   says when more exist and links to the module), and provider results come from the
@@ -250,8 +280,15 @@ Not implemented yet:
   categories all can).
 - A scheduler entry point for automatic synchronisation (the function exists and
   is idempotent; the trigger is not shipped).
-- Bank connection, payments, accounting, tax advice — permanently out of scope (the
-  CSV import is manual on purpose).
+- Bank synchronisation runs only when triggered: the « Synchroniser » action on
+  `/budget/bank` (60-second cooldown) or `npm run bank:sync` called by an external
+  scheduler. No cron/systemd unit is shipped, and the web process runs no loop. Each
+  connection is capped at four finAPI updates per day; a 401/451 stops it until
+  reauthorisation.
+- Real-bank validation of the finAPI flow is pending a licensed production mandator;
+  the sandbox test bank is the only validation so far.
+- Payments, accounting, tax advice — permanently out of scope (the CSV import stays
+  manual for accounts the bank connector does not cover).
 - Document storage.
 
 ## Prerequisites
@@ -276,9 +313,19 @@ docker compose up -d --wait db
 npm run db:migrate
 npm run db:seed          # creates the owner and their personal workspace from SEED_* variables
 
-# 4. Run
+# 4. Quote PDFs (used by the « Devis » tab)
+npx playwright install chromium
+
+# 5. Run
 npm run dev              # http://localhost:3000
 ```
+
+The quote seed is data-safe by design. `SEED_QUOTE_DEMO=true` seeds a fictitious demo
+quote on CI or a throwaway database. On a workstation, the real reference document is
+never committed: put its export in `reference/devis.local.json` (the folder is
+gitignored and excluded from the Docker build) and `npm run db:seed` reads it. The
+fictitious demo is not seeded when the real file is present, and an existing seller
+setting is never overwritten by the seed.
 
 Ports 3000 (application or proxy) and 5432 may already be used by another local project.
 Use `PORT=3100 npm run dev`, set `APP_PORT` or `PROXY_PORT` (see
@@ -443,7 +490,12 @@ the fictitious values. The ones that matter most:
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string. Server only. |
 | `AUTH_SECRET` | Signs the session JWT; 32 characters minimum (`openssl rand -base64 32`). |
-| `INTEGRATION_ENCRYPTION_KEY` | AES-256-GCM key protecting provider tokens at rest: 32 bytes, base64 encoded. |
+| `INTEGRATION_ENCRYPTION_KEY` | AES-256-GCM key protecting provider tokens at rest: 32 bytes, base64 encoded. It also protects the finAPI user identity. |
+| `FINAPI_CLIENT_ID`, `FINAPI_CLIENT_SECRET` | finAPI app-client credentials. Leave every `FINAPI_*` variable unset to disable the bank feature. |
+| `FINAPI_BASE_URL` | finAPI Access origin, HTTPS only (`https://sandbox.finapi.io` or `https://live.finapi.io`). |
+| `FINAPI_WEB_FORM_BASE_URL` | Hosted Web Form origin; optional for the two known finAPI hosts, required for a proxy or custom host. |
+| `FINAPI_REDIRECT_URL` | Public server-to-server bank callback; the single-use state is appended per attempt. |
+| `FINAPI_WEB_FORM_REDIRECT` | `false` for an `UNLICENSED` finAPI mandator that refuses `redirectUrl`; the hosted form then finalises through the callback only. |
 | `AUTH_URL` | The public origin, needed behind the proxy. It must equal the address you browse — see [The proxy and the address you browse](#the-proxy-and-the-address-you-browse). |
 | `AUTH_TRUST_HOST` | Auth.js host trust; the compose stack sets `true`. |
 | `SEED_OWNER_EMAIL`, `SEED_OWNER_PASSWORD`, `SEED_OWNER_NAME` | Create the initial account. Other accounts join through an invitation; there is no public sign-up. |
@@ -472,10 +524,11 @@ secret must never be added to that block.
 | `npm run db:generate` | Generate the Prisma client into `src/generated/prisma` (required before typecheck, tests or build) |
 | `npm run db:migrate` | Create and apply a migration (development) |
 | `npm run db:deploy` | Apply pending migrations (deployment) |
-| `npm run db:seed` | Create the owner, their personal workspace and initial modules, or refresh the owner name (the stored password is kept) |
+| `npm run db:seed` | Create the owner, their personal workspace and initial modules, or refresh the owner name (the stored password is kept); seed the quotes from `reference/devis.local.json` when present, or the fictitious demo with `SEED_QUOTE_DEMO=true` |
 | `npm run db:verify-seed` | Check a fresh or throwaway database has one owner, one personal `OWNER` workspace and the selected modules, after running the seed twice |
 | `npm run db:cleanup` | Delete synchronisation runs older than 90 days (keeps the latest success per connection) and audit events older than 365 days |
 | `npm run audit:operation -- backup.run SUCCESS` | Record an operator backup/restore in the audit trail |
+| `npm run bank:sync` | One bounded scheduled bank pass: connections not attempted today, run sequentially. Wire it to cron/systemd at most once a day |
 | `npm run db:studio` | Browse the database |
 
 ## Project structure
@@ -538,6 +591,16 @@ repositories it did not read — their data is unknown, never zero.
 Transient failures (network errors, HTTP 429, HTTP 5xx, a spent GitHub quota) are
 retried with bounded backoff; authentication, permission and not-found refusals are
 final. The number of retries is kept on the run.
+
+Bank synchronisation is a separate job (M20-04/M20-05). `npm run bank:sync` processes
+at most 100 eligible connections one at a time, skips any connection already attempted
+today (UTC), and prints a JSON summary of statuses and counters. It is idempotent and
+safe to re-run; a manual « Synchroniser » on `/budget/bank` shares the provider limits:
+a 60-second cooldown and at most four updates per connection per UTC day. A 401/451
+marks the connection « Réautorisation requise » and stops further runs until the owner
+reauthorises. The command must be called by an external scheduler; the web process
+never runs a loop. The operator procedure is
+[`docs/operations/bank-connections.md`](docs/operations/bank-connections.md).
 
 Run history is kept for 90 days (`SYNC_RUN_RETENTION_DAYS`), except the most recent
 successful run of each connection, and audit events for 365 days

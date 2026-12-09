@@ -17,6 +17,7 @@
     "db:verify-seed": "tsx prisma/verify-seed.ts",
     "db:cleanup": "tsx prisma/cleanup.ts",
     "audit:operation": "tsx prisma/audit-operation.ts",
+    "bank:sync": "tsx src/jobs/bank-sync-cli.ts",
     "db:studio": "prisma studio"
   },
   "dependencies": {
@@ -28,6 +29,7 @@
     "decimal.js": "^10.6.0",
     "next": "16.3.7",
     "next-auth": "^5.0.0-beta.32",
+    "playwright": "^1.65.2",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-hook-form": "^7.89.0",

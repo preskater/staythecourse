@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { getPrisma } from "../src/lib/db";
 import { selectModules } from "../src/modules/catalog/catalog";
+import { DEMO_QUOTE_NUMBER } from "../src/modules/micro-business/demo";
 import { normaliseEmail } from "../src/modules/identity/repository";
 import { defaultWorkspaceId } from "../src/modules/identity/workspace";
 
@@ -74,6 +75,23 @@ async function main(): Promise<void> {
   );
   if (missing.length > 0) {
     throw new Error(`Modules missing or disabled in ${workspaceId}: ${missing.join(", ")}.`);
+  }
+
+  // The quote seed is opt-in outside a workstation that holds the gitignored reference.
+  if (process.env.SEED_QUOTE_DEMO === "true") {
+    const quotes = await prisma.quote.findMany({
+      where: { workspaceId, number: DEMO_QUOTE_NUMBER },
+      select: { id: true, lines: { select: { description: true } } },
+    });
+
+    if (quotes.length !== 1) {
+      throw new Error(
+        `Expected exactly one demo quote (${DEMO_QUOTE_NUMBER}), found ${quotes.length}.`,
+      );
+    }
+    if (quotes[0].lines.length !== 1 || quotes[0].lines[0].description.length !== 24) {
+      throw new Error("The demo quote must keep one line with 24 bullets.");
+    }
   }
 
   console.log(

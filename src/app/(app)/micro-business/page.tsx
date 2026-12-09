@@ -157,6 +157,9 @@ export default async function MicroBusinessPage({
                     E-mail
                   </th>
                   <th scope="col" className={thClass}>
+                    Ville
+                  </th>
+                  <th scope="col" className={thClass}>
                     Projets
                   </th>
                   <th scope="col" className={thClass}>
@@ -182,6 +185,7 @@ export default async function MicroBusinessPage({
                     </td>
                     <td className={tdClass}>{client.contactName ?? "—"}</td>
                     <td className={tdClass}>{client.email ?? "—"}</td>
+                    <td className={tdClass}>{client.city ?? "—"}</td>
                     <td className={tdClass}>
                       {client.projectCount}
                       <span className="block text-xs text-zinc-500 dark:text-zinc-400">

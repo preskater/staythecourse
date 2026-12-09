@@ -168,6 +168,13 @@ describe("micro-business", () => {
       contactName: null,
       email: null,
       notes: null,
+      legalId: null,
+      addressLine1: null,
+      addressLine2: null,
+      postalCode: null,
+      city: null,
+      country: null,
+      vatNumber: null,
     });
 
     expect(createMock.mock.calls[0][0]).toMatchObject({

@@ -1,5 +1,4 @@
 import Decimal from "decimal.js";
-import Link from "next/link";
 import { Badge, Card, EmptyState, Notice, PageHeader, TableShell, inputClass, tdClass, thClass } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
 import { requireUser } from "@/lib/auth/guard";
@@ -23,6 +22,7 @@ import { RECONCILIATION_TOLERANCE } from "@/modules/ai-costs/reconciliation";
 import { listExchangeRates } from "@/modules/ai-costs/repository";
 import { hasModule } from "@/modules/catalog/catalog";
 import { canManageBusinessRecords } from "@/modules/identity/workspace";
+import { AiCostsTabs } from "../ai-costs-tabs";
 import { DeleteInvoiceButton } from "./delete-invoice-button";
 import { InvoiceForm, type InvoiceRateOption } from "./invoice-form";
 
@@ -108,12 +108,9 @@ export default async function ReconciliationPage({ searchParams }: { searchParam
       <PageHeader
         title="Rapprochement des factures"
         description="Estimation, coût remonté par le fournisseur et facture, côte à côte. Les écarts sont classés, jamais absorbés ; aucune valeur observée n'est remplacée par une estimation."
-        actions={
-          <Link href="/ai-costs" className="text-sm underline underline-offset-2">
-            Coûts IA
-          </Link>
-        }
       />
+
+      <AiCostsTabs current="reconciliation" />
 
       <form method="get" className="flex flex-wrap items-end gap-2">
         <label htmlFor="reconciliation-month" className="flex flex-col gap-1 text-sm font-medium">

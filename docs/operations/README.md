@@ -13,8 +13,10 @@ are used to inspect and drive them. Nothing here is quoted from memory.
 | Take a backup, prove it restores, or recover lost data | [Backup and restore](./backup-restore.md) |
 | Replace a provider token, or rotate a key or password | [Token and secret rotation](./token-rotation.md) |
 | Understand a failed, partial or stale synchronisation | [Failed synchronisation recovery](./failed-synchronisation.md) |
+| Connect, reauthorise or revoke a bank connection | [Bank connections](./bank-connections.md) |
 | Check a deployment end to end | [Smoke verification](./smoke-verification.md) |
 | Understand what the product itself reports | [Production diagnostics](./diagnostics.md) |
+| Configure, print or back up the quotes (in French) | [Devis](./devis.md) |
 
 ## Ground rules
 

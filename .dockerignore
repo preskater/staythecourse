@@ -11,3 +11,6 @@ infra/backups/*.sha256
 infra/backups/*.json
 infra/backups/*.partial
 *.log
+# never bake real quotes or the reference PDF into an image
+reference
+*.local.json

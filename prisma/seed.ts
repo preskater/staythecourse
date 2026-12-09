@@ -10,6 +10,7 @@ import {
   findOwnerByEmail,
   upsertOwner,
 } from "../src/modules/identity/repository";
+import { seedQuotes } from "./seed-quotes";
 
 /**
  * Creates the single owner account, or refreshes the name of the one that exists.
@@ -85,6 +86,10 @@ async function main(): Promise<void> {
   // which covers owners seeded before this default existed. Never personal data: the
   // category is empty until the owner records something in it.
   await ensureCategory({ workspaceId: defaultWorkspaceId(owner.id), name: SALARY_CATEGORY_NAME, kind: "INCOME" });
+
+  // Quotes: the real reference file when it is present locally, the fictitious demo
+  // when SEED_QUOTE_DEMO=true. Counts only are printed.
+  await seedQuotes(defaultWorkspaceId(owner.id));
 
   // Only the identifier is printed: never the password, never the hash.
   console.log(
