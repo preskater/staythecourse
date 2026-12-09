@@ -167,6 +167,10 @@ describe("AUDIT_ACTIONS", () => {
       "bank.access_refused",
       "bank.link_account",
       "bank.unlink_account",
+      "ai_connection.connect",
+      "ai_connection.rotate",
+      "ai_connection.validate",
+      "ai_connection.revoke",
       "backup.run",
       "restore.run",
     ]);

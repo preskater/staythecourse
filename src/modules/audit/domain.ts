@@ -95,6 +95,11 @@ export const AUDIT_ACTIONS = [
   "bank.access_refused",
   "bank.link_account",
   "bank.unlink_account",
+  // AI provider credentials (M11-05): the secret itself is never recorded.
+  "ai_connection.connect",
+  "ai_connection.rotate",
+  "ai_connection.validate",
+  "ai_connection.revoke",
   // Operator procedures, recorded by a server-side job rather than the browser.
   "backup.run",
   "restore.run",
