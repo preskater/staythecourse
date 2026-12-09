@@ -2,9 +2,9 @@ import Link from "next/link";
 
 /**
  * The AI costs page's sections. `overview`, `explorer`, `budgets` and `subscriptions`
- * share one page and live in the URL (`?tab=`); the inbox and the provider keys are
- * their own routes. Either way a view stays shareable and only the active section's
- * queries run.
+ * share one page and live in the URL (`?tab=`); the inbox, the provider keys and the
+ * invoice reconciliation are their own routes. Either way a view stays shareable and
+ * only the active section's queries run.
  */
 export const AI_COSTS_TABS = [
   { id: "overview", href: "/ai-costs", label: "Vue d'ensemble" },
@@ -12,6 +12,7 @@ export const AI_COSTS_TABS = [
   { id: "budgets", href: "/ai-costs?tab=budgets", label: "Budgets" },
   { id: "subscriptions", href: "/ai-costs?tab=subscriptions", label: "Abonnements" },
   { id: "inbox", href: "/ai-costs/inbox", label: "Coûts non alloués" },
+  { id: "reconciliation", href: "/ai-costs/reconciliation", label: "Rapprochement des factures" },
   { id: "connections", href: "/ai-costs/connections", label: "Clés des fournisseurs" },
 ] as const;
 
