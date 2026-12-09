@@ -21,6 +21,7 @@ import {
 } from "@/modules/budget/repository";
 import type { Viewer } from "@/modules/identity/scope";
 import { listWorkspaceMembers } from "@/modules/identity/repository";
+import { HouseholdRecommendations } from "./household-recommendations";
 
 const CATEGORY_KIND_LABELS: Record<CategoryKind, string> = {
   INCOME: "Recette",
@@ -299,6 +300,8 @@ export async function HouseholdSection({
           description="Aucun objectif marqué « Partagé » n'existe dans ce foyer."
         />
       )}
+
+      <HouseholdRecommendations viewer={viewer} monthKey={monthKey} />
     </Card>
   );
 }

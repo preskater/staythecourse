@@ -280,6 +280,33 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
       [{ id: "fixture", provider: "fixture", currency: "EUR", frequency: "MONTHLY", startDate: date, cancelledOn: null, allowance: new Decimal("1.00") }],
       new Date("2026-02-01T00:00:00.000Z"),
     ],
+    applyBudgetRecommendationDecision: [
+      VIEWER,
+      {
+        categoryId: "fixture",
+        currency: "EUR",
+        targetYear: 2026,
+        targetMonth: 1,
+        formulaVersion: 1,
+        proposedAmount: new Decimal("12.34"),
+        previousAmount: null,
+        evidence: {},
+        budgetId: null,
+      },
+    ],
+    dismissBudgetRecommendationDecision: [
+      VIEWER,
+      {
+        categoryId: "fixture",
+        currency: "EUR",
+        targetYear: 2026,
+        targetMonth: 1,
+        formulaVersion: 1,
+        proposedAmount: new Decimal("12.34"),
+        previousAmount: null,
+        evidence: {},
+      },
+    ],
     readForecastInputs: [OWNER, { start: date, end: date, today: date }],
     readCostExplorer: [
       OWNER,
