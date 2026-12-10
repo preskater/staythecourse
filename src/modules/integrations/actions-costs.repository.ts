@@ -7,11 +7,8 @@ import { normalizeCostDimensions, toCostDimensionColumns } from "@/modules/ai-co
 import { recordAuditEventSafely } from "@/modules/audit/repository";
 import { listProjectMappings } from "@/modules/micro-business/mapping.repository";
 import type { ProjectMapping } from "@/modules/micro-business/mapping";
-import {
-  CI_OPERATING_SYSTEMS,
-  type CiMinuteRateInput,
-  type DerivedActionsCost,
-} from "./actions-costs";
+import type { CiMinuteRateInput, DerivedCiCost } from "./actions-costs";
+import { CI_RUNNER_KINDS, type CiRunnerKind } from "./domain";
 
 /**
  * Persistence for the M14-04 rate configuration and derived costs.
@@ -23,6 +20,7 @@ import {
  */
 
 export const MAX_CI_RATE_DECIMALS = 6;
+const MAX_RUNNER_CLASS_LENGTH = 64;
 
 export class InvalidCiRateError extends Error {
   constructor(
@@ -36,11 +34,38 @@ export class InvalidCiRateError extends Error {
 
 export type CiMinuteRateRecord = CiMinuteRateInput & { id: string };
 
-function osCode(value: unknown): (typeof CI_OPERATING_SYSTEMS)[number] {
-  if (typeof value !== "string" || !(CI_OPERATING_SYSTEMS as readonly string[]).includes(value)) {
-    throw new InvalidCiRateError("os", `expected one of ${CI_OPERATING_SYSTEMS.join(", ")}`);
+function runnerClass(value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new InvalidCiRateError("runnerClass", "expected a non-empty class");
   }
-  return value as (typeof CI_OPERATING_SYSTEMS)[number];
+  const text = value.trim();
+  if (text.length > MAX_RUNNER_CLASS_LENGTH) {
+    throw new InvalidCiRateError("runnerClass", `at most ${MAX_RUNNER_CLASS_LENGTH} characters`);
+  }
+  return text;
+}
+
+function runnerKind(value: unknown): CiRunnerKind {
+  if (typeof value !== "string" || !(CI_RUNNER_KINDS as readonly string[]).includes(value)) {
+    throw new InvalidCiRateError("kind", `expected one of ${CI_RUNNER_KINDS.join(", ")}`);
+  }
+  return value as CiRunnerKind;
+}
+
+function factorValue(value: unknown): Decimal {
+  let factor: Decimal;
+  try {
+    factor = new Decimal(value instanceof Decimal ? value : String(value));
+  } catch {
+    throw new InvalidCiRateError("factor", "expected a positive number");
+  }
+  if (!factor.isFinite() || factor.lessThanOrEqualTo(0)) {
+    throw new InvalidCiRateError("factor", "expected a positive number");
+  }
+  if (factor.decimalPlaces() > 2) {
+    throw new InvalidCiRateError("factor", "at most two decimals");
+  }
+  return factor;
 }
 
 function rateAmount(value: unknown): Decimal {
@@ -72,11 +97,13 @@ export async function listCiMinuteRates(
 ): Promise<CiMinuteRateRecord[]> {
   const rows = await getPrisma().ciMinuteRate.findMany({
     where: { workspaceId, connectionId },
-    orderBy: [{ os: "asc" }, { effectiveFrom: "desc" }],
+    orderBy: [{ runnerClass: "asc" }, { kind: "asc" }, { effectiveFrom: "desc" }],
     select: {
       id: true,
-      os: true,
+      runnerClass: true,
+      kind: true,
       amountPerMinute: true,
+      factor: true,
       currency: true,
       effectiveFrom: true,
     },
@@ -84,15 +111,17 @@ export async function listCiMinuteRates(
 
   return rows.map((row) => ({
     id: row.id,
-    os: row.os,
+    runnerClass: row.runnerClass,
+    kind: row.kind as CiRunnerKind,
     amountPerMinute: new Decimal(row.amountPerMinute.toString()),
+    factor: new Decimal(row.factor.toString()),
     currency: row.currency,
     effectiveFrom: row.effectiveFrom,
   }));
 }
 
 /** Rates and the workspace's repository-to-project mappings, as derivation needs them. */
-export async function readActionsCostInputs(
+export async function readCiCostInputs(
   workspaceId: string,
   connectionId: string,
 ): Promise<{ rates: CiMinuteRateRecord[]; mappings: ProjectMapping[] }> {
@@ -108,10 +137,19 @@ export async function saveCiMinuteRate(
   workspaceId: string,
   actorId: string,
   connectionId: string,
-  input: { os: unknown; amountPerMinute: unknown; currency: unknown; effectiveFrom: unknown },
+  input: {
+    runnerClass: unknown;
+    kind: unknown;
+    amountPerMinute: unknown;
+    factor: unknown;
+    currency: unknown;
+    effectiveFrom: unknown;
+  },
 ): Promise<CiMinuteRateRecord> {
-  const os = osCode(input.os);
+  const runnerClassValue = runnerClass(input.runnerClass);
+  const kind = runnerKind(input.kind);
   const amountPerMinute = rateAmount(input.amountPerMinute);
+  const factor = factorValue(input.factor);
   const currency = assertCurrency(String(input.currency ?? ""));
   const effectiveFrom = effectiveDay(input.effectiveFrom);
 
@@ -131,25 +169,35 @@ export async function saveCiMinuteRate(
 
   const row = await prisma.ciMinuteRate.upsert({
     where: {
-      connectionId_os_effectiveFrom: { connectionId, os, effectiveFrom },
+      connectionId_runnerClass_kind_effectiveFrom: {
+        connectionId,
+        runnerClass: runnerClassValue,
+        kind,
+        effectiveFrom,
+      },
     },
     create: {
       workspaceId,
       connectionId,
       provider: connection.provider,
-      os,
+      runnerClass: runnerClassValue,
+      kind,
       amountPerMinute: amountPerMinute.toFixed(MAX_CI_RATE_DECIMALS),
+      factor: factor.toFixed(2),
       currency,
       effectiveFrom,
     },
     update: {
       amountPerMinute: amountPerMinute.toFixed(MAX_CI_RATE_DECIMALS),
+      factor: factor.toFixed(2),
       currency,
     },
     select: {
       id: true,
-      os: true,
+      runnerClass: true,
+      kind: true,
       amountPerMinute: true,
+      factor: true,
       currency: true,
       effectiveFrom: true,
     },
@@ -162,13 +210,15 @@ export async function saveCiMinuteRate(
     entityType: "CI_RATE",
     entityId: connectionId,
     outcome: "SUCCESS",
-    metadata: { os, currency },
+    metadata: { runnerClass: runnerClassValue, kind, currency },
   });
 
   return {
     id: row.id,
-    os: row.os,
+    runnerClass: row.runnerClass,
+    kind: row.kind as CiRunnerKind,
     amountPerMinute: new Decimal(row.amountPerMinute.toString()),
+    factor: new Decimal(row.factor.toString()),
     currency: row.currency,
     effectiveFrom: row.effectiveFrom,
   };
@@ -178,9 +228,9 @@ export async function saveCiMinuteRate(
  * Creates or refreshes the DRAFT derived entries. Finalized entries are history and
  * are never overwritten; a finalized count is returned so the caller can report it.
  */
-export async function saveDerivedActionsCosts(
+export async function saveDerivedCiCosts(
   workspaceId: string,
-  entries: readonly DerivedActionsCost[],
+  entries: readonly DerivedCiCost[],
   fetchedAt: Date,
 ): Promise<{ created: number; updated: number; skipped: number }> {
   const prisma = getPrisma();
@@ -220,7 +270,7 @@ export async function saveDerivedActionsCosts(
     const validated = validateCostEntryInput({
       amount: entry.amount,
       currency: entry.currency,
-      actuality: "derived",
+      actuality: entry.actuality,
       source: {
         kind: "provider",
         provider: "github",

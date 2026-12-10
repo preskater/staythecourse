@@ -620,3 +620,119 @@ describe("nextPageNumber", () => {
     expect(nextPageNumber("later")).toBeNull();
   });
 });
+
+describe("GitLab jobs (M14-05)", () => {
+  it("maps job duration and runner class/kind for a completed pipeline", async () => {
+    const { impl, calls } = queueFetch([
+      () =>
+        jsonResponse([
+          {
+            id: 900,
+            status: "success",
+            source: "push",
+            ref: "main",
+            created_at: "2026-12-10T09:00:00Z",
+            updated_at: "2026-12-10T09:05:00Z",
+            web_url: "https://gitlab.example.com/example-group/example-project/-/pipelines/900",
+          },
+        ]),
+      () =>
+        jsonResponse({
+          jobs: [
+            {
+              id: 8001,
+              name: "test",
+              status: "success",
+              tag_list: ["docker"],
+              started_at: "2026-12-10T09:00:00Z",
+              finished_at: "2026-12-10T09:01:05Z",
+              runner: { description: "shared-linux", is_shared: true },
+            },
+            {
+              id: 8002,
+              name: "deploy",
+              status: "failed",
+              tag_list: ["self-hosted"],
+              started_at: "2026-12-10T09:02:00Z",
+              finished_at: "2026-12-10T09:03:00Z",
+              runner: { description: "build-runner", is_shared: false },
+            },
+          ],
+        }),
+    ]);
+
+    const outcome = await createGitLabAdapter().listCiRuns(syncRequest(impl));
+    expect(calls[1].url).toContain("/pipelines/900/jobs?per_page=100");
+
+    const repositoryResult = outcome.repositories[0] as Extract<
+      (typeof outcome.repositories)[number],
+      { read: true }
+    >;
+    expect(repositoryResult.runs[0].jobs).toEqual([
+      {
+        externalId: "8001",
+        runExternalId: "900",
+        repository: "example-group/example-project",
+        name: "test",
+        status: "success",
+        conclusion: "success",
+        runnerLabels: ["docker"],
+        runnerClass: "shared-linux",
+        runnerKind: "SHARED",
+        runAttempt: 1,
+        startedAt: new Date("2026-12-10T09:00:00Z"),
+        completedAt: new Date("2026-12-10T09:01:05Z"),
+      },
+      expect.objectContaining({
+        externalId: "8002",
+        runnerClass: "build-runner",
+        runnerKind: "SELF_HOSTED",
+        conclusion: "failed",
+      }),
+    ]);
+  });
+});
+
+describe("GitLab quota (M14-05)", () => {
+  it("reads the namespace usage quota and keeps purchased minutes", async () => {
+    const { impl, calls } = queueFetch([
+      () => jsonResponse({ minutes_used: 120, purchased_minutes: 200 }),
+    ]);
+
+    const outcome = await createGitLabAdapter().listCiQuota(
+      syncRequest(impl, { owner: "example-group" }),
+    );
+
+    expect(calls[0].url).toBe(
+      "https://gitlab.example.com/api/v4/namespaces/example-group/usage_quota",
+    );
+    expect(outcome.quota).toMatchObject({
+      state: "OK",
+      minutesUsed: 120,
+      purchasedMinutes: 200,
+      currency: "USD",
+    });
+  });
+
+  it("stores NOT_AUTHORISED without an owner or on a 403/404", async () => {
+    const { impl, calls } = queueFetch([]);
+    const noOwner = await createGitLabAdapter().listCiQuota(syncRequest(impl, { owner: null }));
+    expect(noOwner.quota).toMatchObject({ state: "NOT_AUTHORISED", minutesUsed: null });
+    expect(calls).toHaveLength(0);
+
+    for (const status of [403, 404]) {
+      const refused = queueFetch([() => jsonResponse({ message: "refused" }, { status })]);
+      const outcome = await createGitLabAdapter().listCiQuota(
+        syncRequest(refused.impl, { owner: "example-group" }),
+      );
+      expect(outcome.quota).toMatchObject({ state: "NOT_AUTHORISED" });
+    }
+  });
+
+  it("stops on a quota error from GitLab", async () => {
+    const { impl } = queueFetch([() => jsonResponse({ message: "rate" }, { status: 429 })]);
+    await expect(
+      createGitLabAdapter().listCiQuota(syncRequest(impl, { owner: "example-group" })),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+  });
+});

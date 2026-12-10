@@ -997,6 +997,8 @@ describe("createGitHubAdapter — CI jobs (M14-04)", () => {
         status: "completed",
         conclusion: "success",
         runnerLabels: ["ubuntu-latest"],
+        runnerClass: "UBUNTU",
+        runnerKind: "SHARED",
         runAttempt: 2,
         startedAt: new Date("2026-09-30T10:00:00Z"),
         completedAt: new Date("2026-09-30T10:01:05Z"),
