@@ -35,6 +35,24 @@ export const AUDIT_ACTIONS = [
   "transaction.transfer",
   "transaction.reconcile",
   "transaction.salary_book",
+  // Scoped records (M8-04). The entry carries the row's scope code, never a name,
+  // an amount or a note; the feed uses it to hide private rows from other members.
+  "account.create",
+  "account.update",
+  "account.archive",
+  "budget.create",
+  "budget.update",
+  "budget.delete",
+  "budget.copy",
+  "goal.create",
+  "goal.update",
+  "goal.delete",
+  "goal.contribution_create",
+  "goal.contribution_delete",
+  // Category vocabulary changes (M8-04). The household-wide merge/delete applies to
+  // every member's rows; one entry, no counters (they would mix private rows).
+  "category.merge",
+  "category.delete",
   // Micro-business revenue (M10-02). One code per record family, never an amount.
   "revenue.invoice",
   "revenue.credit_note",
@@ -126,6 +144,10 @@ export const AUDIT_ENTITY_TYPES = [
   "USER",
   "TRANSACTION",
   "TRANSFER",
+  "ACCOUNT",
+  "BUDGET",
+  "GOAL",
+  "CATEGORY",
   "REVENUE_DOCUMENT",
   "SALARY_RATE",
   "BILLING_RATE",
@@ -149,6 +171,21 @@ export const AUDIT_ENTITY_TYPES = [
 ] as const;
 
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number];
+
+/**
+ * Entity families that carry a `RecordScope` (M8-02).
+ *
+ * A feed entry about one of these is shown only when its metadata names a scope the
+ * viewer may see. Every other entity family (exports, sessions, modules, invitations...)
+ * is workspace-level and stays visible to every member, as before.
+ */
+export const RECORD_AUDIT_ENTITY_TYPES = [
+  "ACCOUNT",
+  "TRANSACTION",
+  "TRANSFER",
+  "BUDGET",
+  "GOAL",
+] as const;
 
 /**
  * How the attempt ended.

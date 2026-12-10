@@ -8,6 +8,7 @@ const updateTransactionMock = vi.fn();
 const findAccountMock = vi.fn();
 const findCategoryMock = vi.fn();
 const findBudgetByPeriodMock = vi.fn();
+const findBudgetMock = vi.fn();
 const createBudgetMock = vi.fn();
 const updateBudgetMock = vi.fn();
 const deleteBudgetMock = vi.fn();
@@ -49,6 +50,7 @@ vi.mock("@/modules/budget/repository", () => ({
   findAccount: (...args: unknown[]) => findAccountMock(...args),
   findCategory: (...args: unknown[]) => findCategoryMock(...args),
   findBudgetByPeriod: (...args: unknown[]) => findBudgetByPeriodMock(...args),
+  findBudget: (...args: unknown[]) => findBudgetMock(...args),
   createBudget: (...args: unknown[]) => createBudgetMock(...args),
   updateBudget: (...args: unknown[]) => updateBudgetMock(...args),
   deleteBudget: (...args: unknown[]) => deleteBudgetMock(...args),
@@ -492,6 +494,17 @@ describe("createBudgetAction", () => {
     });
     // The typed string became an exact decimal before it reached persistence.
     expect((input.amount as { toFixed(scale: number): string }).toFixed(2)).toBe("300.00");
+
+    // One entry for the mutation, naming the row, its scope and its actor.
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledTimes(1);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "budget.create",
+        entityType: "BUDGET",
+        entityId: "budget-1",
+        metadata: { scope: "PRIVATE" },
+      }),
+    );
     expect(revalidatePathMock).toHaveBeenCalledWith("/budget");
   });
 
@@ -619,6 +632,7 @@ describe("updateBudgetAction", () => {
     requireUserMock.mockReset().mockResolvedValue(OWNER);
     findCategoryMock.mockReset().mockResolvedValue(BUDGET_CATEGORY);
     findBudgetByPeriodMock.mockReset().mockResolvedValue(null);
+    findBudgetMock.mockReset().mockResolvedValue({ id: "budget-1", scope: "PRIVATE" });
     updateBudgetMock.mockReset().mockResolvedValue(true);
     revalidatePathMock.mockReset();
   });
@@ -645,6 +659,30 @@ describe("updateBudgetAction", () => {
     });
     expect((write.amount as { toFixed(scale: number): string }).toFixed(2)).toBe("320.00");
     expect(revalidatePathMock).toHaveBeenCalledWith("/budget");
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledTimes(1);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "budget.update",
+        entityType: "BUDGET",
+        entityId: "budget-1",
+        metadata: { scope: "PRIVATE" },
+      }),
+    );
+  });
+
+  it("audits the scope the row keeps when a forged scope is submitted", async () => {
+    findBudgetMock.mockResolvedValue({
+      id: "budget-1",
+      scope: "SHARED",
+      canChangeScope: false,
+    });
+
+    const result = await updateBudgetAction({ ...validUpdate, scope: "PRIVATE" });
+
+    expect(result.status).toBe("ok");
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: { scope: "SHARED" } }),
+    );
   });
 
   it("does not treat the row being edited as a duplicate of itself", async () => {
@@ -717,6 +755,7 @@ describe("updateBudgetAction", () => {
 describe("deleteBudgetAction", () => {
   beforeEach(() => {
     requireUserMock.mockReset().mockResolvedValue(OWNER);
+    findBudgetMock.mockReset().mockResolvedValue({ id: "budget-1", scope: "PRIVATE" });
     deleteBudgetMock.mockReset().mockResolvedValue(true);
     revalidatePathMock.mockReset();
   });
@@ -1183,7 +1222,7 @@ describe("bookSalaryAction", () => {
       expect.objectContaining({
         action: "transaction.salary_book",
         entityId: "tx-salary",
-        metadata: { month: "2026-10", currency: "EUR" },
+        metadata: { month: "2026-10", currency: "EUR", scope: "PRIVATE" },
       }),
     );
   });
@@ -1390,6 +1429,9 @@ describe("updateAccountAction", () => {
 describe("setAccountArchivedAction", () => {
   beforeEach(() => {
     requireUserMock.mockReset().mockResolvedValue(OWNER);
+    findManagedAccountMock
+      .mockReset()
+      .mockResolvedValue({ id: "account-1", scope: "PRIVATE" });
     setAccountArchivedMock.mockReset().mockResolvedValue(true);
     revalidatePathMock.mockReset();
   });
@@ -1400,6 +1442,15 @@ describe("setAccountArchivedAction", () => {
     expect(result.status).toBe("ok");
     expect(result.status === "ok" && result.message).toMatch(/archivé/);
     expect(setAccountArchivedMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, "account-1", true);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledTimes(1);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "account.archive",
+        entityType: "ACCOUNT",
+        entityId: "account-1",
+        metadata: { scope: "PRIVATE", archived: true },
+      }),
+    );
   });
 
   it("restores the account", async () => {
@@ -1511,6 +1562,14 @@ describe("mergeCategoriesAction", () => {
     expect(result.status === "ok" && result.message).toContain("fusionnée");
     expect(result.status === "ok" && result.message).not.toMatch(/4 opérations|doublon/);
     expect(mergeCategoriesMock).toHaveBeenCalledWith(OWNER.workspace.id, SOURCE.id, TARGET.id);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "category.merge",
+        entityType: "CATEGORY",
+        entityId: SOURCE.id,
+        metadata: { targetId: TARGET.id },
+      }),
+    );
   });
 
   it("refuses a source equal to the target", async () => {
@@ -1554,6 +1613,13 @@ describe("deleteCategoryAction", () => {
 
     expect(result).toEqual({ status: "ok" });
     expect(deleteCategoryMock).toHaveBeenCalledWith(OWNER.workspace.id, "category-1");
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "category.delete",
+        entityType: "CATEGORY",
+        entityId: "category-1",
+      }),
+    );
   });
 
   it("reports an already deleted category", async () => {
@@ -1616,7 +1682,7 @@ describe("createTransferAction", () => {
         action: "transaction.transfer",
         entityType: "TRANSFER",
         entityId: "group-1",
-        metadata: { currency: "EUR", legs: 2 },
+        metadata: { currency: "EUR", legs: 2, scope: "PRIVATE" },
       }),
     );
   });
@@ -1705,7 +1771,7 @@ describe("setTransactionReconciledAction", () => {
       expect.objectContaining({
         action: "transaction.reconcile",
         entityId: "tx-1",
-        metadata: { reconciled: true },
+        metadata: { reconciled: true, scope: "PRIVATE" },
       }),
     );
   });

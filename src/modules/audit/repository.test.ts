@@ -132,6 +132,25 @@ describe("recordAuditEventSafely", () => {
 });
 
 describe("listAuditEvents", () => {
+  const VIEWER = { workspaceId: "ws-1", userId: "user-a" };
+  const VISIBILITY = {
+    OR: [
+      {
+        entityType: {
+          notIn: ["ACCOUNT", "TRANSACTION", "TRANSFER", "BUDGET", "GOAL"],
+        },
+      },
+      { metadata: { path: ["scope"], equals: "SHARED" } },
+      { metadata: { path: ["scope"], equals: "READ_ONLY" } },
+      {
+        AND: [
+          { metadata: { path: ["scope"], equals: "PRIVATE" } },
+          { actorId: "user-a" },
+        ],
+      },
+    ],
+  };
+
   beforeEach(() => {
     findManyMock.mockReset().mockResolvedValue([
       {
@@ -142,29 +161,48 @@ describe("listAuditEvents", () => {
         entityId: "tx-1",
         outcome: "SUCCESS",
         actorId: "owner-1",
-        metadata: { type: "EXPENSE", currency: "EUR" },
+        metadata: { type: "EXPENSE", currency: "EUR", scope: "SHARED" },
       },
     ]);
   });
 
-  it("reads one workspace only, most recent first", async () => {
-    const rows = await listAuditEvents("ws-1", { action: "transaction.create" });
+  it("reads one workspace only, scoped to what the viewer may see", async () => {
+    const rows = await listAuditEvents(VIEWER, { action: "transaction.create" });
 
     expect(findManyMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { workspaceId: "ws-1", action: "transaction.create" },
+        where: {
+          workspaceId: "ws-1",
+          action: "transaction.create",
+          ...VISIBILITY,
+        },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: AUDIT_EVENT_PAGE_SIZE,
       }),
     );
-    expect(rows[0]).toMatchObject({ action: "transaction.create", metadata: { currency: "EUR" } });
+    expect(rows[0]).toMatchObject({
+      action: "transaction.create",
+      metadata: { currency: "EUR", scope: "SHARED" },
+    });
   });
 
   it("caps the page and never asks for an unbounded read", async () => {
-    await listAuditEvents("ws-1", { take: 10_000 });
+    await listAuditEvents(VIEWER, { take: 10_000 });
 
     const [call] = findManyMock.mock.calls[0] as [{ take: number; where: unknown }];
     expect(call.take).toBe(AUDIT_EVENT_PAGE_SIZE);
-    expect(call.where).toEqual({ workspaceId: "ws-1" });
+    expect(call.where).toEqual({ workspaceId: "ws-1", ...VISIBILITY });
+  });
+
+  it("continues after a cursor, still bounded", async () => {
+    await listAuditEvents(VIEWER, { before: "audit-1" });
+
+    expect(findManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cursor: { id: "audit-1" },
+        skip: 1,
+        take: AUDIT_EVENT_PAGE_SIZE,
+      }),
+    );
   });
 });

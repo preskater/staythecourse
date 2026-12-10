@@ -18,6 +18,7 @@ import {
   type AuditOutcome,
 } from "@/modules/audit/domain";
 import { AUDIT_EVENT_PAGE_SIZE, listAuditEvents } from "@/modules/audit/repository";
+import { viewerOf } from "@/modules/identity/scope";
 
 // A trail read at request time: a cached page would hide what just happened.
 export const dynamic = "force-dynamic";
@@ -41,6 +42,20 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "transaction.transfer": "Virement enregistré",
   "transaction.reconcile": "Pointage modifié",
   "transaction.salary_book": "Salaire enregistré",
+  "account.create": "Compte créé",
+  "account.update": "Compte modifié",
+  "account.archive": "Compte archivé ou réactivé",
+  "budget.create": "Budget créé",
+  "budget.update": "Budget modifié",
+  "budget.delete": "Budget supprimé",
+  "budget.copy": "Budgets copiés",
+  "goal.create": "Objectif créé",
+  "goal.update": "Objectif modifié",
+  "goal.delete": "Objectif supprimé",
+  "goal.contribution_create": "Versement enregistré",
+  "goal.contribution_delete": "Versement supprimé",
+  "category.merge": "Catégories fusionnées",
+  "category.delete": "Catégorie supprimée",
   "revenue.invoice": "Facture enregistrée",
   "revenue.credit_note": "Avoir enregistré",
   "revenue.payment": "Encaissement enregistré",
@@ -104,6 +119,10 @@ const ENTITY_LABELS: Record<AuditEntityType, string> = {
   USER: "Compte",
   TRANSACTION: "Opération",
   TRANSFER: "Virement",
+  ACCOUNT: "Compte",
+  BUDGET: "Budget",
+  GOAL: "Objectif",
+  CATEGORY: "Catégorie",
   REVENUE_DOCUMENT: "Document de revenu",
   SALARY_RATE: "Taux horaire",
   BILLING_RATE: "Tarif client",
@@ -148,8 +167,25 @@ export default async function AuditPage({
   const params = await searchParams;
   const requested = typeof params.action === "string" ? params.action : null;
   const actionFilter = isAuditAction(requested) ? requested : null;
+  // A page cursor is an entry id; anything else starts from the most recent entry.
+  const requestedBefore = typeof params.before === "string" ? params.before : null;
+  const before =
+    requestedBefore !== null && /^[A-Za-z0-9_-]{1,64}$/.test(requestedBefore)
+      ? requestedBefore
+      : null;
 
-  const entries = await listAuditEvents(user.workspace.id, { action: actionFilter });
+  const entries = await listAuditEvents(viewerOf(user), {
+    action: actionFilter,
+    before,
+  });
+
+  const pageHref = (next: { action?: AuditAction | null; before?: string | null }) => {
+    const search = new URLSearchParams();
+    if (next.action) search.set("action", next.action);
+    if (next.before) search.set("before", next.before);
+    const query = search.toString();
+    return query ? `/audit?${query}` : "/audit";
+  };
 
   return (
     <>
@@ -158,13 +194,13 @@ export default async function AuditPage({
         description={
           actionFilter
             ? `Derniers événements « ${ACTION_LABELS[actionFilter]} », du plus récent au plus ancien.`
-            : `Derniers événements de sécurité et de modification des données, du plus récent au plus ancien. Conservation : ${AUDIT_RETENTION_DAYS} jours.`
+            : `Derniers événements de sécurité et de modification des données, du plus récent au plus ancien. Les changements d'une donnée privée ne sont visibles que par son auteur ; un événement de donnée sans portée connue est masqué. Conservation : ${AUDIT_RETENTION_DAYS} jours.`
         }
       />
 
       <Card
         title="Filtrer"
-        description="Le journal ne contient ni montant, ni libellé, ni jeton, ni mot de passe : uniquement des codes, des références et des compteurs."
+        description="Le journal ne contient ni montant, ni libellé, ni jeton, ni mot de passe : uniquement des codes, des références et des compteurs. Les événements sur un compte, une opération, un budget ou un objectif portent leur portée : partagés et en lecture seule sont visibles par tous, privés seulement par leur auteur."
       >
         <form method="get" className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-sm">
@@ -265,6 +301,27 @@ export default async function AuditPage({
             </tbody>
           </TableShell>
         )}
+
+        {before || entries.length === AUDIT_EVENT_PAGE_SIZE ? (
+          <div className="mt-4 flex flex-wrap gap-4 text-sm">
+            {before ? (
+              <a
+                href={pageHref({ action: actionFilter })}
+                className="underline-offset-4 hover:underline"
+              >
+                Revenir aux événements les plus récents
+              </a>
+            ) : null}
+            {entries.length === AUDIT_EVENT_PAGE_SIZE ? (
+              <a
+                href={pageHref({ action: actionFilter, before: entries.at(-1)?.id })}
+                className="underline-offset-4 hover:underline"
+              >
+                Événements plus anciens
+              </a>
+            ) : null}
+          </div>
+        ) : null}
       </Card>
     </>
   );
