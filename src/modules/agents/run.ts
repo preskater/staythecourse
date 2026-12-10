@@ -15,6 +15,15 @@ import { validateOutcome, validateTaskType, type AgentRunOutcome, type AgentTask
 export const AGENT_RUN_RESULTS = ["SUCCEEDED", "FAILED", "CANCELLED"] as const;
 export type AgentRunResult = (typeof AGENT_RUN_RESULTS)[number];
 
+/** Downstream quality signals (M13-04); URL-only and never a causality claim. */
+export const AGENT_RUN_SIGNAL_KINDS = ["REVERT", "DEFECT", "ROLLBACK"] as const;
+export type AgentRunSignalKind = (typeof AGENT_RUN_SIGNAL_KINDS)[number];
+
+export type AgentRunSignal = {
+  readonly kind: AgentRunSignalKind;
+  readonly url: string;
+};
+
 /** Fields a complete run reports; any of them unknown makes the run partial. */
 export const RUN_TRACKED_FIELDS = [
   "traceId",
@@ -32,6 +41,7 @@ export type RunTrackedField = (typeof RUN_TRACKED_FIELDS)[number];
 export const MAX_RUNS_PER_INGESTION = 500;
 export const MAX_DELIVERY_LINKS = 20;
 export const MAX_COST_LINKS = 100;
+export const MAX_RUN_SIGNALS = 20;
 const MAX_REFERENCE_LENGTH = 200;
 const MAX_URL_LENGTH = 2048;
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/;
@@ -44,6 +54,7 @@ const ALLOWED_KEYS = new Set<string>([
   "costEntryIds",
   "taskType",
   "outcome",
+  "signals",
   ...RUN_TRACKED_FIELDS,
 ]);
 
@@ -77,6 +88,8 @@ export type AgentRunWrite = {
   readonly outcome?: AgentRunOutcome;
   /** Added to the stored links, never replacing them. */
   readonly deliveryLinks: readonly string[];
+  /** Added to the stored signals, never replacing them. */
+  readonly signals: readonly AgentRunSignal[];
   /** Added to the stored cost links, never replacing them. */
   readonly costEntryIds: readonly string[];
 };
@@ -118,8 +131,7 @@ function count(value: unknown, field: string): number {
   return value;
 }
 
-function deliveryLink(value: unknown, index: number): string {
-  const field = `deliveryLinks[${index}]`;
+function deliveryLink(value: unknown, field: string): string {
   if (typeof value !== "string" || value.length > MAX_URL_LENGTH) throw new InvalidAgentRunError(field, "expected a URL");
 
   let url: URL;
@@ -142,6 +154,40 @@ function list<T>(value: unknown, field: string, max: number, item: (value: unkno
   if (!Array.isArray(value)) throw new InvalidAgentRunError(field, "expected a list");
   if (value.length > max) throw new InvalidAgentRunError(field, `at most ${max} items`);
   return [...new Set(value.map(item))];
+}
+
+const SIGNAL_KEYS = new Set(["kind", "url"]);
+
+function signal(value: unknown, index: number): AgentRunSignal {
+  const field = `signals[${index}]`;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new InvalidAgentRunError(field, "expected an object");
+  }
+
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!SIGNAL_KEYS.has(key)) throw new InvalidAgentRunError(`${field}.${key}`, "is not part of the signal contract");
+  }
+
+  const kind = record.kind;
+  if (typeof kind !== "string" || !(AGENT_RUN_SIGNAL_KINDS as readonly string[]).includes(kind)) {
+    throw new InvalidAgentRunError(`${field}.kind`, `expected one of ${AGENT_RUN_SIGNAL_KINDS.join(", ")}`);
+  }
+
+  return { kind: kind as AgentRunSignalKind, url: deliveryLink(record.url, `${field}.url`) };
+}
+
+function signalList(value: unknown): AgentRunSignal[] {
+  if (absent(value)) return [];
+  if (!Array.isArray(value)) throw new InvalidAgentRunError("signals", "expected a list");
+  if (value.length > MAX_RUN_SIGNALS) throw new InvalidAgentRunError("signals", `at most ${MAX_RUN_SIGNALS} items`);
+
+  const seen = new Map<string, AgentRunSignal>();
+  value.forEach((item, index) => {
+    const parsed = signal(item, index);
+    seen.set(`${parsed.kind}\n${parsed.url}`, parsed);
+  });
+  return [...seen.values()];
 }
 
 /** Validates one run report into its storable form. */
@@ -182,7 +228,10 @@ export function validateAgentRun(input: AgentRunInput): AgentRunWrite {
     initiator: optional("initiator", reference),
     taskType: optional("taskType", validateTaskType),
     outcome: optional("outcome", validateOutcome),
-    deliveryLinks: list(input.deliveryLinks, "deliveryLinks", MAX_DELIVERY_LINKS, deliveryLink),
+    deliveryLinks: list(input.deliveryLinks, "deliveryLinks", MAX_DELIVERY_LINKS, (value, index) =>
+      deliveryLink(value, `deliveryLinks[${index}]`),
+    ),
+    signals: signalList(input.signals),
     costEntryIds: list(input.costEntryIds, "costEntryIds", MAX_COST_LINKS, (value, index) =>
       reference(value, `costEntryIds[${index}]`),
     ),
