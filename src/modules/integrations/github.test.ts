@@ -743,6 +743,8 @@ const FICTITIOUS_RUN = {
   run_started_at: "2026-09-30T10:00:00Z",
   created_at: "2026-09-30T09:59:00Z",
   updated_at: "2026-09-30T10:04:05Z",
+  run_attempt: 2,
+  event: "push",
 };
 
 describe("createGitHubAdapter — CI runs", () => {
@@ -756,6 +758,7 @@ describe("createGitHubAdapter — CI runs", () => {
             { ...FICTITIOUS_RUN, id: 700002, status: "in_progress", conclusion: null },
           ],
         }),
+      () => jsonResponse({ jobs: [] }),
     ]);
 
     const outcome = await createGitHubAdapter().listCiRuns(
@@ -778,8 +781,11 @@ describe("createGitHubAdapter — CI runs", () => {
             status: "completed",
             conclusion: "failure",
             url: FICTITIOUS_RUN.html_url,
+            runAttempt: 2,
+            event: "push",
             startedAt: new Date("2026-09-30T10:00:00Z"),
             updatedAt: new Date("2026-09-30T10:04:05Z"),
+            jobs: [],
           },
           expect.objectContaining({ externalId: "700002", status: "in_progress", conclusion: null }),
         ],
@@ -820,6 +826,7 @@ describe("createGitHubAdapter — CI runs", () => {
       () => jsonResponse({ message: "Resource not accessible by personal access token" }, { status: 403 }),
       () => jsonResponse({ message: "Not Found" }, { status: 404 }),
       () => jsonResponse({ workflow_runs: [FICTITIOUS_RUN] }),
+      () => jsonResponse({ jobs: [] }),
     ]);
 
     const outcome = await createGitHubAdapter().listCiRuns(
@@ -833,7 +840,8 @@ describe("createGitHubAdapter — CI runs", () => {
       ),
     );
 
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
+    expect(calls[3].url).toContain("/actions/runs/700001/jobs");
     expect(outcome.repositories).toEqual([
       { repository: "example-owner/forbidden", read: false, errorCode: "UNAUTHORIZED (HTTP 403)" },
       { repository: "example-owner/gone", read: false, errorCode: "NOT_FOUND (HTTP 404)" },
@@ -948,5 +956,136 @@ describe("createGitHubAdapter — CI runs", () => {
     expect((calls[0].init?.headers as Record<string, string>).Authorization).toBe(
       "Bearer fictitious-token",
     );
+  });
+});
+
+describe("createGitHubAdapter — CI jobs (M14-04)", () => {
+  it("maps job duration and runner labels for a completed run", async () => {
+    const { impl } = queueFetch([
+      () => jsonResponse({ workflow_runs: [FICTITIOUS_RUN] }),
+      () =>
+        jsonResponse({
+          jobs: [
+            {
+              id: 800001,
+              name: "test",
+              status: "completed",
+              conclusion: "success",
+              labels: ["ubuntu-latest"],
+              run_attempt: 2,
+              started_at: "2026-09-30T10:00:00Z",
+              completed_at: "2026-09-30T10:01:05Z",
+            },
+          ],
+        }),
+    ]);
+
+    const outcome = await createGitHubAdapter().listCiRuns(
+      listIssuesRequest([project("example-owner/example-project", "2026-09-30T10:00:00Z")], impl),
+    );
+
+    const repositoryResult = outcome.repositories[0] as Extract<
+      (typeof outcome.repositories)[number],
+      { read: true }
+    >;
+    expect(repositoryResult.runs[0].jobs).toEqual([
+      {
+        externalId: "800001",
+        runExternalId: "700001",
+        repository: "example-owner/example-project",
+        name: "test",
+        status: "completed",
+        conclusion: "success",
+        runnerLabels: ["ubuntu-latest"],
+        runAttempt: 2,
+        startedAt: new Date("2026-09-30T10:00:00Z"),
+        completedAt: new Date("2026-09-30T10:01:05Z"),
+      },
+    ]);
+  });
+});
+
+describe("createGitHubAdapter — Actions billing (M14-04)", () => {
+  it("reads org totals and groups the optional usage report by repository and OS", async () => {
+    const { impl, calls } = queueFetch([
+      () =>
+        jsonResponse({
+          total_minutes_used: 120,
+          included_minutes: 100,
+          total_paid_minutes_used: 20,
+          minutes_used_breakdown: { UBUNTU: 120 },
+        }),
+      () =>
+        jsonResponse({
+          usageItems: [
+            {
+              product: "Actions",
+              sku: "Actions Linux",
+              unitType: "minutes",
+              quantity: 30,
+              repositoryName: "acme/api",
+              netAmount: 0.24,
+              currency: "USD",
+            },
+            {
+              product: "Actions",
+              sku: "Actions Linux",
+              unitType: "minutes",
+              quantity: 10,
+              repositoryName: "acme/api",
+              netAmount: 0.08,
+              currency: "USD",
+            },
+          ],
+        }),
+    ]);
+
+    const outcome = await createGitHubAdapter().listCiBilling(
+      listIssuesRequest([], impl, { owner: "example-owner" }),
+    );
+
+    expect(calls[0].url).toBe(
+      "https://api.github.com/orgs/example-owner/settings/billing/actions",
+    );
+    expect(calls[1].url).toContain("/organizations/example-owner/settings/billing/usage");
+    expect(outcome.billing).toMatchObject({
+      state: "OK",
+      totalMinutesUsed: 120,
+      includedMinutes: 100,
+      paidMinutesUsed: 20,
+      minutesBreakdown: { UBUNTU: 120 },
+      currency: "USD",
+    });
+    expect(outcome.usage).toHaveLength(1);
+    expect(outcome.usage[0]).toMatchObject({ repository: "acme/api", os: "UBUNTU", minutes: 40 });
+    expect(outcome.usage[0].netAmount).toBeCloseTo(0.32);
+  });
+
+  it("stores NOT_AUTHORISED on a 403, without asking for the usage report", async () => {
+    const { impl, calls } = queueFetch([
+      () => jsonResponse({ message: "Resource not accessible" }, { status: 403 }),
+    ]);
+
+    const outcome = await createGitHubAdapter().listCiBilling(
+      listIssuesRequest([], impl, { owner: "example-owner" }),
+    );
+
+    expect(outcome.billing).toMatchObject({ state: "NOT_AUTHORISED", totalMinutesUsed: null });
+    expect(outcome.usage).toEqual([]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("does not request billing without an organisation and stops on a quota", async () => {
+    const { impl, calls } = queueFetch([]);
+    const noOwner = await createGitHubAdapter().listCiBilling(
+      listIssuesRequest([], impl, { owner: null }),
+    );
+    expect(noOwner.billing).toMatchObject({ state: "NOT_AUTHORISED" });
+    expect(calls).toHaveLength(0);
+
+    const limited = queueFetch([() => jsonResponse({ message: "rate" }, { status: 429 })]);
+    await expect(
+      createGitHubAdapter().listCiBilling(listIssuesRequest([], limited.impl, { owner: "example-owner" })),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
   });
 });

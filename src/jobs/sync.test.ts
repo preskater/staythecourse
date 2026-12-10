@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProviderError, type IntegrationAdapter } from "@/modules/integrations/adapter";
 
@@ -18,6 +19,10 @@ const saveCacheChecksMock = vi.fn();
 const saveCiRunsMock = vi.fn();
 const listCiRunsMock = vi.fn();
 const listDeliveryMock = vi.fn();
+const listCiBillingMock = vi.fn();
+const saveCiBillingMock = vi.fn();
+const readActionsCostInputsMock = vi.fn();
+const saveDerivedActionsCostsMock = vi.fn();
 const saveDeliveryMock = vi.fn();
 const recordAuditEventSafelyMock = vi.fn();
 
@@ -38,7 +43,13 @@ vi.mock("@/modules/integrations/repository", () => ({
   listCacheEntries: (...args: unknown[]) => listCacheEntriesMock(...args),
   saveCacheChecks: (...args: unknown[]) => saveCacheChecksMock(...args),
   saveCiRuns: (...args: unknown[]) => saveCiRunsMock(...args),
+  saveCiBilling: (...args: unknown[]) => saveCiBillingMock(...args),
   saveDelivery: (...args: unknown[]) => saveDeliveryMock(...args),
+}));
+
+vi.mock("@/modules/integrations/actions-costs.repository", () => ({
+  readActionsCostInputs: (...args: unknown[]) => readActionsCostInputsMock(...args),
+  saveDerivedActionsCosts: (...args: unknown[]) => saveDerivedActionsCostsMock(...args),
 }));
 
 vi.mock("@/modules/integrations/github", () => ({
@@ -51,6 +62,7 @@ vi.mock("@/modules/integrations/github", () => ({
     listIssues: (...args: unknown[]) => listIssuesMock(...args),
     listMilestones: (...args: unknown[]) => listMilestonesMock(...args),
     listCiRuns: (...args: unknown[]) => listCiRunsMock(...args),
+    listCiBilling: (...args: unknown[]) => listCiBillingMock(...args),
     listDelivery: (...args: unknown[]) => listDeliveryMock(...args),
   }),
 }));
@@ -65,6 +77,7 @@ vi.mock("@/modules/integrations/gitlab", () => ({
     listIssues: (...args: unknown[]) => listIssuesMock(...args),
     listMilestones: (...args: unknown[]) => listMilestonesMock(...args),
     listCiRuns: (...args: unknown[]) => listCiRunsMock(...args),
+    listCiBilling: (...args: unknown[]) => listCiBillingMock(...args),
     listDelivery: (...args: unknown[]) => listDeliveryMock(...args),
   }),
 }));
@@ -161,6 +174,10 @@ describe("synchroniseConnection run history", () => {
     listCiRunsMock.mockReset().mockResolvedValue(CI_OUTCOME);
     listDeliveryMock.mockReset().mockResolvedValue(DELIVERY_OUTCOME);
     saveDeliveryMock.mockReset().mockResolvedValue({ created: 0, updated: 0 });
+    listCiBillingMock.mockReset().mockResolvedValue({ supported: false, billing: null, usage: [], fetchedAt: FETCHED_AT });
+    saveCiBillingMock.mockReset().mockResolvedValue({ usage: 0 });
+    readActionsCostInputsMock.mockReset().mockResolvedValue({ rates: [], mappings: [] });
+    saveDerivedActionsCostsMock.mockReset().mockResolvedValue({ created: 0, updated: 0, skipped: 0 });
     saveCiRunsMock.mockReset().mockResolvedValue({ created: 0, updated: 0 });
     recordAuditEventSafelyMock.mockReset().mockResolvedValue(undefined);
   });
@@ -443,6 +460,110 @@ describe("synchroniseConnection run history", () => {
     saveDeliveryMock.mockClear();
     await synchroniseConnection("owner-1", "connection-1");
     expect(saveDeliveryMock).not.toHaveBeenCalled();
+  });
+
+  it("stores CI billing and derives per-repository costs from freshly read jobs (M14-04)", async () => {
+    const startedAt = new Date("2026-12-10T09:00:00Z");
+    listCiRunsMock.mockResolvedValue({
+      ...CI_OUTCOME,
+      repositories: [
+        {
+          repository: "owner/one",
+          read: true,
+          runs: [
+            {
+              externalId: "run-1",
+              repository: "owner/one",
+              jobs: [
+                {
+                  externalId: "job-1",
+                  runExternalId: "run-1",
+                  repository: "owner/one",
+                  name: "test",
+                  status: "completed",
+                  conclusion: "success",
+                  runnerLabels: ["ubuntu-latest"],
+                  runAttempt: 1,
+                  startedAt,
+                  completedAt: new Date(startedAt.getTime() + 61_000),
+                },
+              ],
+            },
+          ],
+        },
+        CI_OUTCOME.repositories[1],
+      ],
+    });
+    listCiBillingMock.mockResolvedValue({
+      supported: true,
+      billing: {
+        periodStart: new Date("2026-12-01T00:00:00Z"),
+        periodEnd: new Date("2027-01-01T00:00:00Z"),
+        state: "OK",
+        totalMinutesUsed: 10,
+        includedMinutes: 0,
+        paidMinutesUsed: 10,
+        minutesBreakdown: { UBUNTU: 10 },
+        spendingLimitMinutes: null,
+        currency: "USD",
+      },
+      usage: [],
+      fetchedAt: FETCHED_AT,
+    });
+    readActionsCostInputsMock.mockResolvedValue({
+      rates: [
+        {
+          id: "rate-1",
+          os: "UBUNTU",
+          amountPerMinute: new Decimal("0.008"),
+          currency: "USD",
+          effectiveFrom: new Date("2026-01-01T00:00:00Z"),
+        },
+      ],
+      mappings: [],
+    });
+    saveDerivedActionsCostsMock.mockResolvedValue({ created: 1, updated: 0, skipped: 0 });
+
+    await synchroniseConnection("owner-1", "connection-1");
+
+    expect(saveCiBillingMock).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionId: "connection-1", provider: "GITHUB" }),
+    );
+    expect(saveDerivedActionsCostsMock).toHaveBeenCalledWith(
+      "owner-1",
+      [expect.objectContaining({ repository: "owner/one", currency: "USD" })],
+      FETCHED_AT,
+    );
+    expect(finishSyncRunMock).toHaveBeenCalledWith(
+      "run-1",
+      expect.objectContaining({ status: "SUCCESS", created: 3, updated: 2 }),
+    );
+  });
+
+  it("stores NOT_AUTHORISED billing without inventing usage", async () => {
+    listCiBillingMock.mockResolvedValue({
+      supported: true,
+      billing: {
+        periodStart: new Date("2026-12-01T00:00:00Z"),
+        periodEnd: new Date("2027-01-01T00:00:00Z"),
+        state: "NOT_AUTHORISED",
+        totalMinutesUsed: null,
+        includedMinutes: null,
+        paidMinutesUsed: null,
+        minutesBreakdown: null,
+        spendingLimitMinutes: null,
+        currency: "USD",
+      },
+      usage: [],
+      fetchedAt: FETCHED_AT,
+    });
+
+    await synchroniseConnection("owner-1", "connection-1");
+
+    expect(saveCiBillingMock).toHaveBeenCalledWith(
+      expect.objectContaining({ billing: expect.objectContaining({ state: "NOT_AUTHORISED" }) }),
+    );
+    expect(saveDerivedActionsCostsMock).not.toHaveBeenCalled();
   });
 
   it("records a failed run and persists only the safe message", async () => {

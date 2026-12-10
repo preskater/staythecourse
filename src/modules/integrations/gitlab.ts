@@ -8,6 +8,7 @@ import {
   ProviderError,
   requestJson,
   requestJsonConditional,
+  type CiBillingOutcome,
   type CiRepositoryResult,
   type CiSyncOutcome,
   type DeliveryRepositoryResult,
@@ -337,6 +338,8 @@ export function normaliseGitLabPipeline(raw: unknown, repository: string): Provi
     status: mapped.status,
     conclusion: mapped.conclusion,
     url: text(pipeline.web_url, "pipeline url"),
+    runAttempt: 1,
+    event: null,
     startedAt: instant(pipeline.created_at, "pipeline created_at"),
     updatedAt: instant(pipeline.updated_at, "pipeline updated_at"),
   };
@@ -786,6 +789,11 @@ export function createGitLabAdapter(): IntegrationAdapter {
         repositoriesSkipped: skipped,
         repositoriesFailed: results.filter((result) => !result.read).length,
       };
+    },
+
+    // GitLab compute usage arrives with M14-05.
+    async listCiBilling(): Promise<CiBillingOutcome> {
+      return { supported: false, billing: null, usage: [], fetchedAt: new Date() };
     },
 
     listDelivery: (request: IssueSyncRequest) => listGitLabDelivery(request),

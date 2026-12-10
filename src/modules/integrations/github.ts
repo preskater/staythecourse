@@ -8,6 +8,7 @@ import {
   ProviderError,
   requestJson,
   requestJsonConditional,
+  type CiBillingOutcome,
   type CiRepositoryResult,
   type CiSyncOutcome,
   type IntegrationAdapter,
@@ -20,6 +21,9 @@ import {
 import { cacheResourceKey } from "./cache";
 import { listGitHubDelivery } from "./github-delivery";
 import type {
+  ProviderActionsBilling,
+  ProviderActionsUsage,
+  ProviderCiJob,
   ProviderCiRun,
   ProviderIssue,
   ProviderMilestone,
@@ -44,6 +48,8 @@ const DEFAULT_ISSUE_PAGE_SIZE = 50;
 const DEFAULT_MILESTONE_PAGE_SIZE = 50;
 /** Recent workflow runs read per repository: enough to find each workflow's latest. */
 const DEFAULT_CI_PAGE_SIZE = 20;
+/** Jobs are read for at most this many completed runs per repository (M14-04). */
+const MAX_JOB_RUNS_PER_REPOSITORY = 5;
 const MAX_LABELS = 5;
 const MAX_ASSIGNEES = 5;
 
@@ -105,6 +111,19 @@ type GitHubWorkflowRun = {
   run_started_at?: unknown;
   created_at?: unknown;
   updated_at?: unknown;
+  run_attempt?: unknown;
+  event?: unknown;
+};
+
+type GitHubJob = {
+  id?: unknown;
+  name?: unknown;
+  status?: unknown;
+  conclusion?: unknown;
+  labels?: unknown;
+  run_attempt?: unknown;
+  started_at?: unknown;
+  completed_at?: unknown;
 };
 
 /** Reads the `rel="next"` link returned by GitHub; `null` means the last page. */
@@ -493,13 +512,44 @@ export function createGitHubAdapter(): IntegrationAdapter {
             );
           }
 
-          results.push({
-            repository,
-            read: true,
-            runs: (runs as GitHubWorkflowRun[]).map((run) =>
-              normaliseGitHubWorkflowRun(run, repository),
-            ),
-          });
+          const mappedRuns = (runs as GitHubWorkflowRun[]).map((run) =>
+            normaliseGitHubWorkflowRun(run, repository),
+          );
+
+          // Jobs are read for a bounded set of completed runs (M14-04). A job list
+          // that cannot be read leaves `jobs` undefined: unknown, never jobless.
+          for (const run of mappedRuns
+            .filter((candidate) => candidate.status === "completed")
+            .slice(0, MAX_JOB_RUNS_PER_REPOSITORY)) {
+            try {
+              const { data: jobData } = await requestJson<unknown>({
+                url: `${API_BASE}/repos/${repository}/actions/runs/${run.externalId}/jobs?per_page=100`,
+                headers,
+                fetchImpl,
+                signal: request.signal,
+                classifyError: classifyGitHubError,
+              });
+              const jobs =
+                typeof jobData === "object" && jobData !== null
+                  ? (jobData as { jobs?: unknown }).jobs
+                  : undefined;
+              if (!Array.isArray(jobs)) throw new ProviderError("INVALID_RESPONSE", "Liste des jobs GitHub illisible.");
+
+              run.jobs = (jobs as GitHubJob[]).map((job) =>
+                normaliseGitHubJob(job, run.externalId, repository),
+              );
+            } catch (error) {
+              if (
+                error instanceof ProviderError &&
+                (error.code === "RATE_LIMITED" || error.code === "UNAUTHORIZED")
+              ) {
+                throw error;
+              }
+              // Any other refusal leaves this run's jobs unknown.
+            }
+          }
+
+          results.push({ repository, read: true, runs: mappedRuns });
         } catch (error) {
           if (!(error instanceof ProviderError) || error.code === "RATE_LIMITED") {
             throw error;
@@ -519,6 +569,8 @@ export function createGitHubAdapter(): IntegrationAdapter {
       };
     },
 
+    listCiBilling: (request: IssueSyncRequest) => listGitHubCiBilling(request),
+
     // Delivery history (M14-02): one GraphQL query per repository, see github-delivery.ts.
     listDelivery: (request: IssueSyncRequest) => listGitHubDelivery(request),
   };
@@ -536,6 +588,8 @@ export function normaliseGitHubWorkflowRun(
     status: typeof run.status === "string" ? run.status : "",
     conclusion: typeof run.conclusion === "string" ? run.conclusion : null,
     url: typeof run.html_url === "string" ? run.html_url : "",
+    runAttempt: typeof run.run_attempt === "number" && run.run_attempt > 0 ? run.run_attempt : 1,
+    event: typeof run.event === "string" && run.event.length > 0 ? run.event : null,
     // `run_started_at` moves on a re-run attempt; older payloads only carry `created_at`.
     startedAt: parseProviderInstant(run.run_started_at ?? run.created_at, "GITHUB"),
     updatedAt: parseProviderInstant(run.updated_at, "GITHUB"),
@@ -554,6 +608,204 @@ export function normaliseGitHubWorkflowRun(
   }
 
   return normalised;
+}
+
+export function normaliseGitHubJob(
+  job: GitHubJob,
+  runExternalId: string,
+  repository: string,
+): ProviderCiJob {
+  const normalised: ProviderCiJob = {
+    externalId: String(job.id ?? ""),
+    runExternalId,
+    repository,
+    name: typeof job.name === "string" ? job.name : "",
+    status: typeof job.status === "string" ? job.status : "",
+    conclusion: typeof job.conclusion === "string" ? job.conclusion : null,
+    runnerLabels: Array.isArray(job.labels)
+      ? job.labels.filter((label): label is string => typeof label === "string")
+      : [],
+    runAttempt:
+      typeof job.run_attempt === "number" && job.run_attempt > 0 ? job.run_attempt : 1,
+    startedAt:
+      typeof job.started_at === "string" ? parseProviderInstant(job.started_at, "GITHUB") : null,
+    completedAt:
+      typeof job.completed_at === "string" ? parseProviderInstant(job.completed_at, "GITHUB") : null,
+  };
+
+  if (!normalised.externalId || !normalised.name || !normalised.status) {
+    throw new ProviderError(
+      "INVALID_RESPONSE",
+      "Job GitHub incomplet : identifiant, nom ou état manquant.",
+    );
+  }
+
+  return normalised;
+}
+
+function currentMonthPeriod(now: Date): { start: Date; end: Date } {
+  return {
+    start: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
+    end: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)),
+  };
+}
+
+function optionalNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function minutesBreakdown(value: unknown): Record<string, number> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const entries = Object.entries(value).flatMap(([key, item]) =>
+    typeof item === "number" && Number.isFinite(item) ? [[key, item] as const] : [],
+  );
+  return entries.length > 0 ? Object.fromEntries(entries) : null;
+}
+
+function actionsOs(value: string): string {
+  const lower = value.toLowerCase();
+  if (lower.includes("windows")) return "WINDOWS";
+  if (lower.includes("macos") || lower.includes("mac")) return "MACOS";
+  if (lower.includes("ubuntu") || lower.includes("linux")) return "UBUNTU";
+  return "UNKNOWN";
+}
+
+function actionsUsageItem(raw: unknown): ProviderActionsUsage | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const item = raw as Record<string, unknown>;
+  const product = typeof item.product === "string" ? item.product : "";
+  const sku = typeof item.sku === "string" ? item.sku : "";
+  if (!/actions/i.test(product) && !/actions/i.test(sku)) return null;
+
+  const unitType = typeof item.unitType === "string" ? item.unitType : "";
+  if (unitType !== "" && !/minute/i.test(unitType)) return null;
+
+  const minutes = optionalNumber(item.quantity);
+  if (minutes === null || minutes < 0) return null;
+
+  const repository =
+    typeof item.repositoryName === "string"
+      ? item.repositoryName
+      : typeof item.repository === "string"
+        ? item.repository
+        : "";
+  if (!repository) return null;
+
+  return {
+    repository,
+    os: actionsOs(`${sku} ${product}`),
+    minutes,
+    netAmount: optionalNumber(item.netAmount),
+    currency: typeof item.currency === "string" ? item.currency : "USD",
+  };
+}
+
+/**
+ * GitHub Actions billing (M14-04). Optional: a 403/404 leaves a NOT_AUTHORISED row,
+ * never a zero. The provider usage report is read only when billing succeeded; its
+ * absence is not an error.
+ */
+export async function listGitHubCiBilling(
+  request: IssueSyncRequest,
+  now: Date = new Date(),
+): Promise<CiBillingOutcome> {
+  const period = currentMonthPeriod(now);
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${request.token}`,
+    "X-GitHub-Api-Version": API_VERSION,
+  };
+  const base = {
+    periodStart: period.start,
+    periodEnd: period.end,
+    totalMinutesUsed: null,
+    includedMinutes: null,
+    paidMinutesUsed: null,
+    minutesBreakdown: null,
+    spendingLimitMinutes: null,
+    currency: "USD",
+  };
+
+  if (!request.owner) {
+    return {
+      supported: true,
+      billing: { ...base, state: "NOT_AUTHORISED" },
+      usage: [],
+      fetchedAt: now,
+    };
+  }
+
+  let billing: ProviderActionsBilling;
+  try {
+    const { data } = await requestJson<unknown>({
+      url: `${API_BASE}/orgs/${encodeURIComponent(request.owner)}/settings/billing/actions`,
+      headers,
+      fetchImpl: request.fetchImpl ?? fetch,
+      signal: request.signal,
+      classifyError: classifyGitHubError,
+    });
+    const body = typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
+
+    billing = {
+      ...base,
+      state: "OK",
+      totalMinutesUsed: optionalNumber(body.total_minutes_used),
+      includedMinutes: optionalNumber(body.included_minutes),
+      paidMinutesUsed: optionalNumber(body.total_paid_minutes_used),
+      minutesBreakdown: minutesBreakdown(body.minutes_used_breakdown),
+      spendingLimitMinutes: optionalNumber(body.spending_limit_minutes),
+    };
+  } catch (error) {
+    if (error instanceof ProviderError && error.code === "RATE_LIMITED") throw error;
+    const state =
+      error instanceof ProviderError &&
+      (error.code === "UNAUTHORIZED" || error.code === "NOT_FOUND")
+        ? "NOT_AUTHORISED"
+        : "ERROR";
+    return {
+      supported: true,
+      billing: { ...base, state },
+      usage: [],
+      fetchedAt: now,
+    };
+  }
+
+  const usage = new Map<string, ProviderActionsUsage>();
+  try {
+    const { data } = await requestJson<unknown>({
+      url: `${API_BASE}/organizations/${encodeURIComponent(request.owner)}/settings/billing/usage?year=${period.start.getUTCFullYear()}&month=${period.start.getUTCMonth() + 1}`,
+      headers,
+      fetchImpl: request.fetchImpl ?? fetch,
+      signal: request.signal,
+      classifyError: classifyGitHubError,
+    });
+    const items =
+      typeof data === "object" && data !== null
+        ? (data as { usageItems?: unknown }).usageItems
+        : undefined;
+
+    if (Array.isArray(items)) {
+      for (const raw of items) {
+        const item = actionsUsageItem(raw);
+        if (!item) continue;
+        const key = `${item.repository}\n${item.os}`;
+        const current = usage.get(key);
+        usage.set(key, {
+          ...item,
+          minutes: (current?.minutes ?? 0) + item.minutes,
+          netAmount:
+            current?.netAmount !== null || item.netAmount !== null
+              ? (current?.netAmount ?? 0) + (item.netAmount ?? 0)
+              : null,
+        });
+      }
+    }
+  } catch (error) {
+    // The enhanced usage report is absent on many plans: billing totals are enough.
+    if (error instanceof ProviderError && error.code === "RATE_LIMITED") throw error;
+  }
+
+  return { supported: true, billing, usage: [...usage.values()], fetchedAt: now };
 }
 
 export function normaliseGitHubIssue(issue: GitHubIssue, repository: string): ProviderIssue {

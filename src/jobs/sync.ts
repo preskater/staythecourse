@@ -7,6 +7,11 @@ import type { IntegrationProvider, SyncRunStatus } from "@/modules/integrations/
 import { createGitHubAdapter } from "@/modules/integrations/github";
 import { createGitLabAdapter } from "@/modules/integrations/gitlab";
 import { usableValidators } from "@/modules/integrations/cache";
+import { deriveActionsCosts, monthPeriodOf } from "@/modules/integrations/actions-costs";
+import {
+  readActionsCostInputs,
+  saveDerivedActionsCosts,
+} from "@/modules/integrations/actions-costs.repository";
 import { createRetryingFetch, type RetryPolicy } from "@/modules/integrations/retry";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
 import {
@@ -17,6 +22,7 @@ import {
   markSyncFailure,
   markSyncSuccess,
   saveCacheChecks,
+  saveCiBilling,
   saveCiRuns,
   saveDelivery,
   saveIssues,
@@ -278,6 +284,65 @@ export async function synchroniseConnection(
       );
       created += savedCi.created;
       updated += savedCi.updated;
+
+      const jobs = ci.repositories.flatMap((result) =>
+        result.read ? result.runs.flatMap((run) => run.jobs ?? []) : [],
+      );
+      fetched += jobs.length;
+
+      // Optional billing (M14-04): a missing permission is stored as
+      // NOT_AUTHORISED, never as a zero.
+      const billing = await adapter.listCiBilling({
+        token: connection.token,
+        instanceUrl: connection.instanceUrl,
+        owner: connection.externalOwner,
+        projects: outcome.projects,
+        fetchImpl: retryingFetch.fetchImpl,
+      });
+      if (billing.supported && billing.billing) {
+        await saveCiBilling({
+          connectionId: connection.id,
+          provider: connection.provider,
+          billing: billing.billing,
+          usage: billing.usage,
+          fetchedAt: billing.fetchedAt,
+        });
+        fetched += billing.usage.length;
+      }
+
+      // Derived per-repository costs, grouped by the month each job started in.
+      if (jobs.length > 0) {
+        const { rates, mappings } = await readActionsCostInputs(workspaceId, connection.id);
+        if (rates.length > 0) {
+          const byMonth = new Map<string, { start: Date; end: Date; jobs: typeof jobs }>();
+          for (const job of jobs) {
+            if (!job.startedAt) continue;
+            const period = monthPeriodOf(job.startedAt);
+            const key = period.start.toISOString();
+            const group = byMonth.get(key) ?? { ...period, jobs: [] };
+            group.jobs.push(job);
+            byMonth.set(key, group);
+          }
+
+          for (const group of byMonth.values()) {
+            const derivation = deriveActionsCosts({
+              connectionId: connection.id,
+              jobs: group.jobs,
+              rates,
+              mappings,
+              periodStart: group.start,
+              periodEnd: group.end,
+            });
+            const savedCosts = await saveDerivedActionsCosts(
+              workspaceId,
+              derivation.entries,
+              billing.fetchedAt,
+            );
+            created += savedCosts.created;
+            updated += savedCosts.updated;
+          }
+        }
+      }
     }
 
     // Delivery history (M14-02), same repository selection. A refused repository keeps
