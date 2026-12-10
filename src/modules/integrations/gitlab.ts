@@ -9,6 +9,7 @@ import {
   requestJson,
   requestJsonConditional,
   type CiBillingOutcome,
+  type CiQuotaOutcome,
   type CiRepositoryResult,
   type CiSyncOutcome,
   type DeliveryRepositoryResult,
@@ -22,6 +23,7 @@ import {
 } from "./adapter";
 import { cacheResourceKey } from "./cache";
 import type {
+  ProviderCiJob,
   ProviderCiRun,
   ProviderDeployment,
   ProviderIssue,
@@ -60,6 +62,7 @@ const DEFAULT_MILESTONE_PAGE_SIZE = 50;
 const DEFAULT_CI_PAGE_SIZE = 20;
 const DEFAULT_DELIVERY_PAGE_SIZE = 50;
 const DELIVERY_WINDOW_DAYS = 90;
+const MAX_JOB_RUNS_PER_REPOSITORY = 5;
 const DAY_MS = 86_400_000;
 
 type Json = Record<string, unknown>;
@@ -342,6 +345,54 @@ export function normaliseGitLabPipeline(raw: unknown, repository: string): Provi
     event: null,
     startedAt: instant(pipeline.created_at, "pipeline created_at"),
     updatedAt: instant(pipeline.updated_at, "pipeline updated_at"),
+  };
+}
+
+function optionalNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function currentMonthPeriod(now: Date): { start: Date; end: Date } {
+  return {
+    start: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
+    end: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)),
+  };
+}
+
+export function normaliseGitLabJob(
+  raw: unknown,
+  runExternalId: string,
+  repository: string,
+): ProviderCiJob {
+  const job = object(raw, "job");
+  const runner =
+    typeof job.runner === "object" && job.runner !== null ? (job.runner as Json) : null;
+  const status = text(job.status, "job status");
+  const runnerClass = runner
+    ? optionalText(runner.description) ?? optionalText(runner.runner_type)
+    : null;
+  const runnerKind = runner
+    ? runner.is_shared === true
+      ? "SHARED"
+      : "SELF_HOSTED"
+    : null;
+
+  return {
+    externalId: String(count(job.id, "job id")),
+    runExternalId,
+    repository,
+    name: text(job.name, "job name"),
+    status,
+    conclusion:
+      status === "success" || status === "failed" || status === "canceled" || status === "skipped"
+        ? status
+        : null,
+    runnerLabels: listLength(job.tag_list),
+    runnerClass,
+    runnerKind,
+    runAttempt: 1,
+    startedAt: optionalInstant(job.started_at),
+    completedAt: optionalInstant(job.finished_at),
   };
 }
 
@@ -770,11 +821,42 @@ export function createGitLabAdapter(): IntegrationAdapter {
           });
           if (!Array.isArray(data)) throw invalid("pipelines");
 
-          results.push({
-            repository,
-            read: true,
-            runs: (data as unknown[]).map((raw) => normaliseGitLabPipeline(raw, repository)),
-          });
+          const runs = (data as unknown[]).map((raw) =>
+            normaliseGitLabPipeline(raw, repository),
+          );
+
+          // Jobs are read for a bounded set of completed pipelines; a refusal leaves
+          // `jobs` undefined, which means unknown, never jobless.
+          for (const run of runs
+            .filter((candidate) => candidate.status === "completed")
+            .slice(0, MAX_JOB_RUNS_PER_REPOSITORY)) {
+            try {
+              const { data: jobData } = await requestJson<unknown>({
+                url: `${base}/api/v4/projects/${encodeURIComponent(repository)}/pipelines/${run.externalId}/jobs?per_page=100`,
+                headers,
+                fetchImpl,
+                signal: request.signal,
+                classifyError: classifyGitLabError,
+              });
+              const jobs =
+                typeof jobData === "object" && jobData !== null
+                  ? (jobData as Json).jobs
+                  : undefined;
+              if (!Array.isArray(jobs)) throw invalid("jobs");
+              run.jobs = (jobs as unknown[]).map((raw) =>
+                normaliseGitLabJob(raw, run.externalId, repository),
+              );
+            } catch (error) {
+              if (
+                error instanceof ProviderError &&
+                (error.code === "RATE_LIMITED" || error.code === "UNAUTHORIZED")
+              ) {
+                throw error;
+              }
+            }
+          }
+
+          results.push({ repository, read: true, runs });
         } catch (error) {
           if (!(error instanceof ProviderError) || error.code === "RATE_LIMITED") throw error;
           results.push({ repository, read: false, errorCode: error.toSafeMessage() });
@@ -794,6 +876,57 @@ export function createGitLabAdapter(): IntegrationAdapter {
     // GitLab compute usage arrives with M14-05.
     async listCiBilling(): Promise<CiBillingOutcome> {
       return { supported: false, billing: null, usage: [], fetchedAt: new Date() };
+    },
+
+    async listCiQuota(request: IssueSyncRequest): Promise<CiQuotaOutcome> {
+      const now = new Date();
+      const period = currentMonthPeriod(now);
+      const empty = {
+        periodStart: period.start,
+        periodEnd: period.end,
+        minutesUsed: null,
+        purchasedMinutes: null,
+        currency: "USD",
+      };
+
+      if (!request.owner) {
+        return { supported: true, quota: { ...empty, state: "NOT_AUTHORISED" }, fetchedAt: now };
+      }
+
+      const base = resolveInstanceBase(request.instanceUrl);
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+        "PRIVATE-TOKEN": request.token,
+      };
+
+      try {
+        const { data } = await requestJson<unknown>({
+          url: `${base}/api/v4/namespaces/${encodeURIComponent(request.owner)}/usage_quota`,
+          headers,
+          fetchImpl: request.fetchImpl ?? fetch,
+          signal: request.signal,
+          classifyError: classifyGitLabError,
+        });
+        const body = object(data, "usage quota");
+        return {
+          supported: true,
+          quota: {
+            ...empty,
+            state: "OK",
+            minutesUsed: optionalNumber(body.minutes_used ?? body.total_minutes_used),
+            purchasedMinutes: optionalNumber(body.purchased_minutes ?? body.total_minutes),
+          },
+          fetchedAt: now,
+        };
+      } catch (error) {
+        if (error instanceof ProviderError && error.code === "RATE_LIMITED") throw error;
+        const state =
+          error instanceof ProviderError &&
+          (error.code === "UNAUTHORIZED" || error.code === "NOT_FOUND")
+            ? "NOT_AUTHORISED"
+            : "ERROR";
+        return { supported: true, quota: { ...empty, state }, fetchedAt: now };
+      }
     },
 
     listDelivery: (request: IssueSyncRequest) => listGitLabDelivery(request),

@@ -12,6 +12,7 @@ import {
   type IssueKind,
   type ProviderActionsBilling,
   type ProviderActionsUsage,
+  type ProviderCiQuota,
   type ProviderIssue,
   type ProviderMilestone,
   type ProviderProject,
@@ -815,6 +816,8 @@ export async function saveCiRuns(input: {
                 status: job.status,
                 conclusion: job.conclusion,
                 runnerLabels: [...job.runnerLabels],
+                runnerClass: job.runnerClass,
+                runnerKind: job.runnerKind,
                 runAttempt: job.runAttempt,
                 startedAt: job.startedAt,
                 completedAt: job.completedAt,
@@ -916,6 +919,41 @@ export async function saveCiBilling(input: {
   });
 
   return { usage: usage.length };
+}
+
+/**
+ * Stores the provider-reported compute quota of one period (M14-05). A
+ * NOT_AUTHORISED/ERROR row is kept explicitly, so a missing permission is never
+ * shown as zero usage.
+ */
+export async function saveCiQuota(input: {
+  connectionId: string;
+  provider: IntegrationProvider;
+  quota: ProviderCiQuota;
+  fetchedAt: Date;
+}): Promise<void> {
+  const { connectionId, provider, quota, fetchedAt } = input;
+  const key = {
+    connectionId,
+    periodStart: quota.periodStart,
+    periodEnd: quota.periodEnd,
+    scope: "NAMESPACE",
+  };
+  const data = {
+    provider,
+    state: quota.state as "OK" | "NOT_AUTHORISED" | "ERROR",
+    minutesUsed: quota.minutesUsed === null ? null : quota.minutesUsed.toFixed(2),
+    purchasedMinutes:
+      quota.purchasedMinutes === null ? null : quota.purchasedMinutes.toFixed(2),
+    currency: quota.currency,
+    fetchedAt,
+  };
+
+  await getPrisma().ciUsageSnapshot.upsert({
+    where: { connectionId_periodStart_periodEnd_scope: key },
+    create: { ...key, ...data },
+    update: data,
+  });
 }
 
 /** CI state of every stored project, as the CI card reads it (DA-03). */

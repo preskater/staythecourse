@@ -7,6 +7,7 @@ import type {
   IntegrationProvider,
   ProviderActionsBilling,
   ProviderActionsUsage,
+  ProviderCiQuota,
   ProviderCiRun,
   ProviderDeployment,
   ProviderIssue,
@@ -95,6 +96,11 @@ export interface IntegrationAdapter {
    * connection: `supported: false` means "not read", not "no usage".
    */
   listCiBilling(request: IssueSyncRequest): Promise<CiBillingOutcome>;
+  /**
+   * Provider-reported compute quota (M14-05). Optional like billing: GitLab returns
+   * the namespace usage when the plan and permission expose it.
+   */
+  listCiQuota(request: IssueSyncRequest): Promise<CiQuotaOutcome>;
   /** Delivery history (M14-02): pull requests, releases, deployments. */
   listDelivery(request: IssueSyncRequest): Promise<DeliverySyncOutcome>;
 }
@@ -184,6 +190,13 @@ export type CiBillingOutcome = {
   supported: boolean;
   billing: ProviderActionsBilling | null;
   usage: ProviderActionsUsage[];
+  fetchedAt: Date;
+};
+
+/** Provider-reported compute quota of one connection (M14-05). */
+export type CiQuotaOutcome = {
+  supported: boolean;
+  quota: ProviderCiQuota | null;
   fetchedAt: Date;
 };
 

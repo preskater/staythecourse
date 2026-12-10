@@ -9,6 +9,7 @@ import {
   requestJson,
   requestJsonConditional,
   type CiBillingOutcome,
+  type CiQuotaOutcome,
   type CiRepositoryResult,
   type CiSyncOutcome,
   type IntegrationAdapter,
@@ -19,6 +20,7 @@ import {
   type SyncRequest,
 } from "./adapter";
 import { cacheResourceKey } from "./cache";
+import { ciOperatingSystem } from "./actions-costs";
 import { listGitHubDelivery } from "./github-delivery";
 import type {
   ProviderActionsBilling,
@@ -570,6 +572,9 @@ export function createGitHubAdapter(): IntegrationAdapter {
     },
 
     listCiBilling: (request: IssueSyncRequest) => listGitHubCiBilling(request),
+    async listCiQuota(): Promise<CiQuotaOutcome> {
+      return { supported: false, quota: null, fetchedAt: new Date() };
+    },
 
     // Delivery history (M14-02): one GraphQL query per repository, see github-delivery.ts.
     listDelivery: (request: IssueSyncRequest) => listGitHubDelivery(request),
@@ -615,6 +620,10 @@ export function normaliseGitHubJob(
   runExternalId: string,
   repository: string,
 ): ProviderCiJob {
+  const runnerLabels = Array.isArray(job.labels)
+    ? job.labels.filter((label): label is string => typeof label === "string")
+    : [];
+  const runnerClass = ciOperatingSystem(runnerLabels);
   const normalised: ProviderCiJob = {
     externalId: String(job.id ?? ""),
     runExternalId,
@@ -622,9 +631,13 @@ export function normaliseGitHubJob(
     name: typeof job.name === "string" ? job.name : "",
     status: typeof job.status === "string" ? job.status : "",
     conclusion: typeof job.conclusion === "string" ? job.conclusion : null,
-    runnerLabels: Array.isArray(job.labels)
-      ? job.labels.filter((label): label is string => typeof label === "string")
-      : [],
+    runnerLabels,
+    runnerClass,
+    runnerKind: runnerLabels.some((label) => label.toLowerCase() === "self-hosted")
+      ? "SELF_HOSTED"
+      : runnerClass
+        ? "SHARED"
+        : null,
     runAttempt:
       typeof job.run_attempt === "number" && job.run_attempt > 0 ? job.run_attempt : 1,
     startedAt:

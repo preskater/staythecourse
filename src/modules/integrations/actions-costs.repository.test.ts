@@ -26,11 +26,12 @@ const prisma = {
   },
   ciMinuteRate: {
     upsert: vi.fn(async ({ where, create, update }: { where: Row; create: Row; update: Row }) => {
-      const key = where.connectionId_os_effectiveFrom as Row;
+      const key = where.connectionId_runnerClass_kind_effectiveFrom as Row;
       const found = rates.find(
         (row) =>
           row.connectionId === key.connectionId &&
-          row.os === key.os &&
+          row.runnerClass === key.runnerClass &&
+          row.kind === key.kind &&
           (row.effectiveFrom as Date).getTime() === (key.effectiveFrom as Date).getTime(),
       );
       if (found) {
@@ -69,7 +70,7 @@ const prisma = {
 
 vi.mock("@/lib/db", () => ({ getPrisma: () => prisma }));
 
-const { listCiMinuteRates, saveCiMinuteRate, saveDerivedActionsCosts } = await import(
+const { listCiMinuteRates, saveCiMinuteRate, saveDerivedCiCosts } = await import(
   "./actions-costs.repository"
 );
 
@@ -80,63 +81,65 @@ beforeEach(() => {
 });
 
 describe("saveCiMinuteRate", () => {
-  it("upserts one OS rate and audits it without the amount", async () => {
+  it("upserts one runner class + kind and audits it without the amount", async () => {
     const saved = await saveCiMinuteRate("ws-1", "user-1", "connection-1", {
-      os: "UBUNTU",
+      runnerClass: "UBUNTU",
+      kind: "SHARED",
       amountPerMinute: "0.008",
+      factor: "1",
       currency: "USD",
       effectiveFrom: new Date("2026-12-01T15:00:00Z"),
     });
 
-    expect(saved).toMatchObject({ os: "UBUNTU", currency: "USD" });
+    expect(saved).toMatchObject({ runnerClass: "UBUNTU", kind: "SHARED", currency: "USD" });
     expect(new Decimal(saved.amountPerMinute.toString()).toFixed(6)).toBe("0.008000");
+    expect(new Decimal(saved.factor.toString()).toFixed(2)).toBe("1.00");
     expect(saved.effectiveFrom).toEqual(new Date("2026-12-01T00:00:00Z"));
     expect(recordAuditMock).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "ci_rate.write",
         entityType: "CI_RATE",
-        metadata: { os: "UBUNTU", currency: "USD" },
+        metadata: { runnerClass: "UBUNTU", kind: "SHARED", currency: "USD" },
       }),
     );
   });
 
-  it("refuses an unknown OS, a non-positive amount and a foreign connection", async () => {
+  it("refuses an empty class, an unknown kind, a non-positive amount/factor and a foreign connection", async () => {
+    const valid = {
+      runnerClass: "UBUNTU",
+      kind: "SHARED",
+      amountPerMinute: "1",
+      factor: "1",
+      currency: "USD",
+      effectiveFrom: new Date(),
+    };
+    await expect(saveCiMinuteRate("ws-1", "user-1", "connection-1", { ...valid, runnerClass: "" })).rejects.toThrow(
+      /non-empty/,
+    );
+    await expect(saveCiMinuteRate("ws-1", "user-1", "connection-1", { ...valid, kind: "CLOUD" })).rejects.toThrow(
+      /expected one of/,
+    );
     await expect(
-      saveCiMinuteRate("ws-1", "user-1", "connection-1", {
-        os: "AIX",
-        amountPerMinute: "1",
-        currency: "USD",
-        effectiveFrom: new Date(),
-      }),
-    ).rejects.toThrow(/expected one of/);
-    await expect(
-      saveCiMinuteRate("ws-1", "user-1", "connection-1", {
-        os: "UBUNTU",
-        amountPerMinute: "0",
-        currency: "USD",
-        effectiveFrom: new Date(),
-      }),
+      saveCiMinuteRate("ws-1", "user-1", "connection-1", { ...valid, amountPerMinute: "0" }),
     ).rejects.toThrow(/positive/);
-    await expect(
-      saveCiMinuteRate("ws-2", "user-1", "connection-1", {
-        os: "UBUNTU",
-        amountPerMinute: "1",
-        currency: "USD",
-        effectiveFrom: new Date(),
-      }),
-    ).rejects.toThrow(/connectionId/);
+    await expect(saveCiMinuteRate("ws-1", "user-1", "connection-1", { ...valid, factor: "0" })).rejects.toThrow(
+      /positive/,
+    );
+    await expect(saveCiMinuteRate("ws-2", "user-1", "connection-1", valid)).rejects.toThrow(/connectionId/);
   });
 });
 
 describe("listCiMinuteRates", () => {
-  it("returns Decimal amounts scoped to the connection", async () => {
+  it("returns Decimal amounts and factors scoped to the connection", async () => {
     rates.push(
       {
         id: "rate-1",
         workspaceId: "ws-1",
         connectionId: "connection-1",
-        os: "UBUNTU",
+        runnerClass: "UBUNTU",
+        kind: "SHARED",
         amountPerMinute: "0.008000",
+        factor: "1.00",
         currency: "USD",
         effectiveFrom: new Date("2026-01-01T00:00:00Z"),
       },
@@ -144,8 +147,10 @@ describe("listCiMinuteRates", () => {
         id: "rate-2",
         workspaceId: "ws-2",
         connectionId: "connection-1",
-        os: "WINDOWS",
+        runnerClass: "WINDOWS",
+        kind: "SHARED",
         amountPerMinute: "0.016000",
+        factor: "2.00",
         currency: "USD",
         effectiveFrom: new Date("2026-01-01T00:00:00Z"),
       },
@@ -155,15 +160,17 @@ describe("listCiMinuteRates", () => {
     expect(list).toHaveLength(1);
     expect(list[0].amountPerMinute).toBeInstanceOf(Decimal);
     expect(new Decimal(list[0].amountPerMinute.toString()).toFixed(3)).toBe("0.008");
+    expect(new Decimal(list[0].factor.toString()).toFixed(2)).toBe("1.00");
   });
 });
 
-describe("saveDerivedActionsCosts", () => {
-  const derived = (importKey: string) => ({
+describe("saveDerivedCiCosts", () => {
+  const derived = (importKey: string, actuality: "derived" | "estimated" = "derived") => ({
     repository: "acme/api",
     projectId: "project-1",
     currency: "USD",
     amount: new Decimal("0.88"),
+    actuality,
     importKey,
     periodStart: new Date("2026-12-01T00:00:00Z"),
     periodEnd: new Date("2027-01-01T00:00:00Z"),
@@ -176,9 +183,9 @@ describe("saveDerivedActionsCosts", () => {
       { id: "final", workspaceId: "ws-1", importKey: "final", status: "FINALIZED" },
     );
 
-    const result = await saveDerivedActionsCosts(
+    const result = await saveDerivedCiCosts(
       "ws-1",
-      [derived("draft"), derived("final"), derived("new")],
+      [derived("draft"), derived("final"), derived("new", "estimated")],
       new Date("2026-12-10T12:00:00Z"),
     );
 
@@ -190,7 +197,7 @@ describe("saveDerivedActionsCosts", () => {
       importKey: "new",
       amount: "0.88",
       currency: "USD",
-      actuality: "DERIVED",
+      actuality: "ESTIMATED",
       status: "DRAFT",
     });
   });

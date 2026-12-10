@@ -7,10 +7,10 @@ import type { IntegrationProvider, SyncRunStatus } from "@/modules/integrations/
 import { createGitHubAdapter } from "@/modules/integrations/github";
 import { createGitLabAdapter } from "@/modules/integrations/gitlab";
 import { usableValidators } from "@/modules/integrations/cache";
-import { deriveActionsCosts, monthPeriodOf } from "@/modules/integrations/actions-costs";
+import { deriveCiCosts, monthPeriodOf } from "@/modules/integrations/actions-costs";
 import {
-  readActionsCostInputs,
-  saveDerivedActionsCosts,
+  readCiCostInputs,
+  saveDerivedCiCosts,
 } from "@/modules/integrations/actions-costs.repository";
 import { createRetryingFetch, type RetryPolicy } from "@/modules/integrations/retry";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
@@ -23,6 +23,7 @@ import {
   markSyncSuccess,
   saveCacheChecks,
   saveCiBilling,
+  saveCiQuota,
   saveCiRuns,
   saveDelivery,
   saveIssues,
@@ -310,9 +311,26 @@ export async function synchroniseConnection(
         fetched += billing.usage.length;
       }
 
+      // Optional provider compute quota (M14-05): GitLab plan minutes; GitHub has none.
+      const quota = await adapter.listCiQuota({
+        token: connection.token,
+        instanceUrl: connection.instanceUrl,
+        owner: connection.externalOwner,
+        projects: outcome.projects,
+        fetchImpl: retryingFetch.fetchImpl,
+      });
+      if (quota.supported && quota.quota) {
+        await saveCiQuota({
+          connectionId: connection.id,
+          provider: connection.provider,
+          quota: quota.quota,
+          fetchedAt: quota.fetchedAt,
+        });
+      }
+
       // Derived per-repository costs, grouped by the month each job started in.
       if (jobs.length > 0) {
-        const { rates, mappings } = await readActionsCostInputs(workspaceId, connection.id);
+        const { rates, mappings } = await readCiCostInputs(workspaceId, connection.id);
         if (rates.length > 0) {
           const byMonth = new Map<string, { start: Date; end: Date; jobs: typeof jobs }>();
           for (const job of jobs) {
@@ -325,7 +343,8 @@ export async function synchroniseConnection(
           }
 
           for (const group of byMonth.values()) {
-            const derivation = deriveActionsCosts({
+            const derivation = deriveCiCosts({
+              provider: connection.provider,
               connectionId: connection.id,
               jobs: group.jobs,
               rates,
@@ -333,7 +352,7 @@ export async function synchroniseConnection(
               periodStart: group.start,
               periodEnd: group.end,
             });
-            const savedCosts = await saveDerivedActionsCosts(
+            const savedCosts = await saveDerivedCiCosts(
               workspaceId,
               derivation.entries,
               billing.fetchedAt,
