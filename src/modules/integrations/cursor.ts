@@ -255,7 +255,8 @@ async function listMembers(request: AiRequest): Promise<AiScope[]> {
   });
 }
 
-export const cursorAdapter: AiProviderAdapter = {
+// Cursor implements both readers, unlike seat-only adapters: require them in the type.
+export const cursorAdapter: AiProviderAdapter & Required<Pick<AiProviderAdapter, "listUsage" | "listCosts">> = {
   provider: "CURSOR",
   requiredScopes: ["read:*"],
 
