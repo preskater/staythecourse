@@ -1472,6 +1472,36 @@ deletes pull requests whose last provider update is older than **395 days** (13
 months, `DELIVERY_RETENTION_DAYS`; files, reviews, commits and links cascade), and
 releases and deployments created before the same cutoff.
 
+### GitLab delivery, CI and time (M14-03)
+
+GitLab reads are authorised per connection with the owner and recorded in
+`src/modules/integrations/gitlab.ts`. The token needs `read_api`; self-hosted instance
+URLs are respected; reads cover only the projects returned by the same run's
+`listProjects`, bounded like GitHub. Now enabled: open issues, every milestone,
+merge requests updated in the 90-day delivery window, pipelines and deployments.
+Never read: descriptions, discussions, notes, commit messages, diffs, pipeline logs
+or artifacts.
+
+Merge requests map to the existing `PullRequestSnapshot` and children; pipelines to
+`CiRunSnapshot`; deployments to `DeploymentSnapshot`. Commits keep only SHA and date
+(GitLab exposes a name and an email, not a login, so `authorLogin` stays `null`).
+Approvals map to `PullRequestReview` rows with `state = APPROVED`; GitLab has no
+`CHANGES_REQUESTED` verdict, so review cycles mean approval cycles. Closing-issue
+references are metadata only.
+
+Line and file counts require the diff endpoint, which is out of scope: `additions`,
+`deletions` and `changedFiles` are **nullable** and stay `null` for GitLab, never `0`.
+`changedFiles` uses `changes_count` when present (a `1000+` value is kept as 1000, a
+lower bound). No `PullRequestFile` rows are created.
+
+Timelogs map to raw `TimeEntrySnapshot` rows (M14-03), keyed by the provider timelog
+id so a re-sync updates instead of duplicating. The free-text summary is never stored;
+the provider user id, minutes and spent date are kept for M14-06's canonical model.
+`pruneDeliveryHistory` deletes them by `spentAt` with the same 395-day cutoff.
+
+A refused repository is recorded as unavailable and makes the run partial; a quota or
+a revoked token stops the run.
+
 ## Architecture invariants (UX-04)
 
 `src/invariants/` asserts the rules the architecture rests on, each with valid and

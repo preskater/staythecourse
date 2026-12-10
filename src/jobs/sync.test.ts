@@ -133,8 +133,8 @@ const CI_OUTCOME = {
 const DELIVERY_OUTCOME = {
   supported: true,
   repositories: [
-    { repository: "owner/one", read: true, pullRequests: [], releases: [], deployments: [], windowTruncated: false },
-    { repository: "owner/two", read: true, pullRequests: [], releases: [], deployments: [], windowTruncated: false },
+    { repository: "owner/one", read: true, pullRequests: [], releases: [], deployments: [], timeEntries: [], windowTruncated: false },
+    { repository: "owner/two", read: true, pullRequests: [], releases: [], deployments: [], timeEntries: [], windowTruncated: false },
   ],
   windowStart: FETCHED_AT,
   fetchedAt: FETCHED_AT,
@@ -397,7 +397,13 @@ describe("synchroniseConnection run history", () => {
     listDeliveryMock.mockResolvedValue({
       ...DELIVERY_OUTCOME,
       repositories: [
-        { ...DELIVERY_OUTCOME.repositories[0], pullRequests: [{ externalId: "PR_1" }], releases: [{ externalId: "REL_1" }], deployments: [{ externalId: "DEP_1" }] },
+        {
+          ...DELIVERY_OUTCOME.repositories[0],
+          pullRequests: [{ externalId: "PR_1" }],
+          releases: [{ externalId: "REL_1" }],
+          deployments: [{ externalId: "DEP_1" }],
+          timeEntries: [{ externalId: "TE_1" }],
+        },
         DELIVERY_OUTCOME.repositories[1],
       ],
     });
@@ -409,7 +415,7 @@ describe("synchroniseConnection run history", () => {
     );
     expect(finishSyncRunMock).toHaveBeenCalledWith(
       "run-1",
-      expect.objectContaining({ status: "SUCCESS", fetched: 6, created: 4, updated: 3 }),
+      expect.objectContaining({ status: "SUCCESS", fetched: 7, created: 4, updated: 3 }),
     );
   });
 

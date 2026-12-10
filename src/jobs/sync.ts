@@ -300,7 +300,13 @@ export async function synchroniseConnection(
       });
       fetched += delivery.repositories.reduce(
         (sum, result) =>
-          sum + (result.read ? result.pullRequests.length + result.releases.length + result.deployments.length : 0),
+          sum +
+          (result.read
+            ? result.pullRequests.length +
+              result.releases.length +
+              result.deployments.length +
+              result.timeEntries.length
+            : 0),
         0,
       );
       created += savedDelivery.created;
