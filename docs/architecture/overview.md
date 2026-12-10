@@ -1488,6 +1488,36 @@ Deletion: a pull request link cascades when delivery retention prunes the pull r
 (M14-02), while its raw URL remains in `deliveryLinks`. Signal URLs persist with the
 run because no stored entity exists (or survives) for them.
 
+### Agent performance (M13-05)
+
+The `/agents` page (module `agents`) reports one group per agent version and task
+class; `UNKNOWN` is its own visible class. Runs are read newest ingestion first, at
+most 10,000 per report; the page says when that bound was hit.
+
+Run-level definitions:
+
+- **Success**: `result = SUCCEEDED` over runs whose technical result is known.
+- **Acceptance**: `outcome = ACCEPTED` over runs whose outcome is not `UNKNOWN`;
+  `PARTIAL` is not accepted.
+- **Cost per success**: per currency, the median of each successful run's summed
+  linked `CostEntry` amounts. A success with no cost in that currency is unknown and
+  excluded, never zero. Currencies are never converted or mixed.
+- **Duration**: seconds between `startedAt` and `endedAt`, both known.
+- **Retries**: known `retries` values.
+- Median: middle value, or the average of the two middle values.
+- A rate or median with fewer than **5** known values is `insufficient`: the value is
+  withheld instead of presented as a trend. Zero known values is `no-data`.
+
+Pull requests are reported once each, never per run: review cycles (reviews in
+`CHANGES_REQUESTED`), rework (commits committed after `firstReviewAt`) and defects
+(distinct `DEFECT` signal URLs) may be shared by several runs and agents. A truncated
+review or commit list makes the corresponding figure unknown. Defect signals with no
+linked pull request are counted separately. The page restates that a link is an
+association, never causality.
+
+`initiator` is never selected or grouped: no per-developer ranking can be built from
+these reads.
+
 ## Architecture invariants (UX-04)
 
 `src/invariants/` asserts the rules the architecture rests on, each with valid and
