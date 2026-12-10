@@ -165,6 +165,52 @@ describe("aiBudgetInputSchema", () => {
   });
 });
 
+describe("AI budget rules, per-agent thresholds (M13-06)", () => {
+  const agentBudget = budget({ id: "agent-budget", dimension: "agent", dimensionValue: "agent-1" });
+  const workspaceBudget = budget({ id: "workspace-budget", dimension: "workspace", dimensionValue: "" });
+  const agentOnly = (value: Decimal | null) => (budget: AiBudget) =>
+    budget.id === "agent-budget" ? value : null;
+
+  it("uses the policy threshold for the agent and the rule for other budgets", () => {
+    const candidates = evaluateAiBudgetThreshold(
+      [agentBudget, workspaceBudget],
+      [spend("60.00", 3, "agent-budget"), spend("60.00", 3, "workspace-budget")],
+      thresholdRule,
+      { monthKey: MONTH, percentFor: agentOnly(new Decimal(50)) },
+    );
+
+    expect(candidates.map((candidate) => candidate.fingerprint)).toEqual([
+      "ai-budget-threshold:agent-budget:2026-11",
+    ]);
+    expect(candidates[0].inputs).toMatchObject({ thresholdPercent: "50" });
+  });
+
+  it("falls back to the workspace threshold when the policy leaves it null", () => {
+    const candidates = evaluateAiBudgetThreshold(
+      [agentBudget],
+      [spend("85.00", 3, "agent-budget")],
+      thresholdRule,
+      { monthKey: MONTH, percentFor: agentOnly(null) },
+    );
+
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].inputs).toMatchObject({ thresholdPercent: "80" });
+  });
+
+  it("uses the policy overrun margin for the agent only", () => {
+    const candidates = evaluateAiBudgetOverrun(
+      [agentBudget, workspaceBudget],
+      [spend("120.00", 3, "agent-budget"), spend("120.00", 3, "workspace-budget")],
+      overrunRule,
+      { monthKey: MONTH, percentFor: agentOnly(new Decimal(50)) },
+    );
+
+    expect(candidates.map((candidate) => candidate.fingerprint)).toEqual([
+      "ai-budget-overrun:workspace-budget:2026-11",
+    ]);
+  });
+});
+
 describe("toAiBudgetRows", () => {
   it("shows no data as such, and the state against the configured threshold", () => {
     const budgets = [budget(), budget({ id: "budget-2", currency: "USD" }), budget({ id: "budget-3" })];

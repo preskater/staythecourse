@@ -128,7 +128,14 @@ function inputsFor(budget: AiBudget, spent: Decimal, monthKey: string) {
   };
 }
 
-type EvaluationOptions = { monthKey: string };
+type EvaluationOptions = {
+  monthKey: string;
+  /**
+   * Per-budget percentage override (M13-06): an agent policy may set its own alert
+   * threshold. `null` falls back to the workspace rule, never to zero.
+   */
+  percentFor?: (budget: AiBudget) => Decimal | null;
+};
 
 function withSpend(budgets: readonly AiBudget[], spends: readonly AiBudgetSpend[]) {
   const byBudget = new Map(spends.map((spend) => [spend.budgetId, spend]));
@@ -147,9 +154,9 @@ export function evaluateAiBudgetOverrun(
   options: EvaluationOptions,
 ): AlertCandidate[] {
   if (!rule.enabled) return [];
-  const margin = rule.thresholdPercent ?? new Decimal(0);
 
   return withSpend(budgets, spends).flatMap(({ budget, spent }) => {
+    const margin = options.percentFor?.(budget) ?? rule.thresholdPercent ?? new Decimal(0);
     const overrun = spent.minus(budget.amount);
     if (!overrun.greaterThan(0)) return [];
 
@@ -182,9 +189,9 @@ export function evaluateAiBudgetThreshold(
   options: EvaluationOptions,
 ): AlertCandidate[] {
   if (!rule.enabled) return [];
-  const threshold = rule.thresholdPercent ?? new Decimal(0);
 
   return withSpend(budgets, spends).flatMap(({ budget, spent }) => {
+    const threshold = options.percentFor?.(budget) ?? rule.thresholdPercent ?? new Decimal(0);
     if (spent.greaterThan(budget.amount)) return [];
 
     const percent = spendPercent(spent, budget.amount);

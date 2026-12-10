@@ -62,6 +62,10 @@ export const AUDIT_ACTIONS = [
   "alert_rules.save",
   "ai_budget.create",
   "ai_budget.delete",
+  // Agent guardrails (M13-06): policy, ceiling and recorded exceptions.
+  "agent.policy_write",
+  "agent.ceiling_write",
+  "agent.override_create",
   "ai_subscription.create",
   "ai_subscription.cancel",
   // Estimate versions (M10-04). Kept for the trail's history: the feature was replaced
@@ -141,6 +145,8 @@ export const AUDIT_ENTITY_TYPES = [
   "MODULE",
   "ALERT_RULE",
   "AI_BUDGET",
+  "AGENT_POLICY",
+  "AGENT_OVERRIDE",
   "AI_SUBSCRIPTION",
   "INVITATION",
   "INTEGRATION",

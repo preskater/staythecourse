@@ -13,8 +13,16 @@ import {
   listBudgets,
   listTransactionsForSeries,
 } from "@/modules/budget/repository";
-import { evaluateAiBudgetOverrun, evaluateAiBudgetThreshold } from "@/modules/ai-costs/budgets";
+import {
+  evaluateAiBudgetOverrun,
+  evaluateAiBudgetThreshold,
+  type AiBudget,
+} from "@/modules/ai-costs/budgets";
 import { listAiBudgets, readAiBudgetSpend } from "@/modules/ai-costs/repository";
+import {
+  listAgentBudgetThresholds,
+  type AgentBudgetThresholds,
+} from "@/modules/agents/policy.repository";
 import { evaluateStaleIntegration } from "@/modules/integrations/alerts";
 import { listConnections } from "@/modules/integrations/repository";
 import { evaluateOverdueEvent } from "@/modules/real-estate/alerts";
@@ -72,6 +80,18 @@ export async function refreshAlerts(
   const aiSpends =
     aiBudgets.length > 0 ? await readAiBudgetSpend(workspaceId, aiBudgets, range.start, range.end) : [];
 
+  // Per-agent thresholds (M13-06) only matter for agent-dimension budgets; without
+  // one, no policy query is made and the workspace rules apply everywhere.
+  const agentThresholds: Map<string, AgentBudgetThresholds> = aiBudgets.some(
+    (budget) => budget.dimension === "agent",
+  )
+    ? await listAgentBudgetThresholds(workspaceId)
+    : new Map();
+  const percentFor =
+    (field: keyof AgentBudgetThresholds) =>
+    (budget: AiBudget): Decimal | null =>
+      budget.dimension === "agent" ? agentThresholds.get(budget.dimensionValue)?.[field] ?? null : null;
+
   const rules = resolveAlertRules(ruleRows);
   const ruleFor = (kind: AlertKind) => rules.find((rule) => rule.kind === kind)!;
 
@@ -102,8 +122,14 @@ export async function refreshAlerts(
     }),
     ...evaluateStaleIntegration(connections, ruleFor("STALE_INTEGRATION"), { now }),
     ...evaluateOverdueEvent(dueCashflows, ruleFor("OVERDUE_EVENT"), { now }),
-    ...evaluateAiBudgetOverrun(aiBudgets, aiSpends, ruleFor("AI_BUDGET_OVERRUN"), { monthKey }),
-    ...evaluateAiBudgetThreshold(aiBudgets, aiSpends, ruleFor("AI_BUDGET_THRESHOLD"), { monthKey }),
+    ...evaluateAiBudgetOverrun(aiBudgets, aiSpends, ruleFor("AI_BUDGET_OVERRUN"), {
+      monthKey,
+      percentFor: percentFor("overrunMarginPercent"),
+    }),
+    ...evaluateAiBudgetThreshold(aiBudgets, aiSpends, ruleFor("AI_BUDGET_THRESHOLD"), {
+      monthKey,
+      percentFor: percentFor("thresholdPercent"),
+    }),
   ];
 
   const plan = planAlertChanges(
