@@ -670,6 +670,21 @@ describe("updateBudgetAction", () => {
     );
   });
 
+  it("audits the scope the row keeps when a forged scope is submitted", async () => {
+    findBudgetMock.mockResolvedValue({
+      id: "budget-1",
+      scope: "SHARED",
+      canChangeScope: false,
+    });
+
+    const result = await updateBudgetAction({ ...validUpdate, scope: "PRIVATE" });
+
+    expect(result.status).toBe("ok");
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: { scope: "SHARED" } }),
+    );
+  });
+
   it("does not treat the row being edited as a duplicate of itself", async () => {
     findBudgetByPeriodMock.mockResolvedValue({
       id: "budget-1",
@@ -1547,6 +1562,14 @@ describe("mergeCategoriesAction", () => {
     expect(result.status === "ok" && result.message).toContain("fusionnée");
     expect(result.status === "ok" && result.message).not.toMatch(/4 opérations|doublon/);
     expect(mergeCategoriesMock).toHaveBeenCalledWith(OWNER.workspace.id, SOURCE.id, TARGET.id);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "category.merge",
+        entityType: "CATEGORY",
+        entityId: SOURCE.id,
+        metadata: { targetId: TARGET.id },
+      }),
+    );
   });
 
   it("refuses a source equal to the target", async () => {
@@ -1590,6 +1613,13 @@ describe("deleteCategoryAction", () => {
 
     expect(result).toEqual({ status: "ok" });
     expect(deleteCategoryMock).toHaveBeenCalledWith(OWNER.workspace.id, "category-1");
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "category.delete",
+        entityType: "CATEGORY",
+        entityId: "category-1",
+      }),
+    );
   });
 
   it("reports an already deleted category", async () => {

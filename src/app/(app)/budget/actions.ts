@@ -15,7 +15,7 @@ import type { Currency } from "@/lib/money";
 import { recordIdInput } from "@/lib/validation";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
 import { canManageCategories } from "@/modules/identity/permissions";
-import { viewerOf, type Viewer } from "@/modules/identity/scope";
+import { appliedRecordScope, viewerOf, type Viewer } from "@/modules/identity/scope";
 import {
   accountArchiveSchema,
   accountInputSchema,
@@ -282,6 +282,7 @@ export async function updateTransactionAction(values: unknown): Promise<ActionRe
   }
 
   let existingScope: "PRIVATE" | "SHARED" | "READ_ONLY" = "PRIVATE";
+  let existingCanChangeScope = false;
 
   try {
     // A leg of a linked transfer is one half of a movement: correcting it alone would
@@ -300,6 +301,7 @@ export async function updateTransactionAction(values: unknown): Promise<ActionRe
     }
 
     existingScope = existing.scope;
+    existingCanChangeScope = existing.canChangeScope;
 
     const updated = await updateTransaction(viewerOf(user), input.id, {
       accountId: resolved.account.id,
@@ -333,7 +335,10 @@ export async function updateTransactionAction(values: unknown): Promise<ActionRe
     metadata: {
       type: input.type,
       currency: resolved.account.currency,
-      scope: input.scope ?? existingScope,
+      scope: appliedRecordScope(
+        { scope: existingScope, canChangeScope: existingCanChangeScope },
+        input.scope,
+      ),
     },
   });
 
@@ -537,7 +542,7 @@ export async function updateBudgetAction(values: unknown): Promise<ActionResult>
       entityType: "BUDGET",
       entityId: input.id,
       outcome: "SUCCESS",
-      metadata: { scope: input.scope ?? existing.scope },
+      metadata: { scope: appliedRecordScope(existing, input.scope) },
     });
   } catch (error) {
     if (isUniqueConstraintError(error)) {
@@ -924,7 +929,7 @@ export async function updateAccountAction(values: unknown): Promise<ActionResult
       entityType: "ACCOUNT",
       entityId: input.id,
       outcome: "SUCCESS",
-      metadata: { scope: input.scope ?? account.scope },
+      metadata: { scope: appliedRecordScope(account, input.scope) },
     });
   } catch (error) {
     if (isUniqueConstraintError(error)) {
@@ -1099,6 +1104,17 @@ export async function mergeCategoriesAction(values: unknown): Promise<ActionResu
       return rejectedResult("sourceId", "Catégorie source introuvable : elle a peut-être déjà été fusionnée entre-temps.");
     }
 
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "category.merge",
+      entityType: "CATEGORY",
+      entityId: source.id,
+      outcome: "SUCCESS",
+      // Codes and references only: the affected rows may belong to other members.
+      metadata: { targetId: input.targetId },
+    });
+
     // No per-entity counters in the answer: the merge reaches rows another member keeps
     // private, and the issue forbids even disclosing their counts (M8-02).
     revalidatePath("/budget");
@@ -1136,6 +1152,15 @@ export async function deleteCategoryAction(values: unknown): Promise<ActionResul
     if (!deleted) {
       return rejectedResult("id", "Catégorie introuvable : elle a peut-être déjà été supprimée.");
     }
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "category.delete",
+      entityType: "CATEGORY",
+      entityId: parsed.data.id,
+      outcome: "SUCCESS",
+    });
   } catch (error) {
     return unexpectedResult("deleteCategory", error);
   }

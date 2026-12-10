@@ -49,6 +49,10 @@ export const AUDIT_ACTIONS = [
   "goal.delete",
   "goal.contribution_create",
   "goal.contribution_delete",
+  // Category vocabulary changes (M8-04). The household-wide merge/delete applies to
+  // every member's rows; one entry, no counters (they would mix private rows).
+  "category.merge",
+  "category.delete",
   // Micro-business revenue (M10-02). One code per record family, never an amount.
   "revenue.invoice",
   "revenue.credit_note",
@@ -143,6 +147,7 @@ export const AUDIT_ENTITY_TYPES = [
   "ACCOUNT",
   "BUDGET",
   "GOAL",
+  "CATEGORY",
   "REVENUE_DOCUMENT",
   "SALARY_RATE",
   "BILLING_RATE",

@@ -10,7 +10,12 @@ import {
 import { requireModule } from "@/lib/auth/guard";
 import { recordIdInput } from "@/lib/validation";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
-import { viewerOf, type RecordScope, type Viewer } from "@/modules/identity/scope";
+import {
+  appliedRecordScope,
+  viewerOf,
+  type RecordScope,
+  type Viewer,
+} from "@/modules/identity/scope";
 import {
   GOAL_CONTRIBUTION_LINKED_MESSAGE,
   goalContributionInputSchema,
@@ -167,7 +172,7 @@ export async function updateGoalAction(values: unknown): Promise<ActionResult> {
       entityType: "GOAL",
       entityId: id,
       outcome: "SUCCESS",
-      metadata: { scope: resolved.input.scope ?? existing.scope },
+      metadata: { scope: appliedRecordScope(existing, resolved.input.scope) },
     });
   } catch (error) {
     return unexpectedResult("updateGoal", error);
