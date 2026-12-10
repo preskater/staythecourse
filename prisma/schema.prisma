@@ -1444,6 +1444,7 @@ model IntegrationConnection {
   pullRequests PullRequestSnapshot[]
   releases     ReleaseSnapshot[]
   deployments  DeploymentSnapshot[]
+  timeEntries  TimeEntrySnapshot[]
 
   @@unique([workspaceId, provider, instanceUrl])
   @@index([workspaceId])
@@ -1654,9 +1655,11 @@ model PullRequestSnapshot {
   isDraft           Boolean
   baseBranch        String
   headBranch        String
-  additions         Int
-  deletions         Int
-  changedFiles      Int
+  /// GitLab reports no line or file counts without reading diffs, which is out of
+  /// scope: `null` means unknown, never zero.
+  additions         Int?
+  deletions         Int?
+  changedFiles      Int?
   commitsCount      Int
   /// Conversation comments, counted only: their text is never read.
   commentsCount     Int
@@ -1789,6 +1792,34 @@ model DeploymentSnapshot {
 
   @@unique([connectionId, externalId])
   @@index([connectionId, repository, deployedAt])
+}
+
+/// One GitLab timelog read for delivery economics (M14-03). Raw provider data: M14-06
+/// maps it to the canonical time-entry model. Metadata only: no timelog summary or
+/// any other free text. Keyed by the provider's timelog id, so a re-sync updates
+/// instead of duplicating; retention follows `pruneDeliveryHistory`.
+model TimeEntrySnapshot {
+  id                 String              @id @default(cuid())
+  connectionId       String
+  provider           IntegrationProvider
+  /// Provider timelog identifier: the dedupe key.
+  externalId         String
+  repository         String
+  /// Merge request iid the timelog is attached to; `null` for another target.
+  mergeRequestNumber Int?
+  /// Provider user id, never a name or an email.
+  userExternalId     String
+  /// Calendar day the work was logged on.
+  spentAt            DateTime            @db.Date
+  seconds            Int
+  fetchedAt          DateTime            @db.Timestamptz(3)
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([connectionId, repository, spentAt])
 }
 
 model SyncRun {

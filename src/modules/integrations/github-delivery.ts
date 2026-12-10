@@ -224,6 +224,8 @@ export function readDeliveryAnswer(
     repository,
     read: true,
     pullRequests: inWindow,
+    // GitHub has no timelog endpoint: delivery history is complete without one.
+    timeEntries: [],
     // Every node read is still inside the window and more exist: the bound cut it.
     windowTruncated: hasNextPage && inWindow.length === pullRequests.length,
     releases: nodes(repo.releases, "releases")
