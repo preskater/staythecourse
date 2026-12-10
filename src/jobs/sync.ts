@@ -13,6 +13,7 @@ import {
   saveDerivedCiCosts,
 } from "@/modules/integrations/actions-costs.repository";
 import { createRetryingFetch, type RetryPolicy } from "@/modules/integrations/retry";
+import { syncGitLabTimeEntries } from "@/modules/integrations/time.repository";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
 import {
   findConnectionForSync,
@@ -395,6 +396,14 @@ export async function synchroniseConnection(
       );
       created += savedDelivery.created;
       updated += savedDelivery.updated;
+    }
+
+    // Canonical time entries (M14-06) from the GitLab timelogs just stored. A
+    // missing person or project mapping stays NULL in the canonical row.
+    if (connection.provider === "GITLAB") {
+      const time = await syncGitLabTimeEntries(workspaceId, connection.id);
+      created += time.created;
+      updated += time.updated;
     }
 
     // The scans cover the same repository selection, so their skipped and failed

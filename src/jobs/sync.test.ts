@@ -25,6 +25,7 @@ const listCiQuotaMock = vi.fn();
 const saveCiQuotaMock = vi.fn();
 const readCiCostInputsMock = vi.fn();
 const saveDerivedCiCostsMock = vi.fn();
+const syncGitLabTimeEntriesMock = vi.fn();
 const saveDeliveryMock = vi.fn();
 const recordAuditEventSafelyMock = vi.fn();
 
@@ -53,6 +54,10 @@ vi.mock("@/modules/integrations/repository", () => ({
 vi.mock("@/modules/integrations/actions-costs.repository", () => ({
   readCiCostInputs: (...args: unknown[]) => readCiCostInputsMock(...args),
   saveDerivedCiCosts: (...args: unknown[]) => saveDerivedCiCostsMock(...args),
+}));
+
+vi.mock("@/modules/integrations/time.repository", () => ({
+  syncGitLabTimeEntries: (...args: unknown[]) => syncGitLabTimeEntriesMock(...args),
 }));
 
 vi.mock("@/modules/integrations/github", () => ({
@@ -185,6 +190,7 @@ describe("synchroniseConnection run history", () => {
     saveCiQuotaMock.mockReset().mockResolvedValue(undefined);
     readCiCostInputsMock.mockReset().mockResolvedValue({ rates: [], mappings: [] });
     saveDerivedCiCostsMock.mockReset().mockResolvedValue({ created: 0, updated: 0, skipped: 0 });
+    syncGitLabTimeEntriesMock.mockReset().mockResolvedValue({ created: 0, updated: 0, skipped: 0 });
     saveCiRunsMock.mockReset().mockResolvedValue({ created: 0, updated: 0 });
     recordAuditEventSafelyMock.mockReset().mockResolvedValue(undefined);
   });
