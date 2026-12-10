@@ -35,6 +35,7 @@ const PAGES: { path: string; moduleKey: ModuleKey; load: () => Promise<{ default
   { path: "/micro-business/settings", moduleKey: "micro-business", load: () => import("./micro-business/settings/page") },
   { path: "/integrations", moduleKey: "development", load: () => import("./integrations/page") },
   { path: "/ai-costs", moduleKey: "ai-costs", load: () => import("./ai-costs/page") },
+  { path: "/agents", moduleKey: "agents", load: () => import("./agents/page") },
   { path: "/ai-costs/connections", moduleKey: "ai-costs", load: () => import("./ai-costs/connections/page") },
 ];
 

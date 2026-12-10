@@ -61,7 +61,12 @@ export const MODULE_CATALOG: Record<ModuleKey, ModuleDefinition> = {
     nav: { href: "/ai-costs", label: "Coûts IA" },
     config: noConfig,
   },
-  agents: { label: "Agents", requires: [], config: noConfig },
+  agents: {
+    label: "Agents",
+    requires: [],
+    nav: { href: "/agents", label: "Agents" },
+    config: noConfig,
+  },
   "micro-business": {
     label: "Micro-entreprise",
     requires: [],
