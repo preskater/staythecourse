@@ -1545,6 +1545,35 @@ it. Map writes and deletes are audited (`time_person.mapping_write` and
 `time_person.mapping_delete`). Toggl, Clockify and Harvest are not implemented; they
 will call the same `TimeEntryInput` contract.
 
+### Engineering cost dashboard (M14-07)
+
+`/engineering` (module `development`, second navigation entry) shows one calendar
+month, per currency, never converted. Every figure carries a state and the page
+repeats the formulas.
+
+Ledger classification counts each entry once, in this priority order: CI/CD
+(`importKey` starts `ci-usage:` or tag `ci`), AI (`sourceProvider` is a known AI
+provider or tag `ai`), cloud (tag `cloud`), SaaS (tag `saas`), then unclassified. The
+category totals reconcile with the ledger total per currency; a truncated read makes
+the reconciliation partial.
+
+- **Labour**: minutes of `TimeEntry` × the monthly `InternalCostRate` ÷ 60. Without a
+  rate for the month, the minutes stay visible and the amount is unknown. The query is
+  never made without `read-internal-rates`; the page then shows “masqué”.
+- **AI / CI/CD / cloud / SaaS / unclassified**: sums of the classified ledger entries.
+- **Failed/rerun waste**: union of failed/cancelled jobs and jobs with `runAttempt > 1`;
+  billable minutes × configured runner factor × rate. No rate leaves the job counted
+  but its amount unknown.
+- **Rework**: distinct `(kind, url)` REVERT/DEFECT/ROLLBACK signals in the month, plus
+  the cost of each linked run once. The `agents` module must be active.
+- **Cost per accepted task**: linked costs of accepted agent runs ÷ accepted-run count,
+  per currency.
+- **Cost per deployment**: CI/CD ledger cost of the month ÷ deployments in the month,
+  per currency.
+
+No per-developer ranking or productivity scoring exists. The month selector defaults
+to the current UTC month; entries count by `periodStart`, like the AI cost overview.
+
 ### GitLab delivery, CI and time (M14-03)
 
 GitLab reads are authorised per connection with the owner and recorded in

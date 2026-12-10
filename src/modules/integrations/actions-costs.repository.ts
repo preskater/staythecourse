@@ -273,7 +273,7 @@ export async function saveDerivedCiCosts(
       actuality: entry.actuality,
       source: {
         kind: "provider",
-        provider: "github",
+        provider: entry.provider.toLowerCase(),
         externalId: entry.importKey,
         capturedAt: fetchedAt,
       },

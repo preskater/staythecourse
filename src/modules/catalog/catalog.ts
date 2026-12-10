@@ -35,37 +35,40 @@ type ModuleDefinition = {
   label: string;
   /** Modules that must be active for this one to be. */
   requires: readonly ModuleKey[];
-  /** Entry in the main navigation, for modules that have a page. */
-  nav?: { href: string; label: string };
+  /** Entries in the main navigation, for modules that have pages. */
+  nav?: readonly { href: string; label: string }[];
   config: z.ZodType<Record<string, unknown>>;
 };
 
 export const MODULE_CATALOG: Record<ModuleKey, ModuleDefinition> = {
-  budget: { label: "Budget", requires: [], nav: { href: "/budget", label: "Budget" }, config: noConfig },
+  budget: { label: "Budget", requires: [], nav: [{ href: "/budget", label: "Budget" }], config: noConfig },
   "real-estate": {
     label: "Immobilier",
     requires: [],
-    nav: { href: "/real-estate", label: "Immobilier" },
+    nav: [{ href: "/real-estate", label: "Immobilier" }],
     config: noConfig,
   },
   development: {
     label: "Développement",
     requires: [],
-    nav: { href: "/integrations", label: "Intégrations" },
+    nav: [
+      { href: "/integrations", label: "Intégrations" },
+      { href: "/engineering", label: "Coûts d'ingénierie" },
+    ],
     config: noConfig,
   },
   "ai-costs": {
     label: "Coûts IA",
     requires: [],
     // The overview is the panel's first page (M12-01); it links to the inbox (M9-06).
-    nav: { href: "/ai-costs", label: "Coûts IA" },
+    nav: [{ href: "/ai-costs", label: "Coûts IA" }],
     config: noConfig,
   },
   agents: { label: "Agents", requires: [], config: noConfig },
   "micro-business": {
     label: "Micro-entreprise",
     requires: [],
-    nav: { href: "/micro-business", label: "Micro-entreprise" },
+    nav: [{ href: "/micro-business", label: "Micro-entreprise" }],
     config: noConfig,
   },
   // Crosses rents, charges and the ledger: meaningless without both.
