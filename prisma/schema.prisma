@@ -427,6 +427,8 @@ model Workspace {
   copilotSeatSnapshots    CopilotSeatSnapshot[]
   copilotUsageDays        CopilotUsageDay[]
   ciMinuteRates           CiMinuteRate[]
+  timeEntries             TimeEntry[]
+  timePersonMappings      TimePersonMapping[]
 }
 
 /// Activation of one catalog module (`src/modules/catalog`) in one workspace. The key is
@@ -518,6 +520,7 @@ model User {
   auditEvents          AuditEvent[]
   memberships          WorkspaceMember[]
   sessions             Session[]
+  timePersonMappings   TimePersonMapping[]
   sentInvitations      WorkspaceInvitation[]   @relation("InvitationInviter")
   acceptedInvitations  WorkspaceInvitation[]   @relation("InvitationAcceptor")
 }
@@ -1446,11 +1449,12 @@ model IntegrationConnection {
   actionsUsage   ActionsUsageSnapshot[]
   ciUsage        CiUsageSnapshot[]
   ciMinuteRates  CiMinuteRate[]
+  timeEntries    TimeEntry[]
   syncRuns     SyncRun[]
   pullRequests PullRequestSnapshot[]
   releases     ReleaseSnapshot[]
   deployments  DeploymentSnapshot[]
-  timeEntries  TimeEntrySnapshot[]
+  timeEntrySnapshots TimeEntrySnapshot[]
 
   @@unique([workspaceId, provider, instanceUrl])
   @@index([workspaceId])
@@ -1992,6 +1996,59 @@ model TimeEntrySnapshot {
 
   @@unique([connectionId, externalId])
   @@index([connectionId, repository, spentAt])
+}
+
+/// Canonical time entry (M14-06), provider-neutral. GitLab timelogs are mapped from
+/// TimeEntrySnapshot; future adapters write the same shape. Durations are whole
+/// minutes (rounded up per source entry), never floating point. A timelog with no
+/// person mapping keeps `personUserId` NULL, visibly unknown; a repository with no
+/// project mapping keeps `projectId` NULL, visibly unallocated.
+model TimeEntry {
+  id                 String              @id @default(cuid())
+  workspaceId        String
+  connectionId       String
+  provider           IntegrationProvider
+  /// Source timelog identifier; unique per connection.
+  externalId         String
+  repository         String
+  mergeRequestNumber Int?
+  /// Provider user id, never a name or an email.
+  personExternalId   String
+  /// Workspace member id when an explicit mapping exists; `null` means unknown.
+  personUserId       String?
+  /// Project resolved through a REPOSITORY mapping; `null` means unallocated.
+  projectId          String?
+  /// Calendar day the work was logged on.
+  spentOn            DateTime            @db.Date
+  /// Whole minutes, rounded up from the source duration.
+  durationMinutes    Int
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
+
+  workspace  Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([workspaceId, spentOn])
+  @@index([workspaceId, projectId])
+}
+
+/// Explicit mapping from a provider user id to a workspace member (M14-06). No
+/// matching is inferred from names or emails: without a row, time stays unknown.
+model TimePersonMapping {
+  id             String              @id @default(cuid())
+  workspaceId    String
+  provider       IntegrationProvider
+  externalUserId String
+  userId         String
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, provider, externalUserId])
+  @@index([workspaceId, userId])
 }
 
 model SyncRun {

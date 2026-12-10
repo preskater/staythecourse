@@ -60,6 +60,9 @@ export const AUDIT_ACTIONS = [
   "rate.billing_write",
   "rate.internal_write",
   "ci_rate.write",
+  // Time-tracking identity mappings (M14-06). Provider user ids only.
+  "time_person.mapping_write",
+  "time_person.mapping_delete",
   "alert_rules.save",
   "ai_budget.create",
   "ai_budget.delete",
@@ -132,6 +135,7 @@ export const AUDIT_ENTITY_TYPES = [
   "BILLING_RATE",
   "INTERNAL_COST_RATE",
   "CI_RATE",
+  "TIME_PERSON_MAPPING",
   "BUSINESS_EXPENSE",
   "PROJECT_MAPPING",
   "COST_IMPORT",
