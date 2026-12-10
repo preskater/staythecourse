@@ -122,7 +122,9 @@ export async function applyRecommendationAction(values: unknown): Promise<Action
         month: recommendation.targetMonth,
         currency: recommendation.currency,
       });
-      if (existing) {
+      // Another member's READ_ONLY budget is visible here but does not collide with the
+      // creator-keyed unique index: only the member's own row blocks the creation.
+      if (existing?.canChangeScope) {
         return rejectedResult(
           "categoryId",
           "Vous avez déjà un budget pour ce mois et cette devise : ajustez-le dans l'onglet Budgets, ou partagez-le.",
