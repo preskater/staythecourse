@@ -1524,6 +1524,27 @@ Reconciliation compares the provider's reported namespace/plan minutes with the
 derived billable minutes; the provider total covers the whole plan while jobs cover
 the tracked selection, so a positive gap is expected and shown.
 
+### Time entries (M14-06)
+
+`TimeEntry` is the canonical, provider-neutral time record: connection, provider,
+source id, repository, optional merge-request number, provider person id, optional
+workspace member id, optional project id, spent date and `durationMinutes`. Durations
+are whole minutes, rounded up from the source seconds; zero-second timelogs are
+skipped. GitLab timelogs are mapped from the raw `TimeEntrySnapshot` rows stored by
+M14-03, never re-fetched.
+
+A person is linked only through an explicit `TimePersonMapping`; without it
+`personUserId` stays NULL. A project is resolved through a `REPOSITORY` mapping only:
+a timelog carries no branch, label or milestone. Unmapped time stays unallocated and
+visible. Re-ingestion upserts by `(connection, external id)`, so a re-sync creates no
+duplicate and a later mapping change refreshes the row.
+
+Person-level reads require the owner-only `read-internal-rates` permission; the module
+enforces nothing itself, like every repository, and the calling page/action must check
+it. Map writes and deletes are audited (`time_person.mapping_write` and
+`time_person.mapping_delete`). Toggl, Clockify and Harvest are not implemented; they
+will call the same `TimeEntryInput` contract.
+
 ### GitLab delivery, CI and time (M14-03)
 
 GitLab reads are authorised per connection with the owner and recorded in
