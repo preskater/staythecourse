@@ -117,6 +117,7 @@ describe("deriveCiCosts", () => {
     expect(derivation.unknownRateJobs).toBe(0);
     expect(derivation.entries).toHaveLength(1);
     expect(derivation.entries[0]).toMatchObject({
+      provider: "GITHUB",
       repository: "acme/api",
       projectId: "project-1",
       currency: "USD",

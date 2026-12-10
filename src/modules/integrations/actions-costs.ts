@@ -33,6 +33,8 @@ export const CI_OPERATING_SYSTEMS = ["UBUNTU", "WINDOWS", "MACOS"] as const;
 export type CiOperatingSystem = (typeof CI_OPERATING_SYSTEMS)[number];
 
 export type CiMinuteRateInput = {
+  /** Present when rates from several connections share a list. */
+  connectionId?: string;
   runnerClass: string;
   kind: CiRunnerKind;
   amountPerMinute: Decimal.Value;
@@ -42,6 +44,7 @@ export type CiMinuteRateInput = {
 };
 
 export type DerivedCiCost = {
+  provider: string;
   repository: string;
   projectId: string | null;
   currency: string;
@@ -160,6 +163,7 @@ export function deriveCiCosts(input: {
 
       return [
         {
+          provider: input.provider,
           repository,
           projectId: resolution.status === "resolved" ? resolution.projectId : null,
           currency,
