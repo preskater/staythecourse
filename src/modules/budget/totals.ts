@@ -41,8 +41,11 @@ export type MonthlyTotals = {
   net: Decimal;
 };
 
+/** The only fields the aggregation reads: the household view reuses it on its own rows. */
+export type MonthlyAggregable = Pick<TransactionRecord, "type" | "amount" | "currency">;
+
 export function computeMonthlyTotals(
-  transactions: readonly TransactionRecord[],
+  transactions: readonly MonthlyAggregable[],
   options: { currency?: Currency } = {},
 ): MonthlyTotals {
   const currency = options.currency ?? transactions[0]?.currency ?? "EUR";

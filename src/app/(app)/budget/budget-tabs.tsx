@@ -10,6 +10,7 @@ import Link from "next/link";
  * on the server.
  */
 export const BUDGET_TABS = [
+  { id: "household", label: "Foyer" },
   { id: "operations", label: "Opérations" },
   { id: "analysis", label: "Analyse" },
   { id: "budgets", label: "Budgets" },
@@ -32,9 +33,19 @@ export type BudgetTab = (typeof BUDGET_TABS)[number]["id"];
  */
 export function resolveBudgetTab(
   requested: string | undefined,
-  options: { editBudgetId?: string; editGoalId?: string; editRecurringId?: string } = {},
+  options: {
+    editBudgetId?: string;
+    editGoalId?: string;
+    editRecurringId?: string;
+    /** The household view only exists for family workspaces. */
+    includeHousehold?: boolean;
+  } = {},
 ): BudgetTab {
-  const explicit = BUDGET_TABS.find((tab) => tab.id === requested);
+  const tabs =
+    options.includeHousehold === false
+      ? BUDGET_TABS.filter((tab) => tab.id !== "household")
+      : BUDGET_TABS;
+  const explicit = tabs.find((tab) => tab.id === requested);
   if (explicit) {
     return explicit.id;
   }
@@ -60,13 +71,21 @@ export function resolveBudgetTab(
 export function BudgetTabs({
   current,
   baseParams,
+  includeHousehold = true,
 }: {
   current: BudgetTab;
   baseParams: URLSearchParams;
+  /** The household view only exists for family workspaces. */
+  includeHousehold?: boolean;
 }) {
+  const tabs =
+    includeHousehold
+      ? BUDGET_TABS
+      : BUDGET_TABS.filter((tab) => tab.id !== "household");
+
   return (
     <nav aria-label="Sections du budget" className="flex flex-wrap gap-1">
-      {BUDGET_TABS.map((tab) => {
+      {tabs.map((tab) => {
         const params = new URLSearchParams(baseParams);
         params.set("tab", tab.id);
 
