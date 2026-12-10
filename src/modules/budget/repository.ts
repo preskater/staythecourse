@@ -2218,6 +2218,8 @@ export async function sumGoalContributions(
 
 export async function createGoalContribution(input: {
   workspaceId: string;
+  /** Creator of the contribution; the household view attributes it to them (M8-03). */
+  userId: string;
   goalId: string;
   amount: Decimal;
   date: Date;
@@ -2226,6 +2228,7 @@ export async function createGoalContribution(input: {
   return getPrisma().goalContribution.create({
     data: {
       workspaceId: input.workspaceId,
+      userId: input.userId,
       goalId: input.goalId,
       amount: input.amount.toFixed(2),
       date: input.date,

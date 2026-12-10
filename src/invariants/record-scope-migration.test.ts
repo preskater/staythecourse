@@ -19,6 +19,15 @@ const SQL = readFileSync(
   "utf8",
 );
 
+/** The follow-up that attributes goal contributions, missed by the first backfill. */
+const CONTRIBUTION_SQL = readFileSync(
+  join(
+    process.cwd(),
+    "prisma/migrations/20261210090000_backfill_goal_contribution_owner/migration.sql",
+  ),
+  "utf8",
+);
+
 const SCOPED_TABLES = ["Account", "Transaction", "Budget", "Goal"] as const;
 
 describe("invariant: record scope migration", () => {
@@ -28,6 +37,13 @@ describe("invariant: record scope migration", () => {
         `ALTER TABLE "${table}" ADD COLUMN "scope" "RecordScope" NOT NULL DEFAULT 'PRIVATE';`,
       );
     }
+  });
+
+  it("backfills goal contribution authors, which follow their goal's scope", () => {
+    expect(CONTRIBUTION_SQL).toContain('UPDATE "GoalContribution"');
+    expect(CONTRIBUTION_SQL).toContain(`m.role = 'OWNER'`);
+    expect(CONTRIBUTION_SQL).toContain('ORDER BY m."createdAt" ASC');
+    expect(CONTRIBUTION_SQL).toContain('WHERE c."userId" IS NULL');
   });
 
   it("backfills creatorless rows from the workspace's oldest owner", () => {
