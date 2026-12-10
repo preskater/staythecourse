@@ -5,6 +5,8 @@ import {
 } from "./cache";
 import type {
   IntegrationProvider,
+  ProviderActionsBilling,
+  ProviderActionsUsage,
   ProviderCiRun,
   ProviderDeployment,
   ProviderIssue,
@@ -88,6 +90,11 @@ export interface IntegrationAdapter {
   listIssues(request: IssueSyncRequest): Promise<IssueSyncOutcome>;
   listMilestones(request: IssueSyncRequest): Promise<MilestoneSyncOutcome>;
   listCiRuns(request: IssueSyncRequest): Promise<CiSyncOutcome>;
+  /**
+   * CI billing and usage (M14-04). Optional for a provider and optional per
+   * connection: `supported: false` means "not read", not "no usage".
+   */
+  listCiBilling(request: IssueSyncRequest): Promise<CiBillingOutcome>;
   /** Delivery history (M14-02): pull requests, releases, deployments. */
   listDelivery(request: IssueSyncRequest): Promise<DeliverySyncOutcome>;
 }
@@ -166,6 +173,17 @@ export type CiSyncOutcome = RepositoryScanSummary & {
   supported: boolean;
   /** One entry per repository requested, in the order of the bounded selection. */
   repositories: CiRepositoryResult[];
+  fetchedAt: Date;
+};
+
+/**
+ * CI billing and usage of one connection (M14-04). `NOT_AUTHORISED` is an explicit
+ * state: the connection is valid but the optional billing permission was not granted.
+ */
+export type CiBillingOutcome = {
+  supported: boolean;
+  billing: ProviderActionsBilling | null;
+  usage: ProviderActionsUsage[];
   fetchedAt: Date;
 };
 
