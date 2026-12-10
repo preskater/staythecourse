@@ -367,6 +367,13 @@ enum AgentRunSignalKind {
   ROLLBACK
 }
 
+/// What a recorded agent policy exception covers (M13-06): the spend ceiling or the
+/// allowed-model list. Declarative only: no gateway enforces it today.
+enum AgentPolicyOverrideKind {
+  CEILING
+  MODEL
+}
+
 /// How an allocation policy turns its targets into shares (M9-03).
 enum AllocationPolicyKind {
   MANUAL
@@ -428,6 +435,8 @@ model Workspace {
   costImportMappings      CostImportMapping[]
   agents                  Agent[]
   agentRuns               AgentRun[]
+  agentPolicies           AgentPolicy[]
+  agentPolicyOverrides    AgentPolicyOverride[]
   aiCostLines             AiCostLine[]
   aiUsageLines            AiUsageLine[]
   aiConnections           AiProviderConnection[]
@@ -2189,8 +2198,10 @@ model Agent {
   createdAt   DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime    @updatedAt @db.Timestamptz(3)
 
-  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  versions  AgentVersion[]
+  workspace       Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  versions        AgentVersion[]
+  policy          AgentPolicy?
+  policyOverrides AgentPolicyOverride[]
 
   @@unique([workspaceId, name])
 }
@@ -2473,6 +2484,56 @@ model AgentRunSignal {
 
   @@unique([runId, kind, url])
   @@index([runId])
+}
+
+/// Current guardrail policy of one agent (M13-06). Mutable by design: every change is
+/// audited but not versioned, so this row cannot reconstruct a past run's policy.
+///
+/// The spend ceiling itself is an `AiBudget` row with `dimension = "agent"` (M12-03);
+/// this table stores only what that budget cannot: the declarative allowed-model list
+/// and optional per-agent alert thresholds. A `null` threshold falls back to the
+/// workspace `AlertRule`.
+model AgentPolicy {
+  id                   String   @id @default(cuid())
+  workspaceId          String
+  agentId              String   @unique
+  /// `[{ provider, model }]`; empty means no declared model restriction.
+  allowedModels        Json     @default("[]")
+  /// Preventive warning share of the ceiling, in percent; `null` uses the workspace rule.
+  thresholdPercent     Decimal? @db.Decimal(6, 2)
+  /// Overrun margin, in percent of the ceiling; `null` uses the workspace rule.
+  overrunMarginPercent Decimal? @db.Decimal(6, 2)
+  createdAt            DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agent     Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+/// A recorded exception to an agent policy (M13-06). Not enforcement: no gateway
+/// exists, alerts keep firing, and a future gateway must look for an active row.
+/// Actor and reason are mandatory; the row is audited and kept as history.
+model AgentPolicyOverride {
+  id          String                 @id @default(cuid())
+  workspaceId String
+  agentId     String
+  kind        AgentPolicyOverrideKind
+  /// Required plain text, validated in `src/modules/agents/policy.ts`.
+  reason      String
+  /// Member who recorded it. No foreign key, so the row stays readable after the
+  /// member leaves.
+  actorId     String
+  /// Inclusive day range; both `null` means open-ended.
+  periodStart DateTime?              @db.Date
+  periodEnd   DateTime?              @db.Date
+  createdAt   DateTime               @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agent     Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, agentId, createdAt])
 }
 
 /// State of a stored AI provider credential (M11-05).

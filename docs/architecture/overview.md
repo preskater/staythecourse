@@ -1518,6 +1518,31 @@ association, never causality.
 `initiator` is never selected or grouped: no per-developer ranking can be built from
 these reads.
 
+### Agent policies and overrides (M13-06)
+
+An `AgentPolicy` is the current guardrail of one agent: a declarative allowed-model
+list and optional per-agent alert percentages. It is mutable and audited, not
+versioned, so it cannot reconstruct what applied to a past run; the immutable
+`AgentVersion` remains the agent's own configuration.
+
+The spend ceiling is **not** stored on the policy: it is an `AiBudget` row with
+`dimension = "agent"` and `dimensionValue = agentId`, written through the M12-03
+repository. It keeps the calendar-month and per-currency rules, and the existing
+`AI_BUDGET_THRESHOLD` / `AI_BUDGET_OVERRUN` alerts watch it. A policy percentage
+overrides the workspace `AlertRule` for that agent; a `null` percentage falls back to
+the workspace rule. A policy can exist only through server-side repository calls
+(there is no management UI yet), and the caller must hold the `agents` write
+permission; the repository itself checks only workspace membership.
+
+An `AgentPolicyOverride` records an exception (`CEILING` or `MODEL`) with a mandatory
+actor, reason and optional day range. It is audited (`agent.override_create`), but it
+never silences an alert: no gateway executes agents, so nothing is enforced today. A
+future gateway must look for an active override row; today the row is evidence and
+history, not a bypass. Policy and ceiling writes are audited as `agent.policy_write`
+and `agent.ceiling_write`.
+
+There is no per-model budget: the cost ledger has no model column.
+
 ## Architecture invariants (UX-04)
 
 `src/invariants/` asserts the rules the architecture rests on, each with valid and
