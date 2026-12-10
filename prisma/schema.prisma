@@ -358,6 +358,15 @@ enum AgentClassificationSource {
   MANUAL
 }
 
+/// A downstream quality signal associated with an agent run (M13-04). URL-only: no
+/// stored entity exists for these, and the stored targets that do exist (issue
+/// snapshots) are pruned when they close.
+enum AgentRunSignalKind {
+  REVERT
+  DEFECT
+  ROLLBACK
+}
+
 /// How an allocation policy turns its targets into shares (M9-03).
 enum AllocationPolicyKind {
   MANUAL
@@ -1858,6 +1867,7 @@ model PullRequestSnapshot {
   reviews    PullRequestReview[]
   commits    PullRequestCommit[]
   issueLinks PullRequestIssueLink[]
+  agentRuns  AgentRunPullRequest[]
 
   @@unique([connectionId, externalId])
   @@index([connectionId, repository, number])
@@ -2672,9 +2682,11 @@ model AgentRun {
   createdAt            DateTime                   @default(now()) @db.Timestamptz(3)
   updatedAt            DateTime                   @updatedAt @db.Timestamptz(3)
 
-  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  agentVersion AgentVersion   @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
+  workspace    Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agentVersion AgentVersion         @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
   costs        AgentRunCost[]
+  pullRequests AgentRunPullRequest[]
+  signals      AgentRunSignal[]
 
   @@unique([workspaceId, externalRef])
   @@index([agentVersionId])
@@ -2690,6 +2702,37 @@ model AgentRunCost {
 
   @@id([runId, costEntryId])
   @@index([costEntryId])
+}
+
+/// Run <-> pull/merge request link (M13-04), readable both ways. An association,
+/// never a causality claim. Both foreign keys cascade, so the link follows the pull
+/// request's retention (M14-02); the raw URL stays in `AgentRun.deliveryLinks`.
+model AgentRunPullRequest {
+  runId         String
+  pullRequestId String
+
+  run         AgentRun             @relation(fields: [runId], references: [id], onDelete: Cascade)
+  pullRequest PullRequestSnapshot @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+
+  @@id([runId, pullRequestId])
+  @@index([pullRequestId])
+}
+
+/// A revert, defect or rollback associated with a run (M13-04). URL-only: no stored
+/// entity exists for these, and issue snapshots are pruned when the issue closes, so
+/// the link does not depend on one. "Associated with", never "caused by".
+model AgentRunSignal {
+  id        String             @id @default(cuid())
+  runId     String
+  kind      AgentRunSignalKind
+  /// Provider URL of the revert, defect or rollback.
+  url       String
+  createdAt DateTime           @default(now()) @db.Timestamptz(3)
+
+  run AgentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, kind, url])
+  @@index([runId])
 }
 
 /// State of a stored AI provider credential (M11-05).

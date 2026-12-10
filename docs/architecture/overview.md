@@ -1574,6 +1574,21 @@ the provider user id, minutes and spent date are kept for M14-06's canonical mod
 
 A refused repository is recorded as unavailable and makes the run partial; a quota or
 a revoked token stops the run.
+### Agent run links (M13-04)
+
+An agent run is linked to pull/merge requests through `AgentRunPullRequest`, and to
+reverts, defects and rollbacks through `AgentRunSignal` (URL only). Ingestion matches
+a run's `deliveryLinks` to pull requests stored in the same workspace; a URL with no
+stored target stays a raw delivery link. There is no UI yet.
+
+These rows record an **association, never causality**: no field says a run caused a
+defect or a revert, and the interface must phrase links as "associated with"
+("associé à"), never "caused by". Review cycles are not stored: they are derived from
+the linked pull request's reviews (M13-05), which a re-sync replaces.
+
+Deletion: a pull request link cascades when delivery retention prunes the pull request
+(M14-02), while its raw URL remains in `deliveryLinks`. Signal URLs persist with the
+run because no stored entity exists (or survives) for them.
 
 ## Architecture invariants (UX-04)
 
