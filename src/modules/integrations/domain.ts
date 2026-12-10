@@ -114,7 +114,10 @@ export type ProviderCiRun = {
   jobs?: ProviderCiJob[];
 };
 
-/** One job of a CI run (M14-04): duration and runner labels only, never logs. */
+export const CI_RUNNER_KINDS = ["SHARED", "SELF_HOSTED"] as const;
+export type CiRunnerKind = (typeof CI_RUNNER_KINDS)[number];
+
+/** One job of a CI run (M14-04/M14-05): duration and runner metadata only, never logs. */
 export type ProviderCiJob = {
   externalId: string;
   runExternalId: string;
@@ -124,9 +127,23 @@ export type ProviderCiJob = {
   conclusion: string | null;
   /** Runner labels as reported (`ubuntu-latest`, `self-hosted`...). */
   runnerLabels: string[];
+  /** OS code for GitHub, configured runner description for GitLab; `null` unknown. */
+  runnerClass: string | null;
+  /** Shared or self-hosted; `null` when the provider did not say. */
+  runnerKind: CiRunnerKind | null;
   runAttempt: number;
   startedAt: Date | null;
   completedAt: Date | null;
+};
+
+/** Provider-reported compute usage of one namespace or plan (M14-05). */
+export type ProviderCiQuota = {
+  periodStart: Date;
+  periodEnd: Date;
+  state: "OK" | "NOT_AUTHORISED" | "ERROR";
+  minutesUsed: number | null;
+  purchasedMinutes: number | null;
+  currency: string;
 };
 
 /** A pull request and its delivery metadata (M14-02). Never text beyond the title. */

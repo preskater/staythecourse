@@ -1444,6 +1444,7 @@ model IntegrationConnection {
   ciJobs       CiJobSnapshot[]
   actionsBilling ActionsBillingSnapshot[]
   actionsUsage   ActionsUsageSnapshot[]
+  ciUsage        CiUsageSnapshot[]
   ciMinuteRates  CiMinuteRate[]
   syncRuns     SyncRun[]
   pullRequests PullRequestSnapshot[]
@@ -1644,6 +1645,10 @@ model CiJobSnapshot {
   conclusion     String?
   /// Runner labels as reported (`ubuntu-latest`, `self-hosted`...).
   runnerLabels   String[]
+  /// OS code for GitHub, configured runner class for GitLab; `null` unknown.
+  runnerClass    String?
+  /// Shared or self-hosted; `null` when the provider did not say.
+  runnerKind     CiRunnerKind?
   runAttempt     Int                 @default(1)
   startedAt      DateTime?           @db.Timestamptz(3)
   completedAt    DateTime?           @db.Timestamptz(3)
@@ -1717,16 +1722,62 @@ model ActionsUsageSnapshot {
   @@unique([connectionId, periodStart, periodEnd, repository, os])
 }
 
-/// Minute rate used to derive a CI cost from job durations (M14-04). No GitHub price
-/// is hardcoded: without a matching rate the cost stays unknown, never zero.
+enum CiUsageState {
+  OK
+  NOT_AUTHORISED
+  ERROR
+}
+
+/// Provider-reported compute usage of one namespace/plan (M14-05), the counterpart of
+/// the GitHub-specific ActionsUsageSnapshot. It is never derived and never allocated
+/// across repositories: it is the provider's total for reconciliation.
+model CiUsageSnapshot {
+  id               String              @id @default(cuid())
+  connectionId     String
+  provider         IntegrationProvider
+  /// First day of the period, inclusive.
+  periodStart      DateTime            @db.Date
+  /// First day of the next period, exclusive.
+  periodEnd        DateTime            @db.Date
+  /// `NAMESPACE` today; a code, so a later scope needs no migration.
+  scope            String              @default("NAMESPACE")
+  state            CiUsageState        @default(OK)
+  /// `null` when the state is not OK: not authorised is never zero usage.
+  minutesUsed      Decimal?            @db.Decimal(18, 2)
+  purchasedMinutes Decimal?            @db.Decimal(18, 2)
+  currency         String              @default("USD") @db.Char(3)
+  fetchedAt        DateTime            @db.Timestamptz(3)
+  createdAt        DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, periodStart, periodEnd, scope])
+  @@index([connectionId, periodStart])
+}
+
+/// Shared or self-hosted runner (M14-05). It drives the cost actuality: a shared
+/// runner is DERIVED, a self-hosted runner is ESTIMATED.
+enum CiRunnerKind {
+  SHARED
+  SELF_HOSTED
+}
+
+/// Minute rate used to derive a CI cost from job durations (M14-04, generalised by
+/// M14-05). `runnerClass` is an OS code for GitHub or a configured runner description
+/// for GitLab; `factor` applies the provider's minute multiplier. No price is
+/// hardcoded: without a matching rate the cost stays unknown, never zero.
 model CiMinuteRate {
   id              String              @id @default(cuid())
   workspaceId     String
   connectionId    String
   provider        IntegrationProvider
-  /// `UBUNTU`, `WINDOWS` or `MACOS`.
-  os              String
+  /// OS code for GitHub, configured runner class for GitLab.
+  runnerClass     String
+  kind            CiRunnerKind        @default(SHARED)
   amountPerMinute Decimal             @db.Decimal(18, 6)
+  /// Minute multiplier (Linux 1, Windows 2, macOS 10 on GitHub).
+  factor          Decimal             @default(1) @db.Decimal(6, 2)
   currency        String              @default("USD") @db.Char(3)
   effectiveFrom   DateTime            @db.Date
   createdAt       DateTime            @default(now()) @db.Timestamptz(3)
@@ -1735,8 +1786,8 @@ model CiMinuteRate {
   workspace  Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
 
-  @@unique([connectionId, os, effectiveFrom])
-  @@index([connectionId, os, effectiveFrom])
+  @@unique([connectionId, runnerClass, kind, effectiveFrom])
+  @@index([connectionId, runnerClass, kind, effectiveFrom])
 }
 
 /// One synchronisation attempt, kept so freshness and failures stay observable.

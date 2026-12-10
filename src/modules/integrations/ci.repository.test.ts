@@ -60,6 +60,25 @@ const prisma = {
       return row;
     }),
   },
+  ciUsageSnapshot: {
+    upsert: vi.fn(async ({ where, create, update }: { where: Row; create: Row; update: Row }) => {
+      const key = where.connectionId_periodStart_periodEnd_scope as Row;
+      const found = usage.find(
+        (row) =>
+          row.connectionId === key.connectionId &&
+          (row.periodStart as Date).getTime() === (key.periodStart as Date).getTime() &&
+          (row.periodEnd as Date).getTime() === (key.periodEnd as Date).getTime() &&
+          row.scope === key.scope,
+      );
+      if (found) {
+        Object.assign(found, update);
+        return found;
+      }
+      const row = { id: `ci-usage-${usage.length + 1}`, ...create };
+      usage.push(row);
+      return row;
+    }),
+  },
   actionsUsageSnapshot: {
     deleteMany: vi.fn(async ({ where }: { where: Row }) => {
       const before = usage.length;
@@ -83,7 +102,7 @@ const prisma = {
 
 vi.mock("@/lib/db", () => ({ getPrisma: () => prisma }));
 
-const { saveCiBilling, saveCiRuns } = await import("./repository");
+const { saveCiBilling, saveCiQuota, saveCiRuns } = await import("./repository");
 
 function run(overrides: Partial<ProviderCiRun> = {}): ProviderCiRun {
   return {
@@ -152,6 +171,8 @@ describe("saveCiRuns jobs (M14-04)", () => {
               status: "completed",
               conclusion: "success",
               runnerLabels: ["ubuntu-latest"],
+              runnerClass: "UBUNTU",
+              runnerKind: "SHARED",
               runAttempt: 1,
               startedAt: new Date("2026-12-10T09:00:00Z"),
               completedAt: new Date("2026-12-10T09:01:00Z"),
@@ -244,5 +265,40 @@ describe("saveCiBilling (M14-04)", () => {
     });
 
     expect(billing[0]).toMatchObject({ state: "NOT_AUTHORISED", totalMinutesUsed: null });
+  });
+});
+
+describe("saveCiQuota (M14-05)", () => {
+  const period = {
+    periodStart: new Date("2026-12-01T00:00:00Z"),
+    periodEnd: new Date("2027-01-01T00:00:00Z"),
+  };
+
+  it("stores provider minutes for the namespace period", async () => {
+    await saveCiQuota({
+      connectionId: "connection-1",
+      provider: "GITLAB",
+      quota: { ...period, state: "OK", minutesUsed: 120, purchasedMinutes: 200, currency: "USD" },
+      fetchedAt: NOW,
+    });
+
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({
+      scope: "NAMESPACE",
+      state: "OK",
+      minutesUsed: "120.00",
+      purchasedMinutes: "200.00",
+    });
+  });
+
+  it("keeps NOT_AUTHORISED explicit, with no minutes", async () => {
+    await saveCiQuota({
+      connectionId: "connection-1",
+      provider: "GITLAB",
+      quota: { ...period, state: "NOT_AUTHORISED", minutesUsed: null, purchasedMinutes: null, currency: "USD" },
+      fetchedAt: NOW,
+    });
+
+    expect(usage[0]).toMatchObject({ state: "NOT_AUTHORISED", minutesUsed: null });
   });
 });

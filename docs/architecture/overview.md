@@ -1499,6 +1499,31 @@ tracked selection, so a positive gap is expected and reported (`reconciled`, `ga
 completed runs per repository per sync; runs outside that bound have unknown jobs,
 not jobless runs.
 
+### GitLab compute usage (M14-05)
+
+GitLab usage is read from two sources: jobs of the bounded pipeline selection for the
+tracked projects (duration, runner description, shared/self-hosted flag), and the
+optional namespace usage quota. The quota request requires the connection owner (a
+group path); a 403/404 stores an explicit `NOT_AUTHORISED` `CiUsageSnapshot`, never a
+zero. A self-hosted instance without the endpoint simply reports not authorised.
+
+`CiMinuteRate` is now a generic runner-class rate: `runnerClass` is an OS code on
+GitHub or a configured runner description on GitLab, `kind` is `SHARED` or
+`SELF_HOSTED`, and `factor` applies the minute multiplier. The M14-05 migration renames
+the old `os` column and marks existing rows `SHARED` with factor 1, so GitHub Windows
+and macOS factors must be configured explicitly.
+
+Cost actuality follows the runner kind: a shared-runner rate produces `DERIVED`
+entries; a self-hosted rate produces `ESTIMATED` entries, because no invoice exists.
+Without a matching rate the usage is stored but no amount is invented. Only
+`REPOSITORY` mappings attribute aggregate compute usage; unmapped usage stays
+unallocated. Jobs are read for at most five completed pipelines per project, so older
+pipelines are unknown, never jobless.
+
+Reconciliation compares the provider's reported namespace/plan minutes with the
+derived billable minutes; the provider total covers the whole plan while jobs cover
+the tracked selection, so a positive gap is expected and shown.
+
 ### GitLab delivery, CI and time (M14-03)
 
 GitLab reads are authorised per connection with the owner and recorded in
