@@ -132,6 +132,8 @@ describe("AUDIT_ACTIONS", () => {
       "goal.delete",
       "goal.contribution_create",
       "goal.contribution_delete",
+      "category.merge",
+      "category.delete",
       "revenue.invoice",
       "revenue.credit_note",
       "revenue.payment",

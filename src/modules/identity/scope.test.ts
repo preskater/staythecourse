@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  appliedRecordScope,
   canChangeScope,
   canRead,
   canWrite,
@@ -58,6 +59,18 @@ describe("record scope matrix", () => {
     const row = { scope: "SOMETHING_ELSE" as never, userId: "alice" };
     expect(canRead(row, "bob")).toBe(false);
     expect(canWrite(row, "bob")).toBe(false);
+  });
+
+  it("audits the scope the row actually keeps, not a forged request", () => {
+    const shared = { scope: "SHARED" as const, canChangeScope: false };
+
+    // A non-creator's forged scope is ignored by the repository: the entry must say so.
+    expect(appliedRecordScope(shared, "PRIVATE")).toBe("SHARED");
+    expect(appliedRecordScope(shared, undefined)).toBe("SHARED");
+    // The creator may move it; the entry names the scope it moved to.
+    expect(appliedRecordScope({ scope: "SHARED", canChangeScope: true }, "PRIVATE")).toBe(
+      "PRIVATE",
+    );
   });
 
   it("builds the read filter the database applies", () => {

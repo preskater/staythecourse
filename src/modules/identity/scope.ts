@@ -89,6 +89,21 @@ export function canChangeScope(
   return row.userId === viewerId;
 }
 
+/**
+ * The scope a row actually carries after an edit.
+ *
+ * The forms only offer the scope selector to the creator, but a Server Action is a
+ * public endpoint: a forged payload can carry a scope the actor may not apply, and the
+ * repository ignores it. The audit entry must say the same, or it would mislabel a
+ * shared row's edit as private and hide it from the rest of the household.
+ */
+export function appliedRecordScope(
+  row: { scope: RecordScope; canChangeScope: boolean },
+  requested: RecordScope | undefined,
+): RecordScope {
+  return requested !== undefined && row.canChangeScope ? requested : row.scope;
+}
+
 export const RECORD_SCOPE_LABELS: Record<RecordScope, string> = {
   PRIVATE: "Privé",
   SHARED: "Partagé",
