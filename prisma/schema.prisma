@@ -292,6 +292,16 @@ enum RecordScope {
   READ_ONLY
 }
 
+/// What a member did with a budget recommendation (M8-05).
+///
+/// Open recommendations are recomputed deterministically on every page load; only a
+/// decision is persisted, with the evidence it was made on. A decision suppresses the
+/// recommendation for that target month until the formula version changes.
+enum BudgetRecommendationStatus {
+  APPLIED
+  DISMISSED
+}
+
 /// How much trust a cost figure deserves (M9-01 vocabulary, stored uppercase).
 enum CostActuality {
   OBSERVED
@@ -395,6 +405,7 @@ model Workspace {
   categories              Category[]
   transactions            Transaction[]
   budgets                 Budget[]
+  budgetRecommendations   BudgetRecommendation[]
   salarySetting           SalarySetting?
   salaryRates             SalaryRate[]
   workDays                WorkDay[]
@@ -514,6 +525,7 @@ model User {
   categories           Category[]
   transactions         Transaction[]
   budgets              Budget[]
+  budgetRecommendations BudgetRecommendation[]
   salarySetting        SalarySetting?
   salaryRates          SalaryRate[]
   workDays             WorkDay[]
@@ -597,6 +609,7 @@ model Category {
   transactions     Transaction[]
   budgets          Budget[]
   recurringEntries RecurringEntry[]
+  budgetRecommendations BudgetRecommendation[]
 
   @@unique([workspaceId, name, kind])
   @@index([workspaceId])
@@ -668,9 +681,47 @@ model Budget {
   user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   category  Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  recommendations BudgetRecommendation[]
 
   @@unique([workspaceId, userId, categoryId, year, month, currency])
   @@index([workspaceId, year, month])
+}
+
+/// One household budget recommendation decision (M8-05).
+///
+/// Open recommendations are deterministic and recomputed on every page load from shared
+/// rows only; this table records a decision and the evidence it was made on. The unique
+/// key makes a decision idempotent and silences the recommendation for its target month
+/// and formula version. `evidence` carries shared aggregates (window, sample months,
+/// median, average, min/max, trend, months above the envelope) and never a private row.
+model BudgetRecommendation {
+  id             String                     @id @default(cuid())
+  workspaceId    String
+  /// Member who accepted or dismissed the proposal; null if the account is deleted.
+  userId         String?
+  categoryId     String
+  currency       String                     @db.Char(3)
+  targetYear     Int
+  targetMonth    Int
+  /// Bumped when the formula changes, so an old decision does not silence a new one.
+  formulaVersion Int
+  proposedAmount Decimal                    @db.Decimal(18, 2)
+  /// Envelope before the decision; null when the proposal was to create one.
+  previousAmount Decimal?                   @db.Decimal(18, 2)
+  status         BudgetRecommendationStatus
+  evidence       Json
+  /// Budget row the decision applied to; null after a dismissal or a budget deletion.
+  budgetId       String?
+  createdAt      DateTime                   @default(now()) @db.Timestamptz(3)
+  decidedAt      DateTime                   @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  category  Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  budget    Budget?   @relation(fields: [budgetId], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, categoryId, currency, targetYear, targetMonth, formulaVersion], map: "BudgetRecommendation_decision_key")
+  @@index([workspaceId, targetYear, targetMonth, createdAt], map: "BudgetRecommendation_period_idx")
 }
 
 /// The simulator's options, common to every month: the default length of a plannable
