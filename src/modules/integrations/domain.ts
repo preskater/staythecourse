@@ -116,9 +116,10 @@ export type ProviderPullRequest = {
   isDraft: boolean;
   baseBranch: string;
   headBranch: string;
-  additions: number;
-  deletions: number;
-  changedFiles: number;
+  /** `null` when the provider exposes no line/file counts without reading diffs. */
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
   commitsCount: number;
   commentsCount: number;
   reviewsCount: number;
@@ -154,6 +155,21 @@ export type ProviderDeployment = {
   state: string | null;
   deployedAt: Date;
   statusUpdatedAt: Date | null;
+};
+
+/**
+ * One raw timelog (M14-03). Metadata only: the provider's summary text is never read
+ * into this shape. M14-06 maps it to the canonical time-entry model.
+ */
+export type ProviderTimeEntry = {
+  /** Provider timelog id: the dedupe key. */
+  externalId: string;
+  repository: string;
+  mergeRequestNumber: number | null;
+  /** Provider user id, never a name or an email. */
+  userExternalId: string;
+  spentAt: Date;
+  seconds: number;
 };
 
 export type SyncOutcome = {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createGitLabAdapter,
+  listGitLabDelivery,
   nextPageNumber,
   resolveInstanceBase,
 } from "./gitlab";
@@ -257,6 +258,348 @@ describe("createGitLabAdapter — error cases", () => {
         fetchImpl: impl,
       }),
     ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+});
+
+const PROJECT = {
+  externalId: "42",
+  externalUrl: "https://gitlab.example.com/example-group/example-project",
+  name: "example-group/example-project",
+  visibility: "private",
+  metrics: {},
+};
+
+const syncedAt = "2026-12-10T12:00:00.000Z";
+
+function syncRequest(fetchImpl: typeof fetch, overrides: Record<string, unknown> = {}) {
+  return {
+    token: "fictitious-token",
+    instanceUrl: "https://gitlab.example.com",
+    owner: null,
+    projects: [PROJECT],
+    fetchImpl,
+    ...overrides,
+  } as Parameters<ReturnType<typeof createGitLabAdapter>["listIssues"]>[0];
+}
+
+const FICTITIOUS_ISSUE = {
+  id: 101,
+  iid: 7,
+  title: "Corriger l'export",
+  web_url: "https://gitlab.example.com/example-group/example-project/-/issues/7",
+  state: "opened",
+  author: { username: "dev-a" },
+  assignees: [{ username: "dev-b" }],
+  milestone: { title: "v1" },
+  user_notes_count: 3,
+  labels: ["bug"],
+  created_at: "2026-09-01T10:00:00Z",
+  updated_at: "2026-09-02T11:00:00Z",
+};
+
+const FICTITIOUS_MILESTONE = {
+  id: 5,
+  iid: 1,
+  title: "v1",
+  state: "active",
+  due_date: "2026-12-31",
+  web_url: "https://gitlab.example.com/example-group/example-project/-/milestones/1",
+  stats: { total_issues: 4, closed_issues: 1 },
+};
+
+describe("GitLab authorised scope", () => {
+  it("declares issue and milestone tracking now that the owner authorised them", () => {
+    const adapter = createGitLabAdapter();
+    expect(adapter.tracksIssues).toBe(true);
+    expect(adapter.tracksMilestones).toBe(true);
+    expect(adapter.requiredScopes).toEqual(["read_api"]);
+  });
+});
+
+describe("GitLab issues (M14-03)", () => {
+  it("normalises open issues from the selected project, without notes or description", async () => {
+    const { impl, calls } = queueFetch([() => jsonResponse([FICTITIOUS_ISSUE])]);
+
+    const outcome = await createGitLabAdapter().listIssues(syncRequest(impl));
+
+    expect(calls[0].url).toBe(
+      "https://gitlab.example.com/api/v4/projects/example-group%2Fexample-project/issues?state=opened&scope=all&order_by=created_at&sort=desc&per_page=50",
+    );
+    expect((calls[0].init?.headers as Record<string, string>)["PRIVATE-TOKEN"]).toBe(
+      "fictitious-token",
+    );
+    expect(outcome.issues[0]).toEqual({
+      externalId: "101",
+      kind: "ISSUE",
+      repository: "example-group/example-project",
+      number: 7,
+      title: "Corriger l'export",
+      url: "https://gitlab.example.com/example-group/example-project/-/issues/7",
+      authorLogin: "dev-a",
+      assignees: ["dev-b"],
+      milestone: "v1",
+      commentsCount: 3,
+      labels: ["bug"],
+      openedAt: new Date("2026-09-01T10:00:00Z"),
+      activityAt: new Date("2026-09-02T11:00:00Z"),
+    });
+    expect(outcome.repositoriesScanned).toBe(1);
+  });
+
+  it("records a per-repository refusal but fails the run when every repository is refused", async () => {
+    const twoProjects = [PROJECT, { ...PROJECT, externalId: "43", name: "example-group/other" }];
+    const partial = queueFetch([
+      () => jsonResponse([FICTITIOUS_ISSUE]),
+      () => jsonResponse({ message: "Not found" }, { status: 404 }),
+    ]);
+    const outcome = await createGitLabAdapter().listIssues(
+      syncRequest(partial.impl, { projects: twoProjects }),
+    );
+    expect(outcome.repositoriesFailed).toBe(1);
+    expect(outcome.repositoriesScanned).toBe(1);
+    expect(outcome.issues).toHaveLength(1);
+
+    const allRefused = queueFetch([() => jsonResponse({ message: "Not found" }, { status: 404 })]);
+    await expect(
+      createGitLabAdapter().listIssues(syncRequest(allRefused.impl)),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("stops on a revoked token or a quota", async () => {
+    for (const status of [401, 429]) {
+      const { impl } = queueFetch([() => jsonResponse({ message: "refused" }, { status })]);
+      await expect(
+        createGitLabAdapter().listIssues(syncRequest(impl)),
+      ).rejects.toMatchObject({ code: status === 429 ? "RATE_LIMITED" : "UNAUTHORIZED" });
+    }
+  });
+});
+
+describe("GitLab milestones (M14-03)", () => {
+  it("uses the provider stats when present", async () => {
+    const { impl } = queueFetch([() => jsonResponse([FICTITIOUS_MILESTONE])]);
+
+    const outcome = await createGitLabAdapter().listMilestones(syncRequest(impl));
+
+    expect(outcome.milestones[0]).toMatchObject({
+      externalId: "5",
+      number: 1,
+      title: "v1",
+      state: "active",
+      issuesOpen: 3,
+      issuesClosed: 1,
+      dueOn: new Date("2026-12-31T00:00:00Z"),
+    });
+  });
+
+  it("falls back to x-total counts on instances without stats", async () => {
+    const milestone = { ...FICTITIOUS_MILESTONE };
+    delete (milestone as { stats?: unknown }).stats;
+    const { impl, calls } = queueFetch([
+      () => jsonResponse([milestone]),
+      () => jsonResponse([], { headers: { "x-total": "3" } }),
+      () => jsonResponse([], { headers: { "x-total": "1" } }),
+    ]);
+
+    const outcome = await createGitLabAdapter().listMilestones(syncRequest(impl));
+
+    expect(outcome.milestones[0]).toMatchObject({ issuesOpen: 3, issuesClosed: 1 });
+    expect(calls[1].url).toContain("state=opened&milestone=v1&per_page=1");
+    expect(calls[2].url).toContain("state=closed&milestone=v1&per_page=1");
+  });
+});
+
+describe("GitLab pipelines (M14-03)", () => {
+  it("maps a pipeline to the CI run shape", async () => {
+    const { impl, calls } = queueFetch([
+      () =>
+        jsonResponse([
+          {
+            id: 900,
+            status: "success",
+            source: "push",
+            ref: "main",
+            created_at: "2026-12-10T09:00:00Z",
+            updated_at: "2026-12-10T09:05:00Z",
+            web_url: "https://gitlab.example.com/example-group/example-project/-/pipelines/900",
+          },
+        ]),
+    ]);
+
+    const outcome = await createGitLabAdapter().listCiRuns(syncRequest(impl));
+
+    expect(calls[0].url).toContain("/pipelines?per_page=20&order_by=updated_at&sort=desc");
+    expect(outcome.repositories[0]).toMatchObject({
+      read: true,
+      runs: [
+        {
+          externalId: "900",
+          workflowName: "push",
+          branch: "main",
+          status: "completed",
+          conclusion: "success",
+          startedAt: new Date("2026-12-10T09:00:00Z"),
+        },
+      ],
+    });
+  });
+
+  it("marks a refused repository unavailable without failing the run", async () => {
+    const { impl } = queueFetch([() => jsonResponse({ message: "Forbidden" }, { status: 403 })]);
+
+    const outcome = await createGitLabAdapter().listCiRuns(syncRequest(impl));
+
+    expect(outcome.repositories[0]).toMatchObject({ read: false });
+    expect(outcome.repositoriesFailed).toBe(1);
+  });
+});
+
+describe("GitLab delivery (M14-03)", () => {
+  const mr = {
+    id: 55,
+    iid: 12,
+    title: "Ajoute l'export",
+    web_url: "https://gitlab.example.com/example-group/example-project/-/merge_requests/12",
+    author: { username: "dev-a" },
+    state: "merged",
+    draft: false,
+    target_branch: "main",
+    source_branch: "feature/export",
+    changes_count: "1000+",
+    user_notes_count: 4,
+    created_at: "2026-11-01T09:00:00Z",
+    updated_at: "2026-12-01T10:00:00Z",
+    closed_at: "2026-12-01T10:00:00Z",
+    merged_at: "2026-12-01T10:00:00Z",
+  };
+
+  function deliveryHandlers(overrides: Partial<Record<"commits" | "approvals" | "closing" | "timelogs" | "deployments" | "mrs", () => Response>> = {}) {
+    return [
+      overrides.mrs ?? (() => jsonResponse([mr], { headers: { "x-next-page": "" } })),
+      overrides.deployments ??
+        (() =>
+          jsonResponse([
+            {
+              id: 400,
+              sha: "sha1",
+              status: "success",
+              created_at: "2026-12-01T11:00:00Z",
+              updated_at: "2026-12-01T11:05:00Z",
+              environment: { name: "production" },
+            },
+          ])),
+      overrides.commits ?? (() => jsonResponse([{ id: "sha1", committed_date: "2026-11-02T09:00:00Z" }], { headers: { "x-total": "1" } })),
+      overrides.approvals ??
+        (() =>
+          jsonResponse({
+            approved_by: [{ user: { id: 7, username: "dev-b" }, approved_at: "2026-11-03T09:00:00Z" }],
+          })),
+      overrides.closing ??
+        (() =>
+          jsonResponse([
+            {
+              iid: 7,
+              web_url: "https://gitlab.example.com/example-group/example-project/-/issues/7",
+              references: { full: "example-group/example-project#7" },
+            },
+          ])),
+      overrides.timelogs ??
+        (() =>
+          jsonResponse([
+            { id: 300, user_id: 7, spent_at: "2026-12-01", time_spent: 3600, summary: "secret note" },
+          ])),
+    ];
+  }
+
+  const run = async (handlers: ReturnType<typeof deliveryHandlers>) => {
+    const { impl, calls } = queueFetch(handlers);
+    const outcome = await listGitLabDelivery(syncRequest(impl), new Date(syncedAt));
+    return { outcome, calls };
+  };
+
+  it("maps merge requests, children and timelogs without reading diffs or free text", async () => {
+    const { outcome, calls } = await run(deliveryHandlers());
+
+    expect(outcome.repositories[0]).toMatchObject({
+      read: true,
+      windowTruncated: false,
+      releases: [],
+    });
+    const [pullRequest] = (outcome.repositories[0] as Extract<typeof outcome.repositories[0], { read: true }>).pullRequests;
+    expect(pullRequest).toMatchObject({
+      externalId: "55",
+      number: 12,
+      title: "Ajoute l'export",
+      state: "MERGED",
+      additions: null,
+      deletions: null,
+      changedFiles: 1000,
+      commitsCount: 1,
+      commentsCount: 4,
+      reviewsCount: 1,
+      childrenTruncated: false,
+    });
+    expect(pullRequest.reviews).toEqual([
+      {
+        externalId: "12:approval:7",
+        authorLogin: "dev-b",
+        state: "APPROVED",
+        submittedAt: new Date("2026-11-03T09:00:00Z"),
+      },
+    ]);
+    expect(pullRequest.commits).toEqual([
+      { sha: "sha1", authorLogin: null, committedAt: new Date("2026-11-02T09:00:00Z") },
+    ]);
+    expect(pullRequest.issueLinks).toEqual([
+      {
+        repository: "example-group/example-project",
+        issueNumber: 7,
+        url: "https://gitlab.example.com/example-group/example-project/-/issues/7",
+      },
+    ]);
+    const [timeEntry] = (outcome.repositories[0] as Extract<typeof outcome.repositories[0], { read: true }>).timeEntries;
+    expect(timeEntry).toEqual({
+      externalId: "300",
+      repository: "example-group/example-project",
+      mergeRequestNumber: 12,
+      userExternalId: "7",
+      spentAt: new Date("2026-12-01T00:00:00Z"),
+      seconds: 3600,
+    });
+    expect(JSON.stringify(outcome)).not.toContain("secret note");
+    expect(calls.map((call) => call.url).join("\n")).not.toMatch(/\/changes|\/diffs|\/notes|\/discussions/);
+  });
+
+  it("filters out merge requests updated before the 90-day window", async () => {
+    const old = { ...mr, id: 56, iid: 13, updated_at: "2025-01-01T10:00:00Z" };
+    const { outcome } = await run([
+      () => jsonResponse([old], { headers: { "x-next-page": "" } }),
+      () => jsonResponse([]),
+    ]);
+
+    expect(outcome.repositories[0]).toMatchObject({ read: true, pullRequests: [] });
+    expect(outcome.windowStart).toEqual(new Date("2026-09-11T12:00:00.000Z"));
+  });
+
+  it("marks missing children as truncated while keeping the merge request", async () => {
+    const { outcome } = await run(
+      deliveryHandlers({
+        approvals: () => jsonResponse({ message: "Forbidden" }, { status: 403 }),
+      }),
+    );
+    const [pullRequest] = (outcome.repositories[0] as Extract<typeof outcome.repositories[0], { read: true }>).pullRequests;
+    expect(pullRequest).toMatchObject({ reviewsCount: 0, childrenTruncated: true });
+  });
+
+  it("fails the run on a quota and records a per-repository refusal on 404", async () => {
+    const limited = queueFetch([() => jsonResponse({ message: "rate" }, { status: 429 })]);
+    await expect(
+      listGitLabDelivery(syncRequest(limited.impl), new Date(syncedAt)),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+
+    const refused = queueFetch([() => jsonResponse({ message: "missing" }, { status: 404 })]);
+    const outcome = await listGitLabDelivery(syncRequest(refused.impl), new Date(syncedAt));
+    expect(outcome.repositories[0]).toMatchObject({ read: false });
   });
 });
 

@@ -11,6 +11,7 @@ import type {
   ProviderPullRequest,
   ProviderRelease,
   ProviderMilestone,
+  ProviderTimeEntry,
   ProviderProject,
   SyncOutcome,
 } from "./domain";
@@ -180,6 +181,8 @@ export type DeliveryRepositoryResult =
       pullRequests: ProviderPullRequest[];
       releases: ProviderRelease[];
       deployments: ProviderDeployment[];
+      /** Raw timelogs read with the delivery data (M14-03); empty for GitHub. */
+      timeEntries: ProviderTimeEntry[];
       /** True when more pull requests were updated within the window than the bound. */
       windowTruncated: boolean;
     }

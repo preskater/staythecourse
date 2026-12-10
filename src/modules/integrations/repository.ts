@@ -1051,25 +1051,32 @@ export async function saveDelivery(input: {
   const read = input.results.filter(
     (result): result is Extract<DeliveryRepositoryResult, { read: true }> => result.read,
   );
-  const ids = (key: "pullRequests" | "releases" | "deployments") =>
+  const ids = (key: "pullRequests" | "releases" | "deployments" | "timeEntries") =>
     read.flatMap((result) => result[key].map((item) => item.externalId));
 
-  const [knownPullRequests, knownReleases, knownDeployments] = await Promise.all([
-    prisma.pullRequestSnapshot.findMany({
-      where: { connectionId: input.connectionId, externalId: { in: ids("pullRequests") } },
-      select: { externalId: true },
-    }),
-    prisma.releaseSnapshot.findMany({
-      where: { connectionId: input.connectionId, externalId: { in: ids("releases") } },
-      select: { externalId: true },
-    }),
-    prisma.deploymentSnapshot.findMany({
-      where: { connectionId: input.connectionId, externalId: { in: ids("deployments") } },
-      select: { externalId: true },
-    }),
-  ]);
+  const [knownPullRequests, knownReleases, knownDeployments, knownTimeEntries] =
+    await Promise.all([
+      prisma.pullRequestSnapshot.findMany({
+        where: { connectionId: input.connectionId, externalId: { in: ids("pullRequests") } },
+        select: { externalId: true },
+      }),
+      prisma.releaseSnapshot.findMany({
+        where: { connectionId: input.connectionId, externalId: { in: ids("releases") } },
+        select: { externalId: true },
+      }),
+      prisma.deploymentSnapshot.findMany({
+        where: { connectionId: input.connectionId, externalId: { in: ids("deployments") } },
+        select: { externalId: true },
+      }),
+      prisma.timeEntrySnapshot.findMany({
+        where: { connectionId: input.connectionId, externalId: { in: ids("timeEntries") } },
+        select: { externalId: true },
+      }),
+    ]);
   const known = new Set(
-    [...knownPullRequests, ...knownReleases, ...knownDeployments].map((row) => row.externalId),
+    [...knownPullRequests, ...knownReleases, ...knownDeployments, ...knownTimeEntries].map(
+      (row) => row.externalId,
+    ),
   );
   let created = 0;
   let saved = 0;
@@ -1158,6 +1165,22 @@ export async function saveDelivery(input: {
         update: { ...data, fetchedAt: input.fetchedAt },
       });
     }
+
+    for (const entry of result.timeEntries) {
+      tally(entry.externalId);
+      const { externalId, ...data } = entry;
+      await prisma.timeEntrySnapshot.upsert({
+        where: { connectionId_externalId: { connectionId: input.connectionId, externalId } },
+        create: {
+          connectionId: input.connectionId,
+          externalId,
+          provider: input.provider,
+          ...data,
+          fetchedAt: input.fetchedAt,
+        },
+        update: { provider: input.provider, ...data, fetchedAt: input.fetchedAt },
+      });
+    }
   }
 
   return { created, updated: saved - created };
@@ -1179,11 +1202,12 @@ export async function pruneDeliveryHistory(input: {
 }): Promise<number> {
   const prisma = getPrisma();
   const connection = { workspaceId: input.workspaceId };
-  const [pullRequests, releases, deployments] = await Promise.all([
+  const [pullRequests, releases, deployments, timeEntries] = await Promise.all([
     prisma.pullRequestSnapshot.deleteMany({ where: { connection, providerUpdatedAt: { lt: input.olderThan } } }),
     prisma.releaseSnapshot.deleteMany({ where: { connection, releasedAt: { lt: input.olderThan } } }),
     prisma.deploymentSnapshot.deleteMany({ where: { connection, deployedAt: { lt: input.olderThan } } }),
+    prisma.timeEntrySnapshot.deleteMany({ where: { connection, spentAt: { lt: input.olderThan } } }),
   ]);
 
-  return pullRequests.count + releases.count + deployments.count;
+  return pullRequests.count + releases.count + deployments.count + timeEntries.count;
 }
