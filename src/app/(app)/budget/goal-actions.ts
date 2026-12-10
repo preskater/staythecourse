@@ -204,6 +204,7 @@ export async function addGoalContributionAction(values: unknown): Promise<Action
 
     await createGoalContribution({
       workspaceId: user.workspace.id,
+      userId: user.id,
       goalId: goal.id,
       amount: parsed.data.amount,
       date: parsed.data.date,

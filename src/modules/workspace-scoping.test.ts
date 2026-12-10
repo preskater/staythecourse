@@ -51,6 +51,7 @@ vi.mock("@/lib/db", () => ({ getPrisma: () => prisma }));
 
 const {
   createAccount,
+  createGoalContribution,
   createTransaction,
   deleteBudget,
   deleteGoal,
@@ -452,6 +453,21 @@ describe("record scopes", () => {
       id: "contribution-1",
       workspaceId: "ws-1",
       goal: WRITABLE,
+    });
+  });
+
+  it("records the creator on a new goal contribution", async () => {
+    await createGoalContribution({
+      workspaceId: "ws-1",
+      userId: "user-a",
+      goalId: "goal-1",
+      amount: new Decimal("25"),
+      date: new Date("2026-11-01T00:00:00.000Z"),
+      note: null,
+    });
+
+    expect(createMock.mock.calls[0][0]).toMatchObject({
+      data: { workspaceId: "ws-1", userId: "user-a", goalId: "goal-1" },
     });
   });
 
