@@ -11,6 +11,7 @@ import {
 } from "@/components/ui";
 import { formatDateOnly, formatInstant, formatMonthLabel, monthKeysFrom, monthRange, parseMonthKey, shiftMonthKey, toDateOnlyString } from "@/lib/dates";
 import { DEFAULT_CURRENCY, formatMoney, type Currency } from "@/lib/money";
+import type { Viewer } from "@/modules/identity/scope";
 import {
   ensureRecurringOccurrences,
   findRecurringEntry,
@@ -88,16 +89,17 @@ const STATUS_TONES: Record<
  * the Salaire tab, so the two can never disagree.
  */
 export async function ForecastSection({
-  workspaceId,
+  viewer,
   monthKey,
   editRecurringId,
 }: {
-  workspaceId: string;
+  viewer: Viewer;
   /** `YYYY-MM`, the month shared by every tab. */
   monthKey: string;
   /** `?editRecurring=`, an identifier to look up: a foreign one finds nothing. */
   editRecurringId?: string;
 }) {
+  const workspaceId = viewer.workspaceId;
   const { year, month } = parseMonthKey(monthKey);
   const range = monthRange(year, month);
   const monthLabel = formatMonthLabel(year, month);
@@ -141,14 +143,14 @@ export async function ForecastSection({
   ] = await Promise.all([
     listRecurringEntries(workspaceId),
     listRecurringOccurrences(workspaceId, { from: range.start, to: range.end }),
-    listAccounts(workspaceId),
+    listAccounts(viewer),
     listCategories(workspaceId),
     findSalarySetting(workspaceId),
     listSalaryRates(workspaceId),
     // The month's calendar, read exactly like the Salaire tab reads it: the prévision
     // and the booking recompute the same figures from the same rows.
     listWorkDays(workspaceId, { from: range.start, to: range.end }),
-    findTransactionByExternalRef(workspaceId, salaryBookingRef(year, month)),
+    findTransactionByExternalRef(viewer, salaryBookingRef(year, month)),
     // The scheduler's salary: one read for the window's calendar, one booking lookup per
     // month (indexed through the stable `salary:YYYY-MM` reference).
     listWorkDays(workspaceId, upcomingRange),
@@ -156,26 +158,26 @@ export async function ForecastSection({
       upcomingKeys.map((key) => {
         const parsed = parseMonthKey(key);
         return findTransactionByExternalRef(
-          workspaceId,
+          viewer,
           salaryBookingRef(parsed.year, parsed.month),
         );
       }),
     ),
     // The simulated balance starts from the recorded cumulative strictly before the
     // window, then walks the window's recorded operations month by month.
-    sumTransactionsByCurrency(workspaceId, { before: upcomingRange.from }),
-    listTransactionsForSeries(workspaceId, { from: upcomingRange.from, to: upcomingRange.to }),
+    sumTransactionsByCurrency(viewer, { before: upcomingRange.from }),
+    listTransactionsForSeries(viewer, { from: upcomingRange.from, to: upcomingRange.to }),
     // The displayed month's own evolution: where its balance starts, and what is already
     // recorded inside it (the chart never guesses a balance nothing was recorded in).
-    sumTransactionsByCurrency(workspaceId, { before: range.start }),
-    listTransactionsForSeries(workspaceId, { from: range.start, to: range.end }),
+    sumTransactionsByCurrency(viewer, { before: range.start }),
+    listTransactionsForSeries(viewer, { from: range.start, to: range.end }),
     // The month before: its simulation is where this month's simulated balance starts.
     // Only what is still undecided counts — a decision became a recorded operation, and a
     // booked salary is already inside the recorded opening balance.
     listRecurringOccurrences(workspaceId, { from: previousRange.start, to: previousRange.end }),
     listWorkDays(workspaceId, { from: previousRange.start, to: previousRange.end }),
     findTransactionByExternalRef(
-      workspaceId,
+      viewer,
       salaryBookingRef(previous.year, previous.month),
     ),
     editRecurringId ? findRecurringEntry(workspaceId, editRecurringId) : Promise.resolve(null),

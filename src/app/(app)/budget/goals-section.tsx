@@ -12,6 +12,8 @@ import {
 } from "@/components/ui";
 import { formatDateOnly, toDateOnlyString } from "@/lib/dates";
 import { formatMoney, type Currency } from "@/lib/money";
+import type { Viewer } from "@/modules/identity/scope";
+import { ScopeBadge } from "@/components/scope-badge";
 import {
   GOAL_STATUS_LABELS,
   computeGoalProgress,
@@ -167,19 +169,19 @@ function ContributionCell({ progress, currency }: { progress: GoalProgress; curr
  * or the goal is reached.
  */
 export async function GoalsSection({
-  workspaceId,
+  viewer,
   editGoalId,
 }: {
-  workspaceId: string;
+  viewer: Viewer;
   /** `?editGoal=`, an identifier to look up: a foreign one finds nothing. */
   editGoalId?: string;
 }) {
   const [goals, accounts, editTarget, contributionSums, contributionLog] = await Promise.all([
-    listGoals(workspaceId),
-    listAccounts(workspaceId),
-    editGoalId ? findGoal(workspaceId, editGoalId) : Promise.resolve(null),
-    sumGoalContributions(workspaceId),
-    listGoalContributionsForOwner(workspaceId, { take: CONTRIBUTION_LIST_LIMIT }),
+    listGoals(viewer),
+    listAccounts(viewer),
+    editGoalId ? findGoal(viewer, editGoalId) : Promise.resolve(null),
+    sumGoalContributions(viewer),
+    listGoalContributionsForOwner(viewer, { take: CONTRIBUTION_LIST_LIMIT }),
   ]);
 
   // The log arrives owner-wide and bounded (most recent first); the per-goal view is
@@ -201,8 +203,10 @@ export async function GoalsSection({
 
   // A stale or foreign identifier fills nothing and is reported, so the form never looks
   // like it silently lost the row.
-  const goalEditing = editTarget;
-  const goalEditTargetIsHidden = Boolean(editGoalId) && editTarget === null;
+  const goalEditing = editTarget?.canEdit ? editTarget : null;
+  const goalEditTargetIsHidden = Boolean(editGoalId) && goalEditing === null;
+  const goalEditTargetIsReadOnly =
+    Boolean(editGoalId) && editTarget !== null && !editTarget.canEdit;
 
   // One aggregate per linked goal: an account with no recorded transaction yields `null`
   // — the unknown balance — while an account whose movements net to zero yields a real
@@ -210,7 +214,7 @@ export async function GoalsSection({
   const balances = await Promise.all(
     goals.map((goal) =>
       goal.accountId
-        ? readAccountBalance(workspaceId, goal.accountId).then(({ transactionCount, balance }) =>
+        ? readAccountBalance(viewer, goal.accountId).then(({ transactionCount, balance }) =>
             transactionCount === 0 ? null : balance,
           )
         : Promise.resolve(null),
@@ -247,8 +251,9 @@ export async function GoalsSection({
     >
       {goalEditTargetIsHidden ? (
         <Notice tone="warning">
-          L&apos;objectif demandé n&apos;existe plus, ou ne fait pas partie de vos données : le
-          formulaire reste en mode création.
+          {goalEditTargetIsReadOnly
+            ? "Cet objectif est en lecture seule : seul son créateur peut le modifier."
+            : "L'objectif demandé n'existe plus, ou ne fait pas partie de vos données : le formulaire reste en mode création."}
         </Notice>
       ) : null}
 
@@ -326,9 +331,12 @@ export async function GoalsSection({
                       </span>
                     </td>
                   <td className={tdClass}>
-                    <Badge tone={STATUS_TONES[goal.status]}>
-                      {GOAL_STATUS_LABELS[goal.status]}
-                    </Badge>
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Badge tone={STATUS_TONES[goal.status]}>
+                        {GOAL_STATUS_LABELS[goal.status]}
+                      </Badge>
+                      <ScopeBadge scope={goal.scope} />
+                    </span>
                   </td>
                   <td className={tdClass}>
                     <ProgressCell goal={goal} progress={progress} />
@@ -348,13 +356,21 @@ export async function GoalsSection({
                   </td>
                   <td className={tdClass}>
                     <div className="flex flex-col items-start gap-1">
-                      <Link
-                        href={`${listHref}&editGoal=${goal.id}`}
-                        className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                      >
-                        Modifier
-                      </Link>
-                      <DeleteGoalButton goalId={goal.id} label={goal.name} />
+                      {!goal.canEdit ? (
+                        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                          Lecture seule — seul son créateur peut le modifier.
+                        </span>
+                      ) : (
+                        <>
+                          <Link
+                            href={`${listHref}&editGoal=${goal.id}`}
+                            className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                          >
+                            Modifier
+                          </Link>
+                          <DeleteGoalButton goalId={goal.id} label={goal.name} />
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -379,6 +395,7 @@ export async function GoalsSection({
                           (contributionSums.get(goal.id)?.count ?? 0)
                         }
                         today={today}
+                        canEdit={goal.canEdit}
                       />
                     </td>
                   </tr>

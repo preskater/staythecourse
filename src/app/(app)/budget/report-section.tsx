@@ -10,6 +10,7 @@ import {
 } from "@/components/ui";
 import { formatMonthLabel, monthRange, parseMonthKey } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
+import type { Viewer } from "@/modules/identity/scope";
 import type { CategoryKind } from "@/modules/budget/domain";
 import {
   buildBudgetReport,
@@ -48,10 +49,10 @@ function remainingToneClass(tone: BudgetVarianceTone): string {
  * "where did the money go" is the Analyse tab's question, not this one.
  */
 export async function ReportSection({
-  workspaceId,
+  viewer,
   monthKey,
 }: {
-  workspaceId: string;
+  viewer: Viewer;
   /** `YYYY-MM`, the month shared by every tab. */
   monthKey: string;
 }) {
@@ -60,10 +61,10 @@ export async function ReportSection({
   const monthLabel = formatMonthLabel(year, month);
 
   const [budgets, series] = await Promise.all([
-    listBudgets(workspaceId, { year, month }),
+    listBudgets(viewer, { year, month }),
     // The whole month, capped like the chart window: reaching the cap is reported rather
     // than silently under-reporting the actual.
-    listTransactionsForSeries(workspaceId, { from: range.start, to: range.end }),
+    listTransactionsForSeries(viewer, { from: range.start, to: range.end }),
   ]);
 
   const rows = buildBudgetReport(budgets, series.transactions);

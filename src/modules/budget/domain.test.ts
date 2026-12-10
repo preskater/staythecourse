@@ -223,6 +223,9 @@ describe("toTransactionFormInitialValues", () => {
     transferGroupId: null,
     reconciledAt: null,
     createdAt: new Date("2026-09-30T00:00:00.000Z"),
+    scope: "PRIVATE",
+    canEdit: true,
+    canChangeScope: true,
   };
 
   it("hands the form strings only, never a Decimal or a Date", () => {
@@ -232,7 +235,7 @@ describe("toTransactionFormInitialValues", () => {
     // server/client boundary, so the client received an object whose methods were gone and
     // the form crashed on `value.toFixed is not a function`.
     for (const value of Object.values(values)) {
-      expect(typeof value).toBe("string");
+      expect(["string", "boolean"]).toContain(typeof value);
     }
 
     expect(values.amount).toBe("-45.90");
@@ -496,6 +499,9 @@ describe("toBudgetFormInitialValues", () => {
     month: 10,
     currency: "EUR",
     amount: new Decimal("300.00"),
+    scope: "PRIVATE",
+    canEdit: true,
+    canChangeScope: true,
   };
 
   it("hands the form strings only, never a Decimal", () => {
@@ -504,7 +510,7 @@ describe("toBudgetFormInitialValues", () => {
     // Same boundary rule as the transaction form: a Decimal cannot cross into a client
     // component, and a month input only understands `YYYY-MM`.
     for (const value of Object.values(values)) {
-      expect(typeof value).toBe("string");
+      expect(["string", "boolean"]).toContain(typeof value);
     }
 
     expect(values.month).toBe("2026-10");

@@ -12,7 +12,11 @@ import { describe, expect, it, vi } from "vitest";
  * queries a function issues, then stops it.
  */
 
+/** The scope owner the invariant looks for in `where` and `data`. */
 const OWNER = "owner-invariant";
+
+/** The `Viewer` a scope-aware repository function receives (M8-02). */
+const VIEWER = { workspaceId: OWNER, userId: OWNER };
 
 type RecordedQuery = { model: string; method: string; args: unknown };
 const recorded: RecordedQuery[] = [];
@@ -125,14 +129,18 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
   );
   const special: Record<string, unknown[]> = {
     deleteWorkDay: [OWNER, date],
-    dismissAlert: [OWNER, "fixture", date],
+    dismissAlert: [VIEWER, "fixture", date],
     createImportedTransactions: [[{ userId: OWNER }]],
     applyAlertPlan: [
-      OWNER,
+      VIEWER,
       { creates: [{ kind: "fixture", fingerprint: "fixture", inputs: {} }], refreshes: [], reopens: [], resolves: [] },
       date,
     ],
     saveAlertRules: [OWNER, [{ kind: "fixture", enabled: true }]],
+    copyBudgets: [
+      VIEWER,
+      { from: { year: 2026, month: 1 }, to: { year: 2026, month: 2 } },
+    ],
     listCostEntries: [OWNER, {}],
     upsertAiCostLines: [
       OWNER,
@@ -279,13 +287,19 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
     ],
   };
   if (special[name]) return special[name];
-  return /^async function \w+\(\s*input\b/.test(fn.toString())
+  const args = /^async function \w+\(\s*input\b/.test(fn.toString())
     ? [input]
     : [OWNER, "fixture", input, "fixture", date];
+
+  // Scope-aware functions take a `Viewer` first: substitute the object, keep the rest.
+  return /^async function \w+\(\s*viewer\b/.test(fn.toString())
+    ? [VIEWER, ...args.slice(1)]
+    : args;
 }
 
 /** A value of the right shape for a field, guessed from its name. */
 function placeholderFor(key: string, date: Date): unknown {
+  if (key === "viewer") return VIEWER;
   if (/amount|rate|hours|target|threshold|principal|price|value|cost|balance/i.test(key)) {
     return new Decimal("12.34");
   }

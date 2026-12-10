@@ -11,6 +11,7 @@ import {
 import { requireModule } from "@/lib/auth/guard";
 import { recordIdInput } from "@/lib/validation";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
+import { viewerOf } from "@/modules/identity/scope";
 import { categoryMismatchReason, type CategorySummary } from "@/modules/budget/domain";
 import {
   ALREADY_CONFIRMED_MESSAGE,
@@ -66,7 +67,7 @@ export async function createRecurringEntryAction(values: unknown): Promise<Actio
   const input = parsed.data;
 
   try {
-    const account = await findAccount(user.workspace.id, input.accountId);
+    const account = await findAccount(viewerOf(user), input.accountId);
     if (!account) {
       return rejectedResult("accountId", "Compte introuvable.");
     }
@@ -128,7 +129,7 @@ export async function updateRecurringEntryAction(values: unknown): Promise<Actio
       return rejectedResult("id", "Série introuvable : elle a peut-être été supprimée entre-temps.");
     }
 
-    const account = await findAccount(user.workspace.id, input.accountId);
+    const account = await findAccount(viewerOf(user), input.accountId);
     if (!account) {
       return rejectedResult("accountId", "Compte introuvable.");
     }
@@ -261,7 +262,7 @@ export async function confirmRecurringOccurrenceAction(values: unknown): Promise
       );
     }
 
-    const resolved = await resolveTransactionInput(user.workspace.id, {
+    const resolved = await resolveTransactionInput(viewerOf(user), {
       accountId: entry.accountId,
       categoryId: entry.categoryId,
       type: entry.type,
@@ -270,6 +271,7 @@ export async function confirmRecurringOccurrenceAction(values: unknown): Promise
       amount: signedForecastAmount(entry.type, entry.amount),
       operationDate: occurrence.date,
       notes: null,
+      scope: "PRIVATE",
     });
 
     if (!resolved.ok) {
@@ -278,6 +280,8 @@ export async function confirmRecurringOccurrenceAction(values: unknown): Promise
 
     const transaction = await createTransaction({
       workspaceId: user.workspace.id,
+      userId: user.id,
+      scope: "PRIVATE",
       accountId: resolved.account.id,
       categoryId: entry.categoryId,
       type: entry.type,

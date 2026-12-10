@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Notice, TableShell, inputClass, tdClass, thClass } from "@/components/ui";
+import { ScopeBadge } from "@/components/scope-badge";
 import type { Currency } from "@/lib/money";
 import {
   categoryKindForTransactionType,
@@ -227,6 +228,9 @@ export function OperationsTable({
           <th scope="col" className={thClass}>
             Type
           </th>
+          <th scope="col" className={thClass}>
+            Partage
+          </th>
           <th scope="col" className={`${thClass} text-right`} aria-sort={sort === "amount" ? (dir === "asc" ? "ascending" : "descending") : "none"}>
             <Link href={sortHrefs.amount} className="underline-offset-2 hover:underline">
               Montant{sort === "amount" ? (dir === "asc" ? " ↑" : " ↓") : ""}
@@ -322,6 +326,9 @@ export function OperationsTable({
                     </select>
                   </td>
                   <td className={tdClass}>
+                    <ScopeBadge scope={row.values.scope} />
+                  </td>
+                  <td className={tdClass}>
                     <input
                       aria-label="Montant"
                       inputMode="decimal"
@@ -377,6 +384,9 @@ export function OperationsTable({
                   <td className={tdClass}>{row.accountName}</td>
                   <td className={tdClass}>{row.categoryName ?? "—"}</td>
                   <td className={tdClass}>{row.typeLabel}</td>
+                  <td className={tdClass}>
+                    <ScopeBadge scope={row.values.scope} />
+                  </td>
                   <td
                     className={`${tdClass} whitespace-nowrap text-right tabular-nums ${
                       row.isNegative ? "text-rose-700 dark:text-rose-400" : ""
@@ -394,7 +404,7 @@ export function OperationsTable({
                           : "Pas encore vérifié sur le relevé"
                       }
                       onClick={() => toggleReconciled(row)}
-                      disabled={busyId === row.id}
+                      disabled={busyId === row.id || !row.values.canEdit}
                       className={`rounded-md border px-2 py-1 text-xs disabled:opacity-60 ${
                         row.reconciled
                           ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
@@ -406,7 +416,11 @@ export function OperationsTable({
                   </td>
                   <td className={tdClass}>
                     <div className="flex flex-col items-start gap-1">
-                      {grouped ? (
+                      {!row.values.canEdit ? (
+                        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                          Lecture seule — seul son créateur peut la modifier.
+                        </span>
+                      ) : grouped ? (
                         <DeleteTransactionButton
                           transactionId={row.id}
                           label={row.values.label}
@@ -448,7 +462,7 @@ export function OperationsTable({
         <tfoot>
           {totals.map(({ currency, amountLabel }) => (
             <tr key={currency}>
-              <th scope="row" colSpan={5} className={`${tdClass} text-right font-semibold`}>
+              <th scope="row" colSpan={6} className={`${tdClass} text-right font-semibold`}>
                 Total ({currency})
               </th>
               <td className={`${tdClass} whitespace-nowrap text-right font-semibold tabular-nums`}>
@@ -480,7 +494,7 @@ function FragmentRow({
       </tr>
       {error ? (
         <tr>
-          <td colSpan={8} className={tdClass}>
+          <td colSpan={9} className={tdClass}>
             <Notice tone="error">{error}</Notice>
           </td>
         </tr>

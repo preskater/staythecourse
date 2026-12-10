@@ -801,6 +801,8 @@ describe("bank sync persistence", () => {
     const rows = [
       {
         workspaceId: "ws-1",
+        userId: "user-1",
+        scope: "PRIVATE" as const,
         accountId: "acc-1",
         type: "EXPENSE" as const,
         label: "Marchand — Courses",

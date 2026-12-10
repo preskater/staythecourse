@@ -19,6 +19,7 @@ import { evaluateStaleIntegration } from "@/modules/integrations/alerts";
 import { listConnections } from "@/modules/integrations/repository";
 import { evaluateOverdueEvent } from "@/modules/real-estate/alerts";
 import { listDueCashflows } from "@/modules/real-estate/repository";
+import type { Viewer } from "@/modules/identity/scope";
 import { planAlertChanges } from "./lifecycle";
 import { applyAlertPlan, listAlerts, listAlertRules } from "./repository";
 import { resolveAlertRules, type AlertKind } from "./domain";
@@ -48,7 +49,7 @@ export type AlertRefreshSummary = {
 };
 
 export async function refreshAlerts(
-  workspaceId: string,
+  viewer: Viewer,
   options: { now?: Date } = {},
 ): Promise<AlertRefreshSummary> {
   const now = options.now ?? new Date();
@@ -58,19 +59,19 @@ export async function refreshAlerts(
 
   const [ruleRows, accounts, balanceTotals, budgets, monthSeries, connections, dueCashflows, existing, aiBudgets] =
     await Promise.all([
-      listAlertRules(workspaceId),
-      listAccountsForManagement(workspaceId),
-      listAccountBalanceTotals(workspaceId),
-      listBudgets(workspaceId, { year, month }),
-      listTransactionsForSeries(workspaceId, { from: range.start, to: range.end }),
-      listConnections(workspaceId),
-      listDueCashflows(workspaceId, { until: now }),
-      listAlerts(workspaceId),
-      listAiBudgets(workspaceId),
+      listAlertRules(viewer.workspaceId),
+      listAccountsForManagement(viewer),
+      listAccountBalanceTotals(viewer),
+      listBudgets(viewer, { year, month }),
+      listTransactionsForSeries(viewer, { from: range.start, to: range.end }),
+      listConnections(viewer.workspaceId),
+      listDueCashflows(viewer, { until: now }),
+      listAlerts(viewer),
+      listAiBudgets(viewer.workspaceId),
     ]);
   // The month the budget rules above use (UTC key); spend follows the overview rule.
   const aiSpends =
-    aiBudgets.length > 0 ? await readAiBudgetSpend(workspaceId, aiBudgets, range.start, range.end) : [];
+    aiBudgets.length > 0 ? await readAiBudgetSpend(viewer.workspaceId, aiBudgets, range.start, range.end) : [];
 
   const rules = resolveAlertRules(ruleRows);
   const ruleFor = (kind: AlertKind) => rules.find((rule) => rule.kind === kind)!;
@@ -115,7 +116,7 @@ export async function refreshAlerts(
     candidates,
   );
 
-  await applyAlertPlan(workspaceId, plan, now);
+  await applyAlertPlan(viewer, plan, now);
 
   const statusById = new Map(existing.map((alert) => [alert.id, alert.status]));
   const resolvedActive = plan.resolves.filter((id) => statusById.get(id) === "ACTIVE").length;

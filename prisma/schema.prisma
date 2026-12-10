@@ -281,6 +281,17 @@ enum WorkspaceRole {
   VIEWER
 }
 
+/// Who may see and edit one record inside a workspace (M8-02).
+///
+/// `PRIVATE` is the default for every new and existing row: a record is shared
+/// deliberately, never by accident. The creator (`userId`) is the only one who may move
+/// a row between scopes.
+enum RecordScope {
+  PRIVATE
+  SHARED
+  READ_ONLY
+}
+
 /// How much trust a cost figure deserves (M9-01 vocabulary, stored uppercase).
 enum CostActuality {
   OBSERVED
@@ -545,9 +556,10 @@ model Session {
 /// A manually tracked account. No banking credentials are ever stored here.
 model Account {
   id                  String      @id @default(cuid())
-  /// Legacy author column, kept nullable for rollback (M7-04); scoping uses `workspaceId`.
+  /// Creator of the row and owner of its scope (M8-02); kept nullable for rollback (M7-04).
   userId              String?
   workspaceId         String
+  scope               RecordScope @default(PRIVATE)
   name                String
   type                AccountType @default(CHECKING)
   currency            String      @default("EUR") @db.Char(3)
@@ -566,7 +578,7 @@ model Account {
   goals            Goal[]
   bankLink         BankAccountLink?
 
-  @@unique([workspaceId, name])
+  @@unique([workspaceId, userId, name])
   @@index([workspaceId])
 }
 
@@ -592,9 +604,10 @@ model Category {
 
 model Transaction {
   id              String          @id @default(cuid())
-  /// Legacy author column, kept nullable for rollback (M7-04); scoping uses `workspaceId`.
+  /// Creator of the row and owner of its scope (M8-02); kept nullable for rollback (M7-04).
   userId          String?
   workspaceId     String
+  scope           RecordScope     @default(PRIVATE)
   accountId       String
   categoryId      String?
   type            TransactionType
@@ -638,10 +651,11 @@ model Transaction {
 /// category may carry one budget per currency — and exactly one, which the unique
 /// constraint enforces.
 model Budget {
-  id          String   @id @default(cuid())
-  /// Legacy author column, kept nullable for rollback (M7-04); scoping uses `workspaceId`.
+  id          String      @id @default(cuid())
+  /// Creator of the row and owner of its scope (M8-02); kept nullable for rollback (M7-04).
   userId      String?
   workspaceId String
+  scope       RecordScope @default(PRIVATE)
   categoryId  String
   year        Int
   /// 1-based month, as a human writes it.
@@ -655,7 +669,7 @@ model Budget {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   category  Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
 
-  @@unique([workspaceId, categoryId, year, month, currency])
+  @@unique([workspaceId, userId, categoryId, year, month, currency])
   @@index([workspaceId, year, month])
 }
 
@@ -797,15 +811,16 @@ model RecurringOccurrence {
 /// never as zero. A linked account must carry the goal's currency and takes no
 /// contributions: no conversion ever happens.
 model Goal {
-  id            String     @id @default(cuid())
-  /// Legacy author column, kept nullable for rollback (M7-04); scoping uses `workspaceId`.
+  id            String      @id @default(cuid())
+  /// Creator of the row and owner of its scope (M8-02); kept nullable for rollback (M7-04).
   userId        String?
   workspaceId   String
+  scope         RecordScope @default(PRIVATE)
   name          String
-  targetAmount  Decimal    @db.Decimal(18, 2)
-  currency      String     @default("EUR") @db.Char(3)
-  targetDate    DateTime   @db.Date
-  status        GoalStatus @default(ACTIVE)
+  targetAmount  Decimal     @db.Decimal(18, 2)
+  currency      String      @default("EUR") @db.Char(3)
+  targetDate    DateTime    @db.Date
+  status        GoalStatus  @default(ACTIVE)
   /// Manual current amount, never negative; mutually exclusive with `accountId`.
   currentAmount Decimal?   @db.Decimal(18, 2)
   accountId     String?
@@ -1824,7 +1839,8 @@ model SyncRun {
 /// Alerts are observations only — no rule ever writes to the ledger.
 model Alert {
   id          String      @id @default(cuid())
-  /// Legacy author column, kept nullable for rollback (M7-04); scoping uses `workspaceId`.
+  /// Owner of this episode (M8-02): alerts are computed from what one member may see,
+  /// so they are never shared between members. Legacy column, nullable for rollback.
   userId      String?
   workspaceId String
   kind        AlertKind
@@ -1845,8 +1861,8 @@ model Alert {
   user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
-  @@unique([workspaceId, fingerprint])
-  @@index([workspaceId, status])
+  @@unique([workspaceId, userId, fingerprint])
+  @@index([workspaceId, userId, status])
 }
 
 /// One rule's configuration, per owner and kind.

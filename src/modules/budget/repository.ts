@@ -3,6 +3,15 @@ import { randomUUID } from "node:crypto";
 import { isUniqueConstraintError } from "@/lib/actions";
 import { getPrisma } from "@/lib/db";
 import { assertCurrency, type Currency } from "@/lib/money";
+import {
+  canChangeScope,
+  canRead,
+  canWrite,
+  visibleTo,
+  writableBy,
+  type RecordScope,
+  type Viewer,
+} from "@/modules/identity/scope";
 import type {
   AccountSummary,
   AccountType,
@@ -58,9 +67,12 @@ export type TransactionFilters = {
 export const TRANSACTION_PAGE_SIZE = 200;
 
 /** The shared `where` of every filtered transaction read (list, count, export). */
-function transactionWhere(workspaceId: string, filters: TransactionFilters) {
+function transactionWhere(viewer: Viewer, filters: TransactionFilters) {
   return {
-    workspaceId,
+    workspaceId: viewer.workspaceId,
+    // Both the transaction and its account must be visible: a shared row recorded on a
+    // private account would otherwise name an account its reader cannot see.
+    AND: [visibleTo(viewer), { account: visibleTo(viewer) }],
     ...(filters.accountId ? { accountId: filters.accountId } : {}),
     ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
     ...(filters.type ? { type: filters.type } : {}),
@@ -100,9 +112,9 @@ function transactionOrderBy(
   }
 }
 
-export async function listAccounts(workspaceId: string): Promise<AccountSummary[]> {
+export async function listAccounts(viewer: Viewer): Promise<AccountSummary[]> {
   const rows = await getPrisma().account.findMany({
-    where: { workspaceId, archivedAt: null },
+    where: { workspaceId: viewer.workspaceId, archivedAt: null, ...visibleTo(viewer) },
     orderBy: { name: "asc" },
     select: { id: true, name: true, type: true, currency: true },
   });
@@ -150,6 +162,8 @@ const TRANSACTION_SELECT = {
   transferGroupId: true,
   reconciledAt: true,
   createdAt: true,
+  scope: true,
+  userId: true,
   account: { select: { name: true } },
   category: { select: { name: true } },
 } as const;
@@ -169,11 +183,14 @@ type TransactionRow = {
   transferGroupId: string | null;
   reconciledAt: Date | null;
   createdAt: Date;
+  scope: string;
+  userId: string | null;
   account: { name: string };
   category: { name: string } | null;
 };
 
-function toTransactionRecord(row: TransactionRow): TransactionRecord {
+function toTransactionRecord(row: TransactionRow, viewerId: string): TransactionRecord {
+  const scope = row.scope as RecordScope;
   return {
     id: row.id,
     type: row.type as TransactionType,
@@ -192,22 +209,25 @@ function toTransactionRecord(row: TransactionRow): TransactionRecord {
     transferGroupId: row.transferGroupId,
     reconciledAt: row.reconciledAt,
     createdAt: row.createdAt,
+    scope,
+    canEdit: canWrite({ scope, userId: row.userId }, viewerId),
+    canChangeScope: canChangeScope({ userId: row.userId }, viewerId),
   };
 }
 
 export async function listTransactions(
-  workspaceId: string,
+  viewer: Viewer,
   filters: TransactionFilters = {},
 ): Promise<TransactionRecord[]> {
   const rows = await getPrisma().transaction.findMany({
-    where: transactionWhere(workspaceId, filters),
+    where: transactionWhere(viewer, filters),
     orderBy: transactionOrderBy(filters),
     ...(filters.skip ? { skip: filters.skip } : {}),
     take: filters.take ?? TRANSACTION_PAGE_SIZE,
     select: TRANSACTION_SELECT,
   });
 
-  return rows.map(toTransactionRecord);
+  return rows.map((row) => toTransactionRecord(row, viewer.userId));
 }
 
 /**
@@ -217,15 +237,20 @@ export async function listTransactions(
  * a query string asked for: an identifier belonging to someone else returns nothing.
  */
 export async function findTransaction(
-  workspaceId: string,
+  viewer: Viewer,
   transactionId: string,
 ): Promise<TransactionRecord | null> {
   const row = await getPrisma().transaction.findFirst({
-    where: { id: transactionId, workspaceId },
+    where: {
+      id: transactionId,
+      workspaceId: viewer.workspaceId,
+      ...visibleTo(viewer),
+      account: visibleTo(viewer),
+    },
     select: TRANSACTION_SELECT,
   });
 
-  return row ? toTransactionRecord(row) : null;
+  return row ? toTransactionRecord(row, viewer.userId) : null;
 }
 
 /**
@@ -236,33 +261,38 @@ export async function findTransaction(
  * have edited afterwards.
  */
 export async function findTransactionByExternalRef(
-  workspaceId: string,
+  viewer: Viewer,
   externalRef: string,
 ): Promise<TransactionRecord | null> {
   const row = await getPrisma().transaction.findFirst({
-    where: { workspaceId, externalRef },
+    where: {
+      workspaceId: viewer.workspaceId,
+      externalRef,
+      ...visibleTo(viewer),
+      account: visibleTo(viewer),
+    },
     select: TRANSACTION_SELECT,
   });
 
-  return row ? toTransactionRecord(row) : null;
+  return row ? toTransactionRecord(row, viewer.userId) : null;
 }
 
 /** Counts the filtered rows, so the table can render an honest "page 2 of N". */
 export async function countTransactions(
-  workspaceId: string,
+  viewer: Viewer,
   filters: TransactionFilters = {},
 ): Promise<number> {
-  return getPrisma().transaction.count({ where: transactionWhere(workspaceId, filters) });
+  return getPrisma().transaction.count({ where: transactionWhere(viewer, filters) });
 }
 
 /** Signed transaction amounts for the full filtered result, grouped by currency. */
 export async function sumTransactionAmountsByCurrency(
-  workspaceId: string,
+  viewer: Viewer,
   filters: TransactionFilters = {},
 ): Promise<Map<Currency, Decimal>> {
   const rows = await getPrisma().transaction.groupBy({
     by: ["currency"],
-    where: transactionWhere(workspaceId, filters),
+    where: transactionWhere(viewer, filters),
     _sum: { amount: true },
   });
 
@@ -294,12 +324,16 @@ export const LABEL_HISTORY_LIMIT = 200;
  * the only place that decides what counts as the same label.
  */
 export async function listLabelHistory(
-  workspaceId: string,
+  viewer: Viewer,
   limit: number = LABEL_HISTORY_LIMIT,
 ): Promise<LabelUsage[]> {
   const rows = await getPrisma().transaction.groupBy({
     by: ["label"],
-    where: { workspaceId },
+    where: {
+      workspaceId: viewer.workspaceId,
+      ...visibleTo(viewer),
+      account: visibleTo(viewer),
+    },
     _count: { _all: true },
     _max: { operationDate: true },
     orderBy: { _count: { label: "desc" } },
@@ -332,11 +366,11 @@ export const SERIES_ROW_LIMIT = 5000;
  * needs every row of its window, and the two bounds are different on purpose.
  */
 export async function listTransactionsForSeries(
-  workspaceId: string,
+  viewer: Viewer,
   filters: TransactionFilters,
 ): Promise<{ transactions: TransactionRecord[]; truncated: boolean }> {
   // One row more than the bound: its presence is what proves the window was cut.
-  const rows = await listTransactions(workspaceId, { ...filters, take: SERIES_ROW_LIMIT + 1 });
+  const rows = await listTransactions(viewer, { ...filters, take: SERIES_ROW_LIMIT + 1 });
   const truncated = rows.length > SERIES_ROW_LIMIT;
 
   return { transactions: truncated ? rows.slice(0, SERIES_ROW_LIMIT) : rows, truncated };
@@ -351,12 +385,17 @@ export async function listTransactionsForSeries(
  * removed, rather than a generic "deleted".
  */
 export async function deleteTransaction(
-  workspaceId: string,
+  viewer: Viewer,
   transactionId: string,
 ): Promise<{ deleted: boolean; deletedCount: number; grouped: boolean }> {
   const prisma = getPrisma();
   const row = await prisma.transaction.findFirst({
-    where: { id: transactionId, workspaceId },
+    where: {
+      id: transactionId,
+      workspaceId: viewer.workspaceId,
+      ...writableBy(viewer),
+      account: visibleTo(viewer),
+    },
     select: { transferGroupId: true },
   });
 
@@ -365,8 +404,12 @@ export async function deleteTransaction(
   }
 
   const where = row.transferGroupId
-    ? { workspaceId, transferGroupId: row.transferGroupId }
-    : { id: transactionId, workspaceId };
+    ? {
+        workspaceId: viewer.workspaceId,
+        transferGroupId: row.transferGroupId,
+        ...writableBy(viewer),
+      }
+    : { id: transactionId, workspaceId: viewer.workspaceId, ...writableBy(viewer) };
 
   // One transaction: the deletion and the tombstones for imported bank rows land
   // together, so a deleted bank transaction can never come back on the next sync.
@@ -387,7 +430,7 @@ export async function deleteTransaction(
     if (ignoredRefs.length > 0) {
       await tx.bankIgnoredTransaction.createMany({
         data: ignoredRefs.map((externalRef) => ({
-          workspaceId,
+          workspaceId: viewer.workspaceId,
           externalRef,
           reason: "deleted_imported",
         })),
@@ -411,11 +454,16 @@ export async function deleteTransaction(
  * of the transactions recorded on it.
  */
 export async function findAccount(
-  workspaceId: string,
+  viewer: Viewer,
   accountId: string,
 ): Promise<AccountSummary | null> {
   const row = await getPrisma().account.findFirst({
-    where: { id: accountId, workspaceId, archivedAt: null },
+    where: {
+      id: accountId,
+      workspaceId: viewer.workspaceId,
+      archivedAt: null,
+      ...visibleTo(viewer),
+    },
     select: { id: true, name: true, type: true, currency: true },
   });
 
@@ -491,11 +539,16 @@ export async function ensureCategory(input: {
  * no amount of its own, so it needs the transaction's currency and label.
  */
 export async function findTransactionRef(
-  workspaceId: string,
+  viewer: Viewer,
   transactionId: string,
 ): Promise<{ id: string; label: string; currency: Currency } | null> {
   const row = await getPrisma().transaction.findFirst({
-    where: { id: transactionId, workspaceId },
+    where: {
+      id: transactionId,
+      workspaceId: viewer.workspaceId,
+      ...visibleTo(viewer),
+      account: visibleTo(viewer),
+    },
     select: { id: true, label: true, currency: true },
   });
 
@@ -504,6 +557,8 @@ export async function findTransactionRef(
 
 export async function createAccount(input: {
   workspaceId: string;
+  userId: string;
+  scope: RecordScope;
   name: string;
   type: AccountType;
   currency: Currency;
@@ -512,6 +567,8 @@ export async function createAccount(input: {
   return getPrisma().account.create({
     data: {
       workspaceId: input.workspaceId,
+      userId: input.userId,
+      scope: input.scope,
       name: input.name.trim(),
       type: input.type,
       currency: input.currency,
@@ -529,26 +586,26 @@ export type AccountManagementRecord = {
   currency: Currency;
   lowBalanceThreshold: Decimal | null;
   archivedAt: Date | null;
+  scope: RecordScope;
+  canEdit: boolean;
+  canChangeScope: boolean;
 };
 
-/** Every account of the owner, archived ones included, oldest first. */
-export async function listAccountsForManagement(
-  workspaceId: string,
-): Promise<AccountManagementRecord[]> {
-  const rows = await getPrisma().account.findMany({
-    where: { workspaceId },
-    orderBy: [{ createdAt: "asc" }],
-    select: {
-      id: true,
-      name: true,
-      type: true,
-      currency: true,
-      lowBalanceThreshold: true,
-      archivedAt: true,
-    },
-  });
-
-  return rows.map((row) => ({
+function toAccountManagementRecord(
+  row: {
+    id: string;
+    name: string;
+    type: string;
+    currency: string;
+    lowBalanceThreshold: { toString(): string } | null;
+    archivedAt: Date | null;
+    scope: string;
+    userId: string | null;
+  },
+  viewerId: string,
+): AccountManagementRecord {
+  const scope = row.scope as RecordScope;
+  return {
     id: row.id,
     name: row.name,
     type: row.type as AccountType,
@@ -558,16 +615,19 @@ export async function listAccountsForManagement(
         ? null
         : new Decimal(row.lowBalanceThreshold.toString()),
     archivedAt: row.archivedAt,
-  }));
+    scope,
+    canEdit: canWrite({ scope, userId: row.userId }, viewerId),
+    canChangeScope: canChangeScope({ userId: row.userId }, viewerId),
+  };
 }
 
-/** One account by identifier, archived ones included; used by the management screen. */
-export async function findManagedAccount(
-  workspaceId: string,
-  accountId: string,
-): Promise<AccountManagementRecord | null> {
-  const row = await getPrisma().account.findFirst({
-    where: { id: accountId, workspaceId },
+/** Every visible account, archived ones included, oldest first. */
+export async function listAccountsForManagement(
+  viewer: Viewer,
+): Promise<AccountManagementRecord[]> {
+  const rows = await getPrisma().account.findMany({
+    where: { workspaceId: viewer.workspaceId, ...visibleTo(viewer) },
+    orderBy: [{ createdAt: "asc" }],
     select: {
       id: true,
       name: true,
@@ -575,45 +635,74 @@ export async function findManagedAccount(
       currency: true,
       lowBalanceThreshold: true,
       archivedAt: true,
+      scope: true,
+      userId: true,
     },
   });
 
-  return row
-    ? {
-        id: row.id,
-        name: row.name,
-        type: row.type as AccountType,
-        currency: assertCurrency(row.currency),
-        lowBalanceThreshold:
-          row.lowBalanceThreshold === null
-            ? null
-            : new Decimal(row.lowBalanceThreshold.toString()),
-        archivedAt: row.archivedAt,
-      }
-    : null;
+  return rows.map((row) => toAccountManagementRecord(row, viewer.userId));
+}
+
+/** One account by identifier, archived ones included; used by the management screen. */
+export async function findManagedAccount(
+  viewer: Viewer,
+  accountId: string,
+): Promise<AccountManagementRecord | null> {
+  const row = await getPrisma().account.findFirst({
+    where: { id: accountId, workspaceId: viewer.workspaceId, ...visibleTo(viewer) },
+    select: {
+      id: true,
+      name: true,
+      type: true,
+      currency: true,
+      lowBalanceThreshold: true,
+      archivedAt: true,
+      scope: true,
+      userId: true,
+    },
+  });
+
+  return row ? toAccountManagementRecord(row, viewer.userId) : null;
 }
 
 /** How many transactions the account holds, used before a currency change. */
 export async function countAccountTransactions(
-  workspaceId: string,
+  viewer: Viewer,
   accountId: string,
 ): Promise<number> {
-  return getPrisma().transaction.count({ where: { workspaceId, accountId } });
+  return getPrisma().transaction.count({
+    where: { workspaceId: viewer.workspaceId, accountId },
+  });
 }
 
 /** Replaces the editable fields of one account; `false` means "gone or not yours". */
 export async function updateAccount(
-  workspaceId: string,
+  viewer: Viewer,
   accountId: string,
   input: {
     name: string;
     type: AccountType;
     currency: Currency;
     lowBalanceThreshold: Decimal | null;
+    /** Absent means "unchanged"; only the creator actually moves the scope. */
+    scope?: RecordScope;
   },
 ): Promise<boolean> {
-  const { count } = await getPrisma().account.updateMany({
-    where: { id: accountId, workspaceId },
+  const prisma = getPrisma();
+
+  if (input.scope !== undefined) {
+    await prisma.account.updateMany({
+      where: {
+        id: accountId,
+        workspaceId: viewer.workspaceId,
+        userId: viewer.userId,
+      },
+      data: { scope: input.scope },
+    });
+  }
+
+  const { count } = await prisma.account.updateMany({
+    where: { id: accountId, workspaceId: viewer.workspaceId, ...writableBy(viewer) },
     data: {
       name: input.name.trim(),
       type: input.type,
@@ -633,12 +722,12 @@ export async function updateAccount(
  * stamp — nothing else about the account changes.
  */
 export async function setAccountArchived(
-  workspaceId: string,
+  viewer: Viewer,
   accountId: string,
   archived: boolean,
 ): Promise<boolean> {
   const { count } = await getPrisma().account.updateMany({
-    where: { id: accountId, workspaceId },
+    where: { id: accountId, workspaceId: viewer.workspaceId, ...writableBy(viewer) },
     data: { archivedAt: archived ? new Date() : null },
   });
 
@@ -710,23 +799,32 @@ export type CategoryUsage = {
  * The owner's categories with their usage counts, so the management screen can warn
  * before a kind change, a merge or a deletion instead of surprising the owner.
  */
-export async function listCategoryUsage(workspaceId: string): Promise<CategoryUsage[]> {
+export async function listCategoryUsage(viewer: Viewer): Promise<CategoryUsage[]> {
   const prisma = getPrisma();
   const [categories, transactions, budgets, recurring] = await Promise.all([
-    listCategories(workspaceId),
+    listCategories(viewer.workspaceId),
     prisma.transaction.groupBy({
       by: ["categoryId"],
-      where: { workspaceId, categoryId: { not: null } },
+      where: {
+        workspaceId: viewer.workspaceId,
+        categoryId: { not: null },
+        ...visibleTo(viewer),
+        account: visibleTo(viewer),
+      },
       _count: { _all: true },
     }),
     prisma.budget.groupBy({
       by: ["categoryId"],
-      where: { workspaceId },
+      where: { workspaceId: viewer.workspaceId, ...visibleTo(viewer) },
       _count: { _all: true },
     }),
     prisma.recurringEntry.groupBy({
       by: ["categoryId"],
-      where: { workspaceId, categoryId: { not: null } },
+      where: {
+        workspaceId: viewer.workspaceId,
+        categoryId: { not: null },
+        account: visibleTo(viewer),
+      },
       _count: { _all: true },
     }),
   ]);
@@ -869,6 +967,8 @@ export async function deleteCategory(
  */
 export async function createTransaction(input: {
   workspaceId: string;
+  userId: string;
+  scope: RecordScope;
   accountId: string;
   categoryId: string | null;
   type: TransactionType;
@@ -882,6 +982,8 @@ export async function createTransaction(input: {
   return getPrisma().transaction.create({
     data: {
       workspaceId: input.workspaceId,
+      userId: input.userId,
+      scope: input.scope,
       accountId: input.accountId,
       categoryId: input.categoryId,
       type: input.type,
@@ -906,6 +1008,8 @@ export type TransactionWrite = {
   currency: Currency;
   operationDate: Date;
   notes: string | null;
+  /** Absent means "unchanged"; only the creator actually moves the scope. */
+  scope?: RecordScope;
 };
 
 /**
@@ -917,12 +1021,30 @@ export type TransactionWrite = {
  * corrected import stays marked as an import.
  */
 export async function updateTransaction(
-  workspaceId: string,
+  viewer: Viewer,
   transactionId: string,
   input: TransactionWrite,
 ): Promise<boolean> {
-  const { count } = await getPrisma().transaction.updateMany({
-    where: { id: transactionId, workspaceId },
+  const prisma = getPrisma();
+
+  if (input.scope !== undefined) {
+    await prisma.transaction.updateMany({
+      where: {
+        id: transactionId,
+        workspaceId: viewer.workspaceId,
+        userId: viewer.userId,
+      },
+      data: { scope: input.scope },
+    });
+  }
+
+  const { count } = await prisma.transaction.updateMany({
+    where: {
+      id: transactionId,
+      workspaceId: viewer.workspaceId,
+      ...writableBy(viewer),
+      account: visibleTo(viewer),
+    },
     data: {
       accountId: input.accountId,
       categoryId: input.categoryId,
@@ -949,6 +1071,8 @@ export async function updateTransaction(
  */
 export async function createTransferGroup(input: {
   workspaceId: string;
+  userId: string;
+  scope: RecordScope;
   fromAccountId: string;
   toAccountId: string;
   currency: Currency;
@@ -965,6 +1089,8 @@ export async function createTransferGroup(input: {
 
   const shared = {
     workspaceId: input.workspaceId,
+    userId: input.userId,
+    scope: input.scope,
     categoryId: null,
     type: "TRANSFER" as const,
     currency: input.currency,
@@ -1004,16 +1130,23 @@ export async function createTransferGroup(input: {
  * Only the tick moves: the amount, the date and the account are never touched, so a
  * correction stays the entry form's job. `false` means "gone or not yours".
  */
-export async function setTransactionReconciled(input: {
-  workspaceId: string;
-  transactionId: string;
-  reconciled: boolean;
-  now?: Date;
-}): Promise<boolean> {
+export async function setTransactionReconciled(
+  viewer: Viewer,
+  input: {
+    transactionId: string;
+    reconciled: boolean;
+    now?: Date;
+  },
+): Promise<boolean> {
   const now = input.now ?? new Date();
   const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const { count } = await getPrisma().transaction.updateMany({
-    where: { id: input.transactionId, workspaceId: input.workspaceId },
+    where: {
+      id: input.transactionId,
+      workspaceId: viewer.workspaceId,
+      ...writableBy(viewer),
+      account: visibleTo(viewer),
+    },
     data: { reconciledAt: input.reconciled ? day : null },
   });
 
@@ -1035,6 +1168,8 @@ const BUDGET_SELECT = {
   month: true,
   currency: true,
   amount: true,
+  scope: true,
+  userId: true,
   category: { select: { name: true, kind: true } },
 } as const;
 
@@ -1046,10 +1181,13 @@ type BudgetRow = {
   month: number;
   currency: string;
   amount: { toString(): string };
+  scope: string;
+  userId: string | null;
   category: { name: string; kind: string };
 };
 
-function toBudgetRecord(row: BudgetRow): BudgetRecord {
+function toBudgetRecord(row: BudgetRow, viewerId: string): BudgetRecord {
+  const scope = row.scope as RecordScope;
   return {
     id: row.id,
     categoryId: row.categoryId,
@@ -1061,21 +1199,29 @@ function toBudgetRecord(row: BudgetRow): BudgetRecord {
     // Prisma exposes a numeric type: converting through its string form keeps the
     // value exact and gives the domain a plain decimal.js instance.
     amount: new Decimal(row.amount.toString()),
+    scope,
+    canEdit: canWrite({ scope, userId: row.userId }, viewerId),
+    canChangeScope: canChangeScope({ userId: row.userId }, viewerId),
   };
 }
 
 /** The budgets of one month, sorted so a currency's rows stay together. */
 export async function listBudgets(
-  workspaceId: string,
+  viewer: Viewer,
   period: { year: number; month: number },
 ): Promise<BudgetRecord[]> {
   const rows = await getPrisma().budget.findMany({
-    where: { workspaceId, year: period.year, month: period.month },
+    where: {
+      workspaceId: viewer.workspaceId,
+      year: period.year,
+      month: period.month,
+      ...visibleTo(viewer),
+    },
     orderBy: [{ currency: "asc" }, { category: { name: "asc" } }],
     select: BUDGET_SELECT,
   });
 
-  return rows.map(toBudgetRecord);
+  return rows.map((row) => toBudgetRecord(row, viewer.userId));
 }
 
 /** One month bound of an export window; `undefined` on a side means "unbounded". */
@@ -1090,7 +1236,7 @@ export type BudgetPeriodBound = { year: number; month: number };
  * cap so a cut is provable rather than silent.
  */
 export async function listBudgetsInRange(
-  workspaceId: string,
+  viewer: Viewer,
   options: { from?: BudgetPeriodBound; to?: BudgetPeriodBound; take: number },
 ): Promise<BudgetRecord[]> {
   const bounds = [
@@ -1117,7 +1263,11 @@ export async function listBudgetsInRange(
   ];
 
   const rows = await getPrisma().budget.findMany({
-    where: { workspaceId, ...(bounds.length > 0 ? { AND: bounds } : {}) },
+    where: {
+      workspaceId: viewer.workspaceId,
+      ...visibleTo(viewer),
+      ...(bounds.length > 0 ? { AND: bounds } : {}),
+    },
     orderBy: [
       { year: "asc" },
       { month: "asc" },
@@ -1128,30 +1278,31 @@ export async function listBudgetsInRange(
     select: BUDGET_SELECT,
   });
 
-  return rows.map(toBudgetRecord);
+  return rows.map((row) => toBudgetRecord(row, viewer.userId));
 }
 
 /** One budget, scoped to its owner: read before an edition so the form shows the row. */
 export async function findBudget(
-  workspaceId: string,
+  viewer: Viewer,
   budgetId: string,
 ): Promise<BudgetRecord | null> {
   const row = await getPrisma().budget.findFirst({
-    where: { id: budgetId, workspaceId },
+    where: { id: budgetId, workspaceId: viewer.workspaceId, ...visibleTo(viewer) },
     select: BUDGET_SELECT,
   });
 
-  return row ? toBudgetRecord(row) : null;
+  return row ? toBudgetRecord(row, viewer.userId) : null;
 }
 
 /** The row a (category, month, currency) tuple resolves to, if it exists. */
 export async function findBudgetByPeriod(
-  workspaceId: string,
+  viewer: Viewer,
   identity: BudgetIdentity,
 ): Promise<BudgetRecord | null> {
   const row = await getPrisma().budget.findFirst({
     where: {
-      workspaceId,
+      workspaceId: viewer.workspaceId,
+      ...visibleTo(viewer),
       categoryId: identity.categoryId,
       year: identity.year,
       month: identity.month,
@@ -1160,11 +1311,13 @@ export async function findBudgetByPeriod(
     select: BUDGET_SELECT,
   });
 
-  return row ? toBudgetRecord(row) : null;
+  return row ? toBudgetRecord(row, viewer.userId) : null;
 }
 
 export async function createBudget(input: {
   workspaceId: string;
+  userId: string;
+  scope: RecordScope;
   categoryId: string;
   year: number;
   month: number;
@@ -1174,6 +1327,8 @@ export async function createBudget(input: {
   return getPrisma().budget.create({
     data: {
       workspaceId: input.workspaceId,
+      userId: input.userId,
+      scope: input.scope,
       categoryId: input.categoryId,
       year: input.year,
       month: input.month,
@@ -1191,6 +1346,8 @@ export type BudgetWrite = {
   month: number;
   currency: Currency;
   amount: Decimal;
+  /** Absent means "unchanged"; only the creator actually moves the scope. */
+  scope?: RecordScope;
 };
 
 /**
@@ -1200,12 +1357,25 @@ export type BudgetWrite = {
  * belongs in the `where` clause, and a foreign identifier matches nothing.
  */
 export async function updateBudget(
-  workspaceId: string,
+  viewer: Viewer,
   budgetId: string,
   input: BudgetWrite,
 ): Promise<boolean> {
-  const { count } = await getPrisma().budget.updateMany({
-    where: { id: budgetId, workspaceId },
+  const prisma = getPrisma();
+
+  if (input.scope !== undefined) {
+    await prisma.budget.updateMany({
+      where: {
+        id: budgetId,
+        workspaceId: viewer.workspaceId,
+        userId: viewer.userId,
+      },
+      data: { scope: input.scope },
+    });
+  }
+
+  const { count } = await prisma.budget.updateMany({
+    where: { id: budgetId, workspaceId: viewer.workspaceId, ...writableBy(viewer) },
     data: {
       categoryId: input.categoryId,
       year: input.year,
@@ -1220,11 +1390,11 @@ export async function updateBudget(
 
 /** Deletes one budget of this owner; `false` means "already gone or not yours". */
 export async function deleteBudget(
-  workspaceId: string,
+  viewer: Viewer,
   budgetId: string,
 ): Promise<boolean> {
   const { count } = await getPrisma().budget.deleteMany({
-    where: { id: budgetId, workspaceId },
+    where: { id: budgetId, workspaceId: viewer.workspaceId, ...writableBy(viewer) },
   });
 
   return count === 1;
@@ -1766,7 +1936,9 @@ const GOAL_SELECT = {
   status: true,
   currentAmount: true,
   accountId: true,
-  account: { select: { name: true } },
+  scope: true,
+  userId: true,
+  account: { select: { name: true, scope: true, userId: true } },
 } as const;
 
 /** Declared structurally, so the mapper does not depend on the generated client type. */
@@ -1779,10 +1951,19 @@ type GoalRow = {
   status: string;
   currentAmount: { toString(): string } | null;
   accountId: string | null;
-  account: { name: string } | null;
+  scope: string;
+  userId: string | null;
+  account: { name: string; scope: string; userId: string | null } | null;
 };
 
-function toGoalRecord(row: GoalRow): GoalRecord {
+function toGoalRecord(row: GoalRow, viewerId: string): GoalRecord {
+  const scope = row.scope as RecordScope;
+  // A linked account the viewer cannot see stays nameless here: the goal itself may be
+  // shared, the account's label is not.
+  const accountVisible =
+    row.account !== null &&
+    canRead({ scope: row.account.scope as RecordScope, userId: row.account.userId }, viewerId);
+
   return {
     id: row.id,
     name: row.name,
@@ -1793,7 +1974,10 @@ function toGoalRecord(row: GoalRow): GoalRecord {
     currentAmount:
       row.currentAmount === null ? null : new Decimal(row.currentAmount.toString()),
     accountId: row.accountId,
-    accountName: row.account?.name ?? null,
+    accountName: accountVisible ? row.account!.name : null,
+    scope,
+    canEdit: canWrite({ scope, userId: row.userId }, viewerId),
+    canChangeScope: canChangeScope({ userId: row.userId }, viewerId),
   };
 }
 
@@ -1805,7 +1989,7 @@ function toGoalRecord(row: GoalRow): GoalRecord {
  * filtered could return fewer rows than it holds.
  */
 export async function listGoals(
-  workspaceId: string,
+  viewer: Viewer,
   options: {
     take?: number;
     status?: GoalStatus;
@@ -1817,7 +2001,8 @@ export async function listGoals(
 ): Promise<GoalRecord[]> {
   const rows = await getPrisma().goal.findMany({
     where: {
-      workspaceId,
+      workspaceId: viewer.workspaceId,
+      ...visibleTo(viewer),
       ...(options.status ? { status: options.status } : {}),
       ...(options.from || options.to
         ? {
@@ -1833,21 +2018,23 @@ export async function listGoals(
     select: GOAL_SELECT,
   });
 
-  return rows.map(toGoalRecord);
+  return rows.map((row) => toGoalRecord(row, viewer.userId));
 }
 
 /** One goal, scoped to its owner; `null` covers foreign and deleted alike. */
-export async function findGoal(workspaceId: string, goalId: string): Promise<GoalRecord | null> {
+export async function findGoal(viewer: Viewer, goalId: string): Promise<GoalRecord | null> {
   const row = await getPrisma().goal.findFirst({
-    where: { id: goalId, workspaceId },
+    where: { id: goalId, workspaceId: viewer.workspaceId, ...visibleTo(viewer) },
     select: GOAL_SELECT,
   });
 
-  return row ? toGoalRecord(row) : null;
+  return row ? toGoalRecord(row, viewer.userId) : null;
 }
 
 export async function createGoal(input: {
   workspaceId: string;
+  userId: string;
+  scope: RecordScope;
   name: string;
   targetAmount: Decimal;
   currency: Currency;
@@ -1859,6 +2046,8 @@ export async function createGoal(input: {
   return getPrisma().goal.create({
     data: {
       workspaceId: input.workspaceId,
+      userId: input.userId,
+      scope: input.scope,
       name: input.name,
       targetAmount: input.targetAmount.toFixed(2),
       currency: input.currency,
@@ -1873,7 +2062,7 @@ export async function createGoal(input: {
 
 /** Replaces the editable fields of one goal; `false` means "gone or not yours". */
 export async function updateGoal(
-  workspaceId: string,
+  viewer: Viewer,
   goalId: string,
   input: {
     name: string;
@@ -1883,10 +2072,25 @@ export async function updateGoal(
     status: GoalStatus;
     currentAmount: Decimal | null;
     accountId: string | null;
+    /** Absent means "unchanged"; only the creator actually moves the scope. */
+    scope?: RecordScope;
   },
 ): Promise<boolean> {
-  const { count } = await getPrisma().goal.updateMany({
-    where: { id: goalId, workspaceId },
+  const prisma = getPrisma();
+
+  if (input.scope !== undefined) {
+    await prisma.goal.updateMany({
+      where: {
+        id: goalId,
+        workspaceId: viewer.workspaceId,
+        userId: viewer.userId,
+      },
+      data: { scope: input.scope },
+    });
+  }
+
+  const { count } = await prisma.goal.updateMany({
+    where: { id: goalId, workspaceId: viewer.workspaceId, ...writableBy(viewer) },
     data: {
       name: input.name,
       targetAmount: input.targetAmount.toFixed(2),
@@ -1902,8 +2106,10 @@ export async function updateGoal(
 }
 
 /** Deletes one goal of this owner; `false` means "already gone or not yours". */
-export async function deleteGoal(workspaceId: string, goalId: string): Promise<boolean> {
-  const { count } = await getPrisma().goal.deleteMany({ where: { id: goalId, workspaceId } });
+export async function deleteGoal(viewer: Viewer, goalId: string): Promise<boolean> {
+  const { count } = await getPrisma().goal.deleteMany({
+    where: { id: goalId, workspaceId: viewer.workspaceId, ...writableBy(viewer) },
+  });
 
   return count === 1;
 }
@@ -1943,12 +2149,16 @@ function toGoalContributionRecord(row: GoalContributionRow): GoalContributionRec
 
 /** One goal's contributions, most recent first, bounded by `take`. */
 export async function listGoalContributions(
-  workspaceId: string,
+  viewer: Viewer,
   goalId: string,
   options: { take?: number } = {},
 ): Promise<GoalContributionRecord[]> {
   const rows = await getPrisma().goalContribution.findMany({
-    where: { workspaceId, goalId },
+    where: {
+      workspaceId: viewer.workspaceId,
+      goalId,
+      goal: visibleTo(viewer),
+    },
     orderBy: [{ date: "desc" }, { createdAt: "desc" }],
     ...(options.take ? { take: options.take } : {}),
     select: GOAL_CONTRIBUTION_SELECT,
@@ -1965,11 +2175,11 @@ export async function listGoalContributions(
  * total — it only bounds what is displayed.
  */
 export async function listGoalContributionsForOwner(
-  workspaceId: string,
+  viewer: Viewer,
   options: { take: number },
 ): Promise<GoalContributionRecord[]> {
   const rows = await getPrisma().goalContribution.findMany({
-    where: { workspaceId },
+    where: { workspaceId: viewer.workspaceId, goal: visibleTo(viewer) },
     orderBy: [{ date: "desc" }, { createdAt: "desc" }],
     take: options.take,
     select: GOAL_CONTRIBUTION_SELECT,
@@ -1986,11 +2196,11 @@ export async function listGoalContributionsForOwner(
  * has no contribution — `null` downstream, never a zero.
  */
 export async function sumGoalContributions(
-  workspaceId: string,
+  viewer: Viewer,
 ): Promise<Map<string, { count: number; total: Decimal }>> {
   const rows = await getPrisma().goalContribution.groupBy({
     by: ["goalId"],
-    where: { workspaceId },
+    where: { workspaceId: viewer.workspaceId, goal: visibleTo(viewer) },
     _count: { _all: true },
     _sum: { amount: true },
   });
@@ -2008,6 +2218,8 @@ export async function sumGoalContributions(
 
 export async function createGoalContribution(input: {
   workspaceId: string;
+  /** Creator of the contribution; the household view attributes it to them (M8-03). */
+  userId: string;
   goalId: string;
   amount: Decimal;
   date: Date;
@@ -2016,6 +2228,7 @@ export async function createGoalContribution(input: {
   return getPrisma().goalContribution.create({
     data: {
       workspaceId: input.workspaceId,
+      userId: input.userId,
       goalId: input.goalId,
       amount: input.amount.toFixed(2),
       date: input.date,
@@ -2027,11 +2240,15 @@ export async function createGoalContribution(input: {
 
 /** Deletes one contribution; `false` means "already gone or not yours". */
 export async function deleteGoalContribution(
-  workspaceId: string,
+  viewer: Viewer,
   contributionId: string,
 ): Promise<boolean> {
   const { count } = await getPrisma().goalContribution.deleteMany({
-    where: { id: contributionId, workspaceId },
+    where: {
+      id: contributionId,
+      workspaceId: viewer.workspaceId,
+      goal: writableBy(viewer),
+    },
   });
 
   return count === 1;
@@ -2045,11 +2262,16 @@ export async function deleteGoalContribution(
  * unknown balance), two states the sum alone cannot distinguish.
  */
 export async function readAccountBalance(
-  workspaceId: string,
+  viewer: Viewer,
   accountId: string,
 ): Promise<{ transactionCount: number; balance: Decimal }> {
   const result = await getPrisma().transaction.aggregate({
-    where: { workspaceId, accountId },
+    where: {
+      workspaceId: viewer.workspaceId,
+      accountId,
+      ...visibleTo(viewer),
+      account: visibleTo(viewer),
+    },
     _count: { _all: true },
     _sum: { amount: true },
   });
@@ -2071,7 +2293,7 @@ export async function readAccountBalance(
  * with the balance so the management screen can say since when the account is silent.
  */
 export async function listAccountBalanceTotals(
-  workspaceId: string,
+  viewer: Viewer,
 ): Promise<
   {
     accountId: string;
@@ -2082,7 +2304,11 @@ export async function listAccountBalanceTotals(
 > {
   const rows = await getPrisma().transaction.groupBy({
     by: ["accountId"],
-    where: { workspaceId },
+    where: {
+      workspaceId: viewer.workspaceId,
+      ...visibleTo(viewer),
+      account: visibleTo(viewer),
+    },
     _count: { _all: true },
     _sum: { amount: true },
     _max: { operationDate: true },
@@ -2106,13 +2332,15 @@ export async function listAccountBalanceTotals(
  * aggregate stays exact whatever the history's size.
  */
 export async function sumTransactionsByAccount(
-  workspaceId: string,
+  viewer: Viewer,
   window: { before?: Date } = {},
 ): Promise<Map<string, { currency: Currency; transactionCount: number; balance: Decimal }>> {
   const rows = await getPrisma().transaction.groupBy({
     by: ["accountId", "currency"],
     where: {
-      workspaceId,
+      workspaceId: viewer.workspaceId,
+      ...visibleTo(viewer),
+      account: visibleTo(viewer),
       ...(window.before ? { operationDate: { lt: window.before } } : {}),
     },
     _count: { _all: true },
@@ -2139,13 +2367,15 @@ export async function sumTransactionsByAccount(
  * more refunds than expenses — reads as zero, because a cushion is not a credit.
  */
 export async function sumExpensesByAccount(
-  workspaceId: string,
+  viewer: Viewer,
   window: { from: Date; to: Date },
 ): Promise<Map<string, Decimal>> {
   const rows = await getPrisma().transaction.groupBy({
     by: ["accountId"],
     where: {
-      workspaceId,
+      workspaceId: viewer.workspaceId,
+      ...visibleTo(viewer),
+      account: visibleTo(viewer),
       type: "EXPENSE",
       operationDate: { gte: window.from, lt: window.to },
     },
@@ -2169,13 +2399,15 @@ export async function sumExpensesByAccount(
  * operations dated strictly earlier, the starting point of a simulated balance.
  */
 export async function sumTransactionsByCurrency(
-  workspaceId: string,
+  viewer: Viewer,
   window: { before?: Date } = {},
 ): Promise<Map<Currency, Decimal>> {
   const rows = await getPrisma().transaction.groupBy({
     by: ["currency"],
     where: {
-      workspaceId,
+      workspaceId: viewer.workspaceId,
+      ...visibleTo(viewer),
+      account: visibleTo(viewer),
       ...(window.before ? { operationDate: { lt: window.before } } : {}),
     },
     _sum: { amount: true },
@@ -2197,7 +2429,7 @@ export async function sumTransactionsByCurrency(
  * the import refuses to guess in that case rather than pretend the check ran.
  */
 export async function listImportCandidates(input: {
-  workspaceId: string;
+  viewer: Viewer;
   accountId: string;
   from: Date;
   to: Date;
@@ -2210,8 +2442,10 @@ export async function listImportCandidates(input: {
 > {
   const rows = await getPrisma().transaction.findMany({
     where: {
-      workspaceId: input.workspaceId,
+      workspaceId: input.viewer.workspaceId,
+      ...visibleTo(input.viewer),
       accountId: input.accountId,
+      account: visibleTo(input.viewer),
       operationDate: { gte: input.from, lt: input.to },
     },
     orderBy: [{ operationDate: "asc" }],
@@ -2239,15 +2473,19 @@ export async function listImportCandidates(input: {
  * the copy safe to replay and what silently keeps a row the owner already adjusted:
  * only genuinely missing envelopes are created, and the counters say how many.
  */
-export async function copyBudgets(input: {
-  workspaceId: string;
+export async function copyBudgets(viewer: Viewer, input: {
   from: { year: number; month: number };
   to: { year: number; month: number };
 }): Promise<{ created: number; skipped: number }> {
   const prisma = getPrisma();
   const source = await prisma.budget.findMany({
-    where: { workspaceId: input.workspaceId, year: input.from.year, month: input.from.month },
-    select: { categoryId: true, currency: true, amount: true },
+    where: {
+      workspaceId: viewer.workspaceId,
+      ...visibleTo(viewer),
+      year: input.from.year,
+      month: input.from.month,
+    },
+    select: { categoryId: true, currency: true, amount: true, scope: true },
   });
 
   if (source.length === 0) {
@@ -2256,7 +2494,9 @@ export async function copyBudgets(input: {
 
   const { count } = await prisma.budget.createMany({
     data: source.map((budget) => ({
-      workspaceId: input.workspaceId,
+      workspaceId: viewer.workspaceId,
+      userId: viewer.userId,
+      scope: budget.scope,
       categoryId: budget.categoryId,
       year: input.to.year,
       month: input.to.month,
@@ -2280,6 +2520,8 @@ export async function copyBudgets(input: {
 export async function createImportedTransactions(
   rows: readonly {
     workspaceId: string;
+    userId: string;
+    scope: RecordScope;
     accountId: string;
     categoryId: string | null;
     type: TransactionType;
@@ -2305,14 +2547,16 @@ export async function createImportedTransactions(
  * month that was never opened has no pending occurrences to project from.
  */
 export async function listPendingOccurrenceAmounts(
-  workspaceId: string,
+  viewer: Viewer,
   window: { from: Date; to: Date },
 ): Promise<{ accountId: string; type: ForecastType; amount: Decimal }[]> {
   const rows = await getPrisma().recurringOccurrence.findMany({
     where: {
-      workspaceId,
+      workspaceId: viewer.workspaceId,
       status: "PENDING",
       date: { gte: window.from, lt: window.to },
+      // A projection on an account the viewer cannot see would leak its existence.
+      recurring: { account: visibleTo(viewer) },
     },
     select: {
       recurring: { select: { accountId: true, type: true, amount: true } },

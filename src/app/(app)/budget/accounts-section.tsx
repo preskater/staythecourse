@@ -6,6 +6,7 @@ import { formatMoney, type Currency } from "@/lib/money";
 import { ACCOUNT_TYPE_LABELS } from "@/modules/budget/domain";
 import { projectAccountBalance } from "@/modules/budget/projection";
 import { sumPerCurrency } from "@/modules/budget/table-totals";
+import type { Viewer } from "@/modules/identity/scope";
 import {
   listAccountBalanceTotals,
   listAccountsForManagement,
@@ -27,10 +28,13 @@ import { CategoriesManager } from "./categories-manager";
  * (no account owns it until it is booked) and the card says that too.
  */
 export async function AccountsSection({
-  workspaceId,
+  viewer,
+  canManageCategories,
   monthKey,
 }: {
-  workspaceId: string;
+  viewer: Viewer;
+  /** Category rename/merge/delete is reserved to owner and admins (M8-02). */
+  canManageCategories: boolean;
   monthKey: string;
 }) {
   const { year, month } = parseMonthKey(monthKey);
@@ -38,10 +42,10 @@ export async function AccountsSection({
   const monthLabel = formatMonthLabel(year, month);
 
   const [accounts, balanceTotals, pendingOccurrences, categories] = await Promise.all([
-    listAccountsForManagement(workspaceId),
-    listAccountBalanceTotals(workspaceId),
-    listPendingOccurrenceAmounts(workspaceId, { from: range.start, to: range.end }),
-    listCategoryUsage(workspaceId),
+    listAccountsForManagement(viewer),
+    listAccountBalanceTotals(viewer),
+    listPendingOccurrenceAmounts(viewer, { from: range.start, to: range.end }),
+    listCategoryUsage(viewer),
   ]);
 
   const balanceByAccount = new Map(balanceTotals.map((total) => [total.accountId, total]));
@@ -129,6 +133,9 @@ export async function AccountsSection({
     lowBalanceThreshold: account.lowBalanceThreshold?.toFixed(2) ?? null,
     archived: account.archivedAt !== null,
     transactionCount: balanceByAccount.get(account.id)?.transactionCount ?? 0,
+    scope: account.scope,
+    canEdit: account.canEdit,
+    canChangeScope: account.canChangeScope,
   }));
 
   return (
@@ -321,7 +328,7 @@ export async function AccountsSection({
 
       <Card
         title="Catégories"
-        description="Renommer, fusionner ou supprimer. La fusion déplace opérations, séries et budgets vers la catégorie cible et indique combien de budgets en doublon ont été supprimés ; la suppression détache les opérations et les séries récurrentes (les montants restent) et supprime les budgets de la catégorie."
+        description="Renommer, fusionner ou supprimer. La fusion déplace opérations, séries et budgets vers la catégorie cible ; la suppression détache les opérations et les séries récurrentes (les montants restent) et supprime les budgets de la catégorie. Les compteurs ne portent que sur les lignes que vous pouvez voir ; l'opération s'applique à tout le foyer."
         actions={
           <Link
             href="/budget?tab=operations"
@@ -331,7 +338,15 @@ export async function AccountsSection({
           </Link>
         }
       >
-        <CategoriesManager categories={categories} />
+        {!canManageCategories ? (
+          <Notice tone="info">
+            Les catégories sont communes au foyer : seuls le propriétaire et les
+            administrateurs peuvent les renommer, fusionner ou supprimer. Vous pouvez en
+            créer à la saisie d&apos;une opération.
+          </Notice>
+        ) : (
+          <CategoriesManager categories={categories} />
+        )}
       </Card>
     </>
   );

@@ -20,6 +20,8 @@ import { SalarySection } from "./salary-section";
 import { SavingsThresholdCard } from "./savings-threshold-card";
 import { ExpenseSimulationModal } from "./expense-simulation-modal";
 import { listAccounts, listCategories } from "@/modules/budget/repository";
+import { canManageCategories } from "@/modules/identity/permissions";
+import { viewerOf } from "@/modules/identity/scope";
 import { DEFAULT_CURRENCY } from "@/lib/money";
 
 export const dynamic = "force-dynamic";
@@ -41,7 +43,7 @@ export default async function BudgetPage({
   const { year, month } = parseMonthKey(monthKey);
   const monthLabel = formatMonthLabel(year, month);
   const [accounts, categories] = await Promise.all([
-    listAccounts(user.workspace.id),
+    listAccounts(viewerOf(user)),
     listCategories(user.workspace.id),
   ]);
   const expenseCategories = categories.filter((category) => category.kind === "EXPENSE");
@@ -194,7 +196,7 @@ export default async function BudgetPage({
 
       {tab === "operations" ? (
         <OperationsSection
-          workspaceId={user.workspace.id}
+          viewer={viewerOf(user)}
           monthKey={monthKey}
           filters={filters}
           editId={editId}
@@ -208,7 +210,7 @@ export default async function BudgetPage({
 
       {tab === "analysis" ? (
         <AnalysisSection
-          workspaceId={user.workspace.id}
+          viewer={viewerOf(user)}
           monthKey={monthKey}
           filters={filters}
           breakdownKind={breakdownKind}
@@ -217,7 +219,7 @@ export default async function BudgetPage({
 
       {tab === "budgets" ? (
         <BudgetsSection
-          workspaceId={user.workspace.id}
+          viewer={viewerOf(user)}
           monthKey={monthKey}
           editBudgetId={editBudgetId}
           newBudgetCategory={newBudgetCategory}
@@ -225,11 +227,11 @@ export default async function BudgetPage({
         />
       ) : null}
 
-      {tab === "report" ? <ReportSection workspaceId={user.workspace.id} monthKey={monthKey} /> : null}
+      {tab === "report" ? <ReportSection viewer={viewerOf(user)} monthKey={monthKey} /> : null}
 
       {tab === "forecast" ? (
         <ForecastSection
-          workspaceId={user.workspace.id}
+          viewer={viewerOf(user)}
           monthKey={monthKey}
           editRecurringId={editRecurringId}
         />
@@ -237,15 +239,15 @@ export default async function BudgetPage({
 
       {tab === "goals" ? (
         <>
-          <SavingsThresholdCard workspaceId={user.workspace.id} />
-          <GoalsSection workspaceId={user.workspace.id} editGoalId={editGoalId} />
+          <SavingsThresholdCard viewer={viewerOf(user)} />
+          <GoalsSection viewer={viewerOf(user)} editGoalId={editGoalId} />
         </>
       ) : null}
 
-      {tab === "salary" ? <SalarySection workspaceId={user.workspace.id} monthKey={monthKey} /> : null}
+      {tab === "salary" ? <SalarySection viewer={viewerOf(user)} monthKey={monthKey} /> : null}
 
       {tab === "accounts" ? (
-        <AccountsSection workspaceId={user.workspace.id} monthKey={monthKey} />
+        <AccountsSection viewer={viewerOf(user)} canManageCategories={canManageCategories(user.workspace.role)} monthKey={monthKey} />
       ) : null}
     </>
   );

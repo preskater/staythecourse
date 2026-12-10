@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 import { getPrisma } from "@/lib/db";
 import { assertCurrency, type Currency } from "@/lib/money";
+import { visibleTo, type Viewer } from "@/modules/identity/scope";
 import {
   computePropertyTotals,
   selectCashflowTotalsCurrency,
@@ -195,19 +196,33 @@ function toPropertySummary(
 }
 
 /**
+ * Cashflows a member may see: an amount-only entry belongs to the property (shared), a
+ * linked transaction follows the transaction's own scope (M8-02).
+ */
+function cashflowVisibleTo(viewer: Viewer) {
+  return {
+    OR: [
+      { transactionId: null },
+      { transaction: visibleTo(viewer) },
+    ],
+  };
+}
+
+/**
  * Every property of the workspace, by name, with its totals.
  *
  * The export may pass a `purchaseDate` window. A property without an acquisition date
  * is left out of a windowed read — it cannot be said to belong to the period, and
- * guessing would put a row in a file the owner did not ask for.
+ * guessing would put a row in a file the owner did not ask for. Cashflows linked to a
+ * transaction the viewer cannot see are excluded, so the totals match what they may read.
  */
 export async function listProperties(
-  workspaceId: string,
+  viewer: Viewer,
   options: { from?: Date; to?: Date; take?: number } = {},
 ): Promise<PropertySummary[]> {
   const rows = await getPrisma().property.findMany({
     where: {
-      workspaceId,
+      workspaceId: viewer.workspaceId,
       ...(options.from || options.to
         ? {
             purchaseDate: {
@@ -219,7 +234,10 @@ export async function listProperties(
     },
     orderBy: { name: "asc" },
     ...(options.take ? { take: options.take } : {}),
-    select: { ...PROPERTY_SELECT, cashflows: { select: CASHFLOW_SELECT } },
+    select: {
+      ...PROPERTY_SELECT,
+      cashflows: { where: cashflowVisibleTo(viewer), select: CASHFLOW_SELECT },
+    },
   });
 
   return rows.map((row) =>
@@ -247,14 +265,15 @@ export type PropertyDetail = PropertySummary & {
 
 /** Owner-scoped detail lookup: an identifier from a URL is never trusted. */
 export async function getPropertyDetail(
-  workspaceId: string,
+  viewer: Viewer,
   propertyId: string,
 ): Promise<PropertyDetail | null> {
   const row = await getPrisma().property.findFirst({
-    where: { id: propertyId, workspaceId },
+    where: { id: propertyId, workspaceId: viewer.workspaceId },
     select: {
       ...PROPERTY_SELECT,
       cashflows: {
+        where: cashflowVisibleTo(viewer),
         select: CASHFLOW_SELECT,
         orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
       },
@@ -324,11 +343,15 @@ export async function countProperties(workspaceId: string): Promise<number> {
  * is refused instead, and the caller can name the property to fix.
  */
 export async function findCashflowLinkedToTransaction(
-  workspaceId: string,
+  viewer: Viewer,
   transactionId: string,
 ): Promise<{ id: string; propertyName: string } | null> {
   const row = await getPrisma().propertyCashflow.findFirst({
-    where: { transactionId, property: { workspaceId } },
+    where: {
+      transactionId,
+      property: { workspaceId: viewer.workspaceId },
+      transaction: visibleTo(viewer),
+    },
     select: { id: true, property: { select: { name: true } } },
   });
 
@@ -545,14 +568,15 @@ export async function createCashflow(input: {
  * `null` when neither exists: the rule then reports "unknown", never zero.
  */
 export async function listDueCashflows(
-  workspaceId: string,
+  viewer: Viewer,
   options: { until?: Date } = {},
 ): Promise<DueCashflow[]> {
   const until = options.until ?? new Date();
 
   const rows = await getPrisma().propertyCashflow.findMany({
     where: {
-      property: { workspaceId },
+      property: { workspaceId: viewer.workspaceId },
+      ...cashflowVisibleTo(viewer),
       settledAt: null,
       dueDate: { not: null, lte: until },
     },

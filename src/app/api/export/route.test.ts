@@ -116,7 +116,7 @@ describe("GET /api/export", () => {
 
     expect(response.status).toBe(200);
     expect(listTransactionsMock).toHaveBeenCalledWith(
-      OWNER.workspace.id,
+      { workspaceId: OWNER.workspace.id, userId: OWNER.id },
       expect.objectContaining({
         from: new Date(Date.UTC(2026, 8, 1)),
         to: new Date(Date.UTC(2026, 9, 1)),

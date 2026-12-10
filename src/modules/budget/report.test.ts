@@ -20,6 +20,9 @@ function budget(
     year: 2026,
     month: 10,
     currency: "EUR",
+    scope: overrides.scope ?? "PRIVATE",
+    canEdit: overrides.canEdit ?? true,
+    canChangeScope: overrides.canChangeScope ?? true,
     ...overrides,
   };
 }
@@ -44,6 +47,9 @@ function transaction(
     transferGroupId: null,
     reconciledAt: null,
     createdAt: new Date("2026-10-05T00:00:00.000Z"),
+    scope: overrides.scope ?? "PRIVATE",
+    canEdit: overrides.canEdit ?? true,
+    canChangeScope: overrides.canChangeScope ?? true,
     ...overrides,
   };
 }

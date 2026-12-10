@@ -34,6 +34,9 @@ describe("invariant: DTO serialisation", () => {
     transferGroupId: null,
     reconciledAt: DAY,
     createdAt: DAY,
+    scope: "PRIVATE",
+    canEdit: true,
+    canChangeScope: true,
   };
 
   const dtos = {
@@ -47,6 +50,9 @@ describe("invariant: DTO serialisation", () => {
       month: 3,
       currency: "EUR",
       amount: new Decimal("400"),
+      scope: "PRIVATE",
+      canEdit: true,
+      canChangeScope: true,
     }),
     goal: toGoalFormInitialValues({
       id: "goal-fixture",
@@ -58,6 +64,9 @@ describe("invariant: DTO serialisation", () => {
       currentAmount: new Decimal("0.10"),
       accountId: null,
       accountName: null,
+      scope: "PRIVATE",
+      canEdit: true,
+      canChangeScope: true,
     }),
     recurring: toRecurringEntryFormInitialValues({
       id: "recurring-fixture",

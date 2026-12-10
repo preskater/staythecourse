@@ -10,6 +10,7 @@ import {
 } from "@/lib/actions";
 import { requireModule } from "@/lib/auth/guard";
 import { hasModule } from "@/modules/catalog/catalog";
+import { viewerOf } from "@/modules/identity/scope";
 import { recordIdInput } from "@/lib/validation";
 import { DEFAULT_CURRENCY, formatMoney } from "@/lib/money";
 import {
@@ -195,7 +196,7 @@ export async function sellPropertyAction(values: unknown): Promise<ActionResult>
 
   const input = parsed.data;
 
-  const detail = await getPropertyDetail(user.workspace.id, input.id);
+  const detail = await getPropertyDetail(viewerOf(user), input.id);
   if (!detail) {
     return rejectedResult("id", "Bien introuvable : il a peut-être déjà été supprimé.");
   }
@@ -298,7 +299,7 @@ export async function createCashflowAction(values: unknown): Promise<ActionResul
       return rejectedResult("transactionId", "Transaction introuvable.");
     }
 
-    const transaction = await findTransactionRef(user.workspace.id, input.transactionId);
+    const transaction = await findTransactionRef(viewerOf(user), input.transactionId);
     if (!transaction) {
       return rejectedResult("transactionId", "Transaction introuvable.");
     }

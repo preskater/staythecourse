@@ -2,6 +2,8 @@ import Decimal from "decimal.js";
 import { z } from "zod";
 import { toDateOnlyString } from "@/lib/dates";
 import { toDecimalString, type Currency } from "@/lib/money";
+import type { RecordScope } from "@/modules/identity/scope";
+import { RECORD_SCOPES } from "@/modules/identity/scope";
 import {
   amount,
   currencyCode,
@@ -60,6 +62,10 @@ export type GoalRecord = {
   currentAmount: Decimal | null;
   accountId: string | null;
   accountName: string | null;
+  /** Who may read and edit this row (M8-02). */
+  scope: RecordScope;
+  canEdit: boolean;
+  canChangeScope: boolean;
 };
 
 /** One dated amount set aside (or repaid) for a goal. */
@@ -290,6 +296,8 @@ const goalBaseSchema = z.object({
   status: z.enum(GOAL_STATUSES),
   currentAmount: optionalAmount,
   accountId: optionalId,
+  /** New rows are private unless the creator deliberately shares them. */
+  scope: z.enum(RECORD_SCOPES).default("PRIVATE"),
 });
 
 /** One source of truth at most: a manual amount, or a linked account. */
@@ -324,7 +332,11 @@ export type ValidatedGoalInput = z.output<typeof goalInputSchema>;
 
 /** The creation fields plus the identifier of the row being edited. */
 export const goalUpdateSchema = goalBaseSchema
-  .extend({ id: z.string().trim().min(1, "Identifiant manquant.") })
+  .extend({
+    id: z.string().trim().min(1, "Identifiant manquant."),
+    /** Absent means "unchanged"; only the creator may actually move the scope. */
+    scope: z.enum(RECORD_SCOPES).optional(),
+  })
   .refine(exclusiveCurrentSource, EXCLUSIVE_SOURCE)
   .refine(nonNegativeCurrentAmount, NON_NEGATIVE_AMOUNT);
 
@@ -346,6 +358,10 @@ export type GoalFormInitialValues = {
   currentAmount: string;
   /** Empty string when the goal is not linked to an account. */
   accountId: string;
+  /** Who may read and edit the row; the form disables its controls when it may not. */
+  scope: RecordScope;
+  canEdit: boolean;
+  canChangeScope: boolean;
 };
 
 export function toGoalFormInitialValues(record: GoalRecord): GoalFormInitialValues {
@@ -358,6 +374,9 @@ export function toGoalFormInitialValues(record: GoalRecord): GoalFormInitialValu
     status: record.status,
     currentAmount: record.currentAmount === null ? "" : toDecimalString(record.currentAmount),
     accountId: record.accountId ?? "",
+    scope: record.scope,
+    canEdit: record.canEdit,
+    canChangeScope: record.canChangeScope,
   };
 }
 

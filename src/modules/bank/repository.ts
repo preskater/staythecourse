@@ -4,6 +4,7 @@ import { getServerEnv } from "@/lib/env";
 import { parseDateOnly, toDateOnlyString } from "@/lib/dates";
 import type { AccountType } from "@/modules/budget/domain";
 import { IMPORT_SCAN_LIMIT } from "@/modules/budget/import";
+import type { RecordScope } from "@/modules/identity/scope";
 import {
   BANK_MAX_UPDATES_PER_DAY,
   BANK_SCHEDULED_CONNECTION_LIMIT,
@@ -515,6 +516,9 @@ export type BankSyncLink = {
   accountName: string;
   accountCurrency: string;
   accountArchivedAt: Date | null;
+  /** Owner and scope of the mapped account: an imported row mirrors them (M8-02). */
+  accountUserId: string | null;
+  accountScope: RecordScope;
 };
 
 export type ExistingImportedTransaction = {
@@ -532,6 +536,8 @@ export type DuplicateCandidate = {
 
 export type ImportedTransactionInput = {
   workspaceId: string;
+  userId: string | null;
+  scope: RecordScope;
   accountId: string;
   type: "INCOME" | "EXPENSE";
   label: string;
@@ -553,7 +559,7 @@ export async function listBankLinksForSync(
       maskedIban: true,
       currency: true,
       account: {
-        select: { name: true, currency: true, archivedAt: true },
+        select: { name: true, currency: true, archivedAt: true, userId: true, scope: true },
       },
     },
   });
@@ -567,6 +573,8 @@ export async function listBankLinksForSync(
     accountName: row.account.name,
     accountCurrency: row.account.currency,
     accountArchivedAt: row.account.archivedAt,
+    accountUserId: row.account.userId,
+    accountScope: row.account.scope,
   }));
 }
 

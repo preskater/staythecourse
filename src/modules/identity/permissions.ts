@@ -46,6 +46,16 @@ export function hasPermission(role: WorkspaceRole, permission: Permission): bool
 }
 
 /**
+ * Categories are a workspace-wide vocabulary: renaming, merging, changing the kind of or
+ * deleting one rewrites every member's budgets and transactions, private rows included.
+ * Creating and using a category stays part of the ordinary `write` permission; changing
+ * the shared vocabulary is reserved to the roles that administer the workspace (M8-02).
+ */
+export function canManageCategories(role: WorkspaceRole): boolean {
+  return role === "OWNER" || role === "ADMIN";
+}
+
+/**
  * Roles a given role may act on when managing memberships.
  *
  * `OWNER` is deliberately absent from every list: ownership is not demoted or removed

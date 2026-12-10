@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { notFound } from "next/navigation";
 import {
   invalidResult,
   isUniqueConstraintError,
@@ -13,6 +14,8 @@ import { formatMonthLabel, monthRange, parseMonthKey, shiftMonthKey } from "@/li
 import type { Currency } from "@/lib/money";
 import { recordIdInput } from "@/lib/validation";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
+import { canManageCategories } from "@/modules/identity/permissions";
+import { viewerOf, type Viewer } from "@/modules/identity/scope";
 import {
   accountArchiveSchema,
   accountInputSchema,
@@ -112,6 +115,8 @@ export async function createAccountAction(values: unknown): Promise<ActionResult
   try {
     await createAccount({
       workspaceId: user.workspace.id,
+      userId: user.id,
+      scope: parsed.data.scope,
       name: parsed.data.name,
       type: parsed.data.type,
       currency: parsed.data.currency,
@@ -157,7 +162,7 @@ export async function createTransactionAction(values: unknown): Promise<ActionRe
 
   const input = parsed.data;
 
-  const resolved = await resolveTransactionInput(user.workspace.id, input);
+  const resolved = await resolveTransactionInput(viewerOf(user), input);
   if (!resolved.ok) {
     return resolved.result;
   }
@@ -166,6 +171,8 @@ export async function createTransactionAction(values: unknown): Promise<ActionRe
   try {
     const created = await createTransaction({
       workspaceId: user.workspace.id,
+      userId: user.id,
+      scope: input.scope,
       accountId: resolved.account.id,
       categoryId: input.categoryId,
       type: input.type,
@@ -218,7 +225,7 @@ export async function simulateExpenseAction(
 
   try {
     const outcome = await runExpenseSimulation({
-      workspaceId: user.workspace.id,
+      viewer: viewerOf(user),
       values: parsed.data,
     });
 
@@ -256,7 +263,7 @@ export async function updateTransactionAction(values: unknown): Promise<ActionRe
 
   const input = parsed.data;
 
-  const resolved = await resolveTransactionInput(user.workspace.id, input);
+  const resolved = await resolveTransactionInput(viewerOf(user), input);
   if (!resolved.ok) {
     return resolved.result;
   }
@@ -264,7 +271,7 @@ export async function updateTransactionAction(values: unknown): Promise<ActionRe
   try {
     // A leg of a linked transfer is one half of a movement: correcting it alone would
     // let the two halves diverge. The action refuses and names the way out.
-    const existing = await findTransaction(user.workspace.id, input.id);
+    const existing = await findTransaction(viewerOf(user), input.id);
     if (!existing) {
       return rejectedResult(
         "id",
@@ -277,7 +284,7 @@ export async function updateTransactionAction(values: unknown): Promise<ActionRe
       return rejectedResult("id", grouped);
     }
 
-    const updated = await updateTransaction(user.workspace.id, input.id, {
+    const updated = await updateTransaction(viewerOf(user), input.id, {
       accountId: resolved.account.id,
       categoryId: input.categoryId,
       type: input.type,
@@ -286,6 +293,7 @@ export async function updateTransactionAction(values: unknown): Promise<ActionRe
       currency: resolved.account.currency,
       operationDate: input.operationDate,
       notes: input.notes,
+      scope: input.scope,
     });
 
     if (!updated) {
@@ -330,7 +338,7 @@ export async function deleteTransactionAction(values: unknown): Promise<ActionRe
     return invalidResult(parsed.error);
   }
 
-  const link = await findCashflowLinkedToTransaction(user.workspace.id, parsed.data.id);
+  const link = await findCashflowLinkedToTransaction(viewerOf(user), parsed.data.id);
   if (link) {
     return rejectedResult(
       "id",
@@ -341,7 +349,7 @@ export async function deleteTransactionAction(values: unknown): Promise<ActionRe
   let grouped = false;
 
   try {
-    const outcome = await deleteTransaction(user.workspace.id, parsed.data.id);
+    const outcome = await deleteTransaction(viewerOf(user), parsed.data.id);
     if (!outcome.deleted) {
       return rejectedResult("id", "Opération introuvable : elle a peut-être déjà été supprimée.");
     }
@@ -383,16 +391,16 @@ export async function deleteTransactionAction(values: unknown): Promise<ActionRe
  * ordinary duplicate arrives as a readable field error without a database exception.
  */
 async function resolveBudgetInput(
-  workspaceId: string,
-  input: ValidatedBudgetInput,
+  viewer: Viewer,
+  input: Omit<ValidatedBudgetInput, "scope"> & { scope?: ValidatedBudgetInput["scope"] },
   options: { excludeBudgetId?: string } = {},
 ): Promise<{ ok: true; category: CategorySummary } | { ok: false; result: ActionResult }> {
-  const category = await findCategory(workspaceId, input.categoryId);
+  const category = await findCategory(viewer.workspaceId, input.categoryId);
   if (!category) {
     return { ok: false, result: rejectedResult("categoryId", "Catégorie introuvable.") };
   }
 
-  const duplicate = await findBudgetByPeriod(workspaceId, {
+  const duplicate = await findBudgetByPeriod(viewer, {
     categoryId: category.id,
     year: input.month.year,
     month: input.month.month,
@@ -416,7 +424,7 @@ export async function createBudgetAction(values: unknown): Promise<ActionResult>
 
   const input = parsed.data;
 
-  const resolved = await resolveBudgetInput(user.workspace.id, input);
+  const resolved = await resolveBudgetInput(viewerOf(user), input);
   if (!resolved.ok) {
     return resolved.result;
   }
@@ -424,6 +432,8 @@ export async function createBudgetAction(values: unknown): Promise<ActionResult>
   try {
     await createBudget({
       workspaceId: user.workspace.id,
+      userId: user.id,
+      scope: input.scope,
       categoryId: resolved.category.id,
       year: input.month.year,
       month: input.month.month,
@@ -453,18 +463,19 @@ export async function updateBudgetAction(values: unknown): Promise<ActionResult>
 
   const input = parsed.data;
 
-  const resolved = await resolveBudgetInput(user.workspace.id, input, { excludeBudgetId: input.id });
+  const resolved = await resolveBudgetInput(viewerOf(user), input, { excludeBudgetId: input.id });
   if (!resolved.ok) {
     return resolved.result;
   }
 
   try {
-    const updated = await updateBudget(user.workspace.id, input.id, {
+    const updated = await updateBudget(viewerOf(user), input.id, {
       categoryId: resolved.category.id,
       year: input.month.year,
       month: input.month.month,
       currency: input.currency,
       amount: input.amount,
+      scope: input.scope,
     });
 
     if (!updated) {
@@ -495,7 +506,7 @@ export async function deleteBudgetAction(values: unknown): Promise<ActionResult>
   }
 
   try {
-    const deleted = await deleteBudget(user.workspace.id, parsed.data.id);
+    const deleted = await deleteBudget(viewerOf(user), parsed.data.id);
     if (!deleted) {
       return rejectedResult("id", "Budget introuvable : il a peut-être déjà été supprimé.");
     }
@@ -693,7 +704,7 @@ export async function bookSalaryAction(values: unknown): Promise<ActionResult> {
   try {
     const [setting, account, rates] = await Promise.all([
       findSalarySetting(user.workspace.id),
-      findAccount(user.workspace.id, accountId),
+      findAccount(viewerOf(user), accountId),
       listSalaryRates(user.workspace.id),
     ]);
 
@@ -722,7 +733,7 @@ export async function bookSalaryAction(values: unknown): Promise<ActionResult> {
     salaryCurrency = account.currency;
 
     const reference = salaryBookingRef(month.year, month.month);
-    const existing = await findTransactionByExternalRef(user.workspace.id, reference);
+    const existing = await findTransactionByExternalRef(viewerOf(user), reference);
     if (existing) {
       return rejectedResult("accountId", DUPLICATE_SALARY_BOOKING_MESSAGE);
     }
@@ -746,6 +757,8 @@ export async function bookSalaryAction(values: unknown): Promise<ActionResult> {
 
     const created = await createTransaction({
       workspaceId: user.workspace.id,
+      userId: user.id,
+      scope: "PRIVATE",
       accountId: account.id,
       categoryId: category.id,
       type: "INCOME",
@@ -806,26 +819,27 @@ export async function updateAccountAction(values: unknown): Promise<ActionResult
   const input = parsed.data;
 
   try {
-    const account = await findManagedAccount(user.workspace.id, input.id);
+    const account = await findManagedAccount(viewerOf(user), input.id);
     if (!account) {
       return rejectedResult("id", "Compte introuvable : il a peut-être été supprimé entre-temps.");
     }
 
     if (input.currency !== account.currency) {
-      const transactionCount = await countAccountTransactions(user.workspace.id, account.id);
+      const transactionCount = await countAccountTransactions(viewerOf(user), account.id);
       if (transactionCount > 0) {
         return rejectedResult(
           "currency",
-          `Ce compte porte ${transactionCount} opération${transactionCount > 1 ? "s" : ""} en ${account.currency} : sa devise ne peut plus changer, aucune conversion n'est faite.`,
+          `Ce compte porte des opérations en ${account.currency} : sa devise ne peut plus changer, aucune conversion n'est faite.`,
         );
       }
     }
 
-    const updated = await updateAccount(user.workspace.id, input.id, {
+    const updated = await updateAccount(viewerOf(user), input.id, {
       name: input.name,
       type: input.type,
       currency: input.currency,
       lowBalanceThreshold: input.lowBalanceThreshold,
+      scope: input.scope,
     });
 
     if (!updated) {
@@ -859,7 +873,7 @@ export async function setAccountArchivedAction(values: unknown): Promise<ActionR
   }
 
   try {
-    const updated = await setAccountArchived(user.workspace.id, parsed.data.id, parsed.data.archived);
+    const updated = await setAccountArchived(viewerOf(user), parsed.data.id, parsed.data.archived);
     if (!updated) {
       return rejectedResult("id", "Compte introuvable : il a peut-être été supprimé entre-temps.");
     }
@@ -887,6 +901,12 @@ export async function setAccountArchivedAction(values: unknown): Promise<ActionR
 export async function updateCategoryAction(values: unknown): Promise<ActionResult> {
   const user = await requireModule("budget", "write");
 
+  // Categories are the household's shared vocabulary: changing one rewrites every
+  // member's rows, private ones included (M8-02).
+  if (!canManageCategories(user.workspace.role)) {
+    notFound();
+  }
+
   const parsed = categoryUpdateSchema.safeParse(values);
   if (!parsed.success) {
     return invalidResult(parsed.error);
@@ -907,7 +927,7 @@ export async function updateCategoryAction(values: unknown): Promise<ActionResul
       if (total > 0) {
         return rejectedResult(
           "kind",
-          `Cette catégorie est utilisée (${references.transactions} opération${references.transactions > 1 ? "s" : ""}, ${references.budgets} budget${references.budgets > 1 ? "s" : ""}, ${references.recurring} série${references.recurring > 1 ? "s" : ""}) : son type ne peut pas changer sans déplacer son histoire du mauvais côté. Fusionnez-la plutôt vers une catégorie du bon type.`,
+          "Cette catégorie est utilisée par des opérations, des budgets ou des séries : son type ne peut pas changer sans déplacer son histoire du mauvais côté. Fusionnez-la plutôt vers une catégorie du bon type.",
         );
       }
     }
@@ -944,6 +964,10 @@ export async function updateCategoryAction(values: unknown): Promise<ActionResul
 export async function mergeCategoriesAction(values: unknown): Promise<ActionResult> {
   const user = await requireModule("budget", "write");
 
+  if (!canManageCategories(user.workspace.role)) {
+    notFound();
+  }
+
   const parsed = categoryMergeSchema.safeParse(values);
   if (!parsed.success) {
     return invalidResult(parsed.error);
@@ -979,29 +1003,15 @@ export async function mergeCategoriesAction(values: unknown): Promise<ActionResu
       return rejectedResult("sourceId", "Catégorie source introuvable : elle a peut-être déjà été fusionnée entre-temps.");
     }
 
-    const parts: string[] = [];
-    if (summary.movedTransactions > 0) {
-      parts.push(`${summary.movedTransactions} opération${summary.movedTransactions > 1 ? "s" : ""}`);
-    }
-    if (summary.movedRecurring > 0) {
-      parts.push(`${summary.movedRecurring} série${summary.movedRecurring > 1 ? "s" : ""} récurrente${summary.movedRecurring > 1 ? "s" : ""}`);
-    }
-    if (summary.movedBudgets > 0) {
-      parts.push(`${summary.movedBudgets} budget${summary.movedBudgets > 1 ? "s" : ""}`);
-    }
-    if (summary.droppedBudgets > 0) {
-      parts.push(
-        `${summary.droppedBudgets} budget${summary.droppedBudgets > 1 ? "s" : ""} en doublon supprimé${summary.droppedBudgets > 1 ? "s" : ""} (« ${target.name} » couvrait déjà ces mois)`,
-      );
-    }
-
+    // No per-entity counters in the answer: the merge reaches rows another member keeps
+    // private, and the issue forbids even disclosing their counts (M8-02).
     revalidatePath("/budget");
     return {
       status: "ok",
       message:
-        parts.length === 0
+        summary.movedTransactions + summary.movedRecurring + summary.movedBudgets + summary.droppedBudgets === 0
           ? `« ${source.name} » fusionnée dans « ${target.name} » : rien d'autre à déplacer.`
-          : `« ${source.name} » fusionnée dans « ${target.name} » : ${parts.join(", ")}.`,
+          : `« ${source.name} » fusionnée dans « ${target.name} » : opérations, séries et budgets associés ont été déplacés.`,
     };
   } catch (error) {
     return unexpectedResult("mergeCategories", error);
@@ -1015,6 +1025,10 @@ export async function mergeCategoriesAction(values: unknown): Promise<ActionResu
  */
 export async function deleteCategoryAction(values: unknown): Promise<ActionResult> {
   const user = await requireModule("budget", "write");
+
+  if (!canManageCategories(user.workspace.role)) {
+    notFound();
+  }
 
   const parsed = recordIdInput.safeParse(values);
   if (!parsed.success) {
@@ -1058,8 +1072,8 @@ export async function createTransferAction(values: unknown): Promise<ActionResul
   let currency: Currency;
   try {
     const [from, to] = await Promise.all([
-      findAccount(user.workspace.id, input.fromAccountId),
-      findAccount(user.workspace.id, input.toAccountId),
+      findAccount(viewerOf(user), input.fromAccountId),
+      findAccount(viewerOf(user), input.toAccountId),
     ]);
 
     if (!from) {
@@ -1083,6 +1097,8 @@ export async function createTransferAction(values: unknown): Promise<ActionResul
     currency = from.currency;
     transfer = await createTransferGroup({
       workspaceId: user.workspace.id,
+      userId: user.id,
+      scope: "PRIVATE",
       fromAccountId: from.id,
       toAccountId: to.id,
       currency,
@@ -1131,8 +1147,7 @@ export async function setTransactionReconciledAction(values: unknown): Promise<A
   }
 
   try {
-    const updated = await setTransactionReconciled({
-      workspaceId: user.workspace.id,
+    const updated = await setTransactionReconciled(viewerOf(user), {
       transactionId: parsed.data.id,
       reconciled: parsed.data.reconciled,
     });
@@ -1179,8 +1194,7 @@ export async function copyBudgetsAction(values: unknown): Promise<ActionResult> 
     const previousKey = shiftMonthKey(budgetMonthKey(target.year, target.month), -1);
     const { year: previousYear, month: previousMonth } = parseMonthKey(previousKey);
 
-    const { created, skipped } = await copyBudgets({
-      workspaceId: user.workspace.id,
+    const { created, skipped } = await copyBudgets(viewerOf(user), {
       from: { year: previousYear, month: previousMonth },
       to: target,
     });
