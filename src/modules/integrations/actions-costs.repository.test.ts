@@ -166,6 +166,7 @@ describe("listCiMinuteRates", () => {
 
 describe("saveDerivedCiCosts", () => {
   const derived = (importKey: string, actuality: "derived" | "estimated" = "derived") => ({
+    provider: "GITLAB",
     repository: "acme/api",
     projectId: "project-1",
     currency: "USD",

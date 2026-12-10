@@ -1545,6 +1545,35 @@ it. Map writes and deletes are audited (`time_person.mapping_write` and
 `time_person.mapping_delete`). Toggl, Clockify and Harvest are not implemented; they
 will call the same `TimeEntryInput` contract.
 
+### Engineering cost dashboard (M14-07)
+
+`/engineering` (module `development`, second navigation entry) shows one calendar
+month, per currency, never converted. Every figure carries a state and the page
+repeats the formulas.
+
+Ledger classification counts each entry once, in this priority order: CI/CD
+(`importKey` starts `ci-usage:` or tag `ci`), AI (`sourceProvider` is a known AI
+provider or tag `ai`), cloud (tag `cloud`), SaaS (tag `saas`), then unclassified. The
+category totals reconcile with the ledger total per currency; a truncated read makes
+the reconciliation partial.
+
+- **Labour**: minutes of `TimeEntry` × the monthly `InternalCostRate` ÷ 60. Without a
+  rate for the month, the minutes stay visible and the amount is unknown. The query is
+  never made without `read-internal-rates`; the page then shows “masqué”.
+- **AI / CI/CD / cloud / SaaS / unclassified**: sums of the classified ledger entries.
+- **Failed/rerun waste**: union of failed/cancelled jobs and jobs with `runAttempt > 1`;
+  billable minutes × configured runner factor × rate. No rate leaves the job counted
+  but its amount unknown.
+- **Rework**: distinct `(kind, url)` REVERT/DEFECT/ROLLBACK signals in the month, plus
+  the cost of each linked run once. The `agents` module must be active.
+- **Cost per accepted task**: linked costs of accepted agent runs ÷ accepted-run count,
+  per currency.
+- **Cost per deployment**: CI/CD ledger cost of the month ÷ deployments in the month,
+  per currency.
+
+No per-developer ranking or productivity scoring exists. The month selector defaults
+to the current UTC month; entries count by `periodStart`, like the AI cost overview.
+
 ### GitLab delivery, CI and time (M14-03)
 
 GitLab reads are authorised per connection with the owner and recorded in
@@ -1574,6 +1603,21 @@ the provider user id, minutes and spent date are kept for M14-06's canonical mod
 
 A refused repository is recorded as unavailable and makes the run partial; a quota or
 a revoked token stops the run.
+### Agent run links (M13-04)
+
+An agent run is linked to pull/merge requests through `AgentRunPullRequest`, and to
+reverts, defects and rollbacks through `AgentRunSignal` (URL only). Ingestion matches
+a run's `deliveryLinks` to pull requests stored in the same workspace; a URL with no
+stored target stays a raw delivery link. There is no UI yet.
+
+These rows record an **association, never causality**: no field says a run caused a
+defect or a revert, and the interface must phrase links as "associated with"
+("associé à"), never "caused by". Review cycles are not stored: they are derived from
+the linked pull request's reviews (M13-05), which a re-sync replaces.
+
+Deletion: a pull request link cascades when delivery retention prunes the pull request
+(M14-02), while its raw URL remains in `deliveryLinks`. Signal URLs persist with the
+run because no stored entity exists (or survives) for them.
 
 ## Architecture invariants (UX-04)
 
