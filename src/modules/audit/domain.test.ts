@@ -137,6 +137,7 @@ describe("AUDIT_ACTIONS", () => {
       "rate.write",
       "rate.billing_write",
       "rate.internal_write",
+      "ci_rate.write",
       "alert_rules.save",
       "ai_budget.create",
       "ai_budget.delete",

@@ -426,6 +426,7 @@ model Workspace {
   providerInvoices        ProviderInvoice[]
   copilotSeatSnapshots    CopilotSeatSnapshot[]
   copilotUsageDays        CopilotUsageDay[]
+  ciMinuteRates           CiMinuteRate[]
 }
 
 /// Activation of one catalog module (`src/modules/catalog`) in one workspace. The key is
@@ -1440,6 +1441,10 @@ model IntegrationConnection {
   milestones   MilestoneSnapshot[]
   cacheEntries ProviderCacheEntry[]
   ciRuns       CiRunSnapshot[]
+  ciJobs       CiJobSnapshot[]
+  actionsBilling ActionsBillingSnapshot[]
+  actionsUsage   ActionsUsageSnapshot[]
+  ciMinuteRates  CiMinuteRate[]
   syncRuns     SyncRun[]
   pullRequests PullRequestSnapshot[]
   releases     ReleaseSnapshot[]
@@ -1604,6 +1609,10 @@ model CiRunSnapshot {
   /// "success", "failure", "cancelled"...; `null` while the run is not completed.
   conclusion   String?
   url          String
+  /// Which attempt of the run this is (M14-04); 1 for a first attempt.
+  runAttempt   Int                 @default(1)
+  /// Provider event that started the run (`push`, `pull_request`...); `null` unknown.
+  event        String?
   /// Instant the run started at the provider.
   startedAt    DateTime            @db.Timestamptz(3)
   /// Instant of the provider's last update; the end of a completed run.
@@ -1613,9 +1622,121 @@ model CiRunSnapshot {
   updatedAt    DateTime            @updatedAt @db.Timestamptz(3)
 
   connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  jobs       CiJobSnapshot[]
 
   @@unique([connectionId, externalId])
   @@index([connectionId, repository])
+}
+
+/// One job of a CI run (M14-04). Duration and runner labels are raw provider data:
+/// billable minutes and derived costs are computed from them, never guessed here.
+model CiJobSnapshot {
+  id             String              @id @default(cuid())
+  connectionId   String
+  runId          String
+  provider       IntegrationProvider
+  /// Provider job identifier, kept so a re-run updates instead of duplicating.
+  externalId     String
+  runExternalId  String
+  repository     String
+  name           String
+  status         String
+  conclusion     String?
+  /// Runner labels as reported (`ubuntu-latest`, `self-hosted`...).
+  runnerLabels   String[]
+  runAttempt     Int                 @default(1)
+  startedAt      DateTime?           @db.Timestamptz(3)
+  completedAt    DateTime?           @db.Timestamptz(3)
+  fetchedAt      DateTime            @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  run        CiRunSnapshot        @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([connectionId, repository, startedAt])
+}
+
+/// Billing state of one GitHub Actions period (M14-04). `NOT_AUTHORISED` is kept as a
+/// row so the dashboard can say "not authorised", never show a zero. Amounts and
+/// minutes are provider-reported, in USD.
+enum ActionsBillingState {
+  OK
+  NOT_AUTHORISED
+  ERROR
+}
+
+model ActionsBillingSnapshot {
+  id                   String              @id @default(cuid())
+  connectionId         String
+  provider             IntegrationProvider
+  /// First day of the period, inclusive.
+  periodStart          DateTime            @db.Date
+  /// First day of the next period, exclusive.
+  periodEnd            DateTime            @db.Date
+  state                ActionsBillingState
+  totalMinutesUsed     Decimal?            @db.Decimal(18, 2)
+  includedMinutes      Decimal?            @db.Decimal(18, 2)
+  paidMinutesUsed      Decimal?            @db.Decimal(18, 2)
+  /// Provider OS breakdown, `{ "UBUNTU": 120, ... }`; `null` when absent.
+  minutesBreakdown     Json?
+  /// Provider spending limit in minutes, when it reports one.
+  spendingLimitMinutes Decimal?            @db.Decimal(18, 2)
+  currency             String              @default("USD") @db.Char(3)
+  fetchedAt            DateTime            @db.Timestamptz(3)
+  createdAt            DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, periodStart, periodEnd])
+}
+
+/// Provider-reported per-repository Actions usage (M14-04), when the optional usage
+/// report is available. Nothing is stored for a provider that does not report it.
+model ActionsUsageSnapshot {
+  id           String              @id @default(cuid())
+  connectionId String
+  provider     IntegrationProvider
+  periodStart  DateTime            @db.Date
+  periodEnd    DateTime            @db.Date
+  repository   String
+  /// `UBUNTU`, `WINDOWS`, `MACOS` or `UNKNOWN`.
+  os           String
+  minutes      Decimal             @db.Decimal(18, 2)
+  /// Provider net amount when it reports one; `null` when only minutes are known.
+  netAmount    Decimal?            @db.Decimal(18, 2)
+  currency     String              @default("USD") @db.Char(3)
+  fetchedAt    DateTime            @db.Timestamptz(3)
+  createdAt    DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, periodStart, periodEnd, repository, os])
+}
+
+/// Minute rate used to derive a CI cost from job durations (M14-04). No GitHub price
+/// is hardcoded: without a matching rate the cost stays unknown, never zero.
+model CiMinuteRate {
+  id              String              @id @default(cuid())
+  workspaceId     String
+  connectionId    String
+  provider        IntegrationProvider
+  /// `UBUNTU`, `WINDOWS` or `MACOS`.
+  os              String
+  amountPerMinute Decimal             @db.Decimal(18, 6)
+  currency        String              @default("USD") @db.Char(3)
+  effectiveFrom   DateTime            @db.Date
+  createdAt       DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime            @updatedAt @db.Timestamptz(3)
+
+  workspace  Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, os, effectiveFrom])
+  @@index([connectionId, os, effectiveFrom])
 }
 
 /// One synchronisation attempt, kept so freshness and failures stay observable.

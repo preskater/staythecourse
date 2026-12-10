@@ -1472,6 +1472,33 @@ deletes pull requests whose last provider update is older than **395 days** (13
 months, `DELIVERY_RETENTION_DAYS`; files, reviews, commits and links cascade), and
 releases and deployments created before the same cutoff.
 
+### GitHub Actions usage and cost (M14-04)
+
+Actions billing is **optional**: it needs an organisation and a billing/administration
+read permission broader than the integration's `repo:read`, `actions:read` and
+`deployments:read`. A 403/404 stores an `ActionsBillingSnapshot` with
+`state = NOT_AUTHORISED`, never a zero. A personal connection has no billing row.
+
+Provider totals (`totalMinutesUsed`, `includedMinutes`, `paidMinutesUsed`, the OS
+breakdown and any spending limit) are `OBSERVED` and cover the whole organisation.
+The optional enhanced usage report supplies per-repository minutes when available.
+When it is absent, per-repository usage is derived from jobs: each job is rounded up
+to the minute and multiplied by the OS factor (Linux 1, Windows 2, macOS 10).
+
+Per-repository costs use `CiMinuteRate` (per connection, OS and effective date), never
+hardcoded GitHub prices. Without a rate the usage is stored but no amount is invented.
+Derived entries are `DERIVED`, `DRAFT`, and keyed by a deterministic `importKey`, so a
+re-sync updates the amount instead of duplicating it; finalized entries are never
+overwritten. Only `REPOSITORY` project mappings apply to aggregate usage; unmapped
+usage stays unallocated and visible.
+
+Reconciliation compares the provider's paid minutes with the derived billable minutes
+for the same period. The total covers the whole organisation while jobs cover the
+tracked selection, so a positive gap is expected and reported (`reconciled`, `gap`,
+`not-authorised`, `no-derived`), never forced to zero. Jobs are read for at most five
+completed runs per repository per sync; runs outside that bound have unknown jobs,
+not jobless runs.
+
 ### GitLab delivery, CI and time (M14-03)
 
 GitLab reads are authorised per connection with the owner and recorded in

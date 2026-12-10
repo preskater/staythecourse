@@ -99,9 +99,34 @@ export type ProviderCiRun = {
   /** `null` while the run is not completed. */
   conclusion: string | null;
   url: string;
+  /** Attempt number (M14-04); 1 for the first attempt. */
+  runAttempt: number;
+  /** Event that started the run (`push`, `pull_request`...); `null` unknown. */
+  event: string | null;
   startedAt: Date;
   /** The provider's last update; the end of a completed run. */
   updatedAt: Date;
+  /**
+   * Jobs read for this run (M14-04). `undefined` means "not read" and MUST stay
+   * distinct from an empty list: a run whose jobs were not fetched is unknown, not
+   * jobless.
+   */
+  jobs?: ProviderCiJob[];
+};
+
+/** One job of a CI run (M14-04): duration and runner labels only, never logs. */
+export type ProviderCiJob = {
+  externalId: string;
+  runExternalId: string;
+  repository: string;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  /** Runner labels as reported (`ubuntu-latest`, `self-hosted`...). */
+  runnerLabels: string[];
+  runAttempt: number;
+  startedAt: Date | null;
+  completedAt: Date | null;
 };
 
 /** A pull request and its delivery metadata (M14-02). Never text beyond the title. */
@@ -145,6 +170,32 @@ export type ProviderRelease = {
   isDraft: boolean;
   releasedAt: Date;
   publishedAt: Date | null;
+};
+
+/** Org-level Actions billing for one period (M14-04); provider-reported only. */
+export type ProviderActionsBilling = {
+  /** First day of the period, inclusive. */
+  periodStart: Date;
+  /** First day of the next period, exclusive. */
+  periodEnd: Date;
+  state: "OK" | "NOT_AUTHORISED" | "ERROR";
+  totalMinutesUsed: number | null;
+  includedMinutes: number | null;
+  paidMinutesUsed: number | null;
+  /** Provider OS breakdown, `{ "UBUNTU": 120, ... }`; `null` when absent. */
+  minutesBreakdown: Record<string, number> | null;
+  spendingLimitMinutes: number | null;
+  currency: string;
+};
+
+/** Provider-reported per-repository usage when the optional usage report exists. */
+export type ProviderActionsUsage = {
+  repository: string;
+  /** `UBUNTU`, `WINDOWS`, `MACOS` or `UNKNOWN`. */
+  os: string;
+  minutes: number;
+  netAmount: number | null;
+  currency: string;
 };
 
 export type ProviderDeployment = {
