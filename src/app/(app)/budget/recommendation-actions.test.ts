@@ -167,12 +167,30 @@ describe("applyRecommendationAction", () => {
   });
 
   it("refuses to create when the member already has a budget for the period", async () => {
-    findBudgetByPeriodMock.mockResolvedValue({ id: "own-budget" });
+    findBudgetByPeriodMock.mockResolvedValue({
+      id: "own-budget",
+      canChangeScope: true,
+    });
 
     const result = await applyRecommendationAction(VALID_INPUT);
 
     expect(result.status).toBe("invalid");
     expect(applyDecisionMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores another member's read-only budget for the same period", async () => {
+    findBudgetByPeriodMock.mockResolvedValue({
+      id: "foreign-read-only-budget",
+      canChangeScope: false,
+    });
+
+    const result = await applyRecommendationAction(VALID_INPUT);
+
+    expect(result.status).toBe("ok");
+    expect(applyDecisionMock).toHaveBeenCalledWith(
+      { workspaceId: "ws-1", userId: "owner-1" },
+      expect.objectContaining({ budgetId: null }),
+    );
   });
 
   it("reports a decision recorded by someone else first", async () => {
