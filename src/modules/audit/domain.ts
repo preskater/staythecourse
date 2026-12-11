@@ -52,6 +52,11 @@ export const AUDIT_ACTIONS = [
   // Unallocated-cost inbox (M9-06): bulk actions, counts and the policy version only.
   "cost.allocate",
   "cost.finalize",
+  // Loan registry (M21-01). Identifiers and field codes only: no amount, no label.
+  "loan.create",
+  "loan.update",
+  "loan.archive",
+  "loan.restore",
   // Provider invoices (M11-06): the invoice identifier and its line count, never an amount.
   "cost.invoice_create",
   "cost.invoice_delete",
@@ -134,6 +139,7 @@ export const AUDIT_ENTITY_TYPES = [
   "PROJECT_MAPPING",
   "COST_IMPORT",
   "COST_ENTRY",
+  "LOAN",
   "PROVIDER_INVOICE",
   "ESTIMATE",
   "QUOTE",

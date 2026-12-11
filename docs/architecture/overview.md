@@ -16,6 +16,7 @@ the pages that consume it.
 | `identity` | Accounts, workspace memberships (roles `OWNER`, `ADMIN`, `MEMBER`, `VIEWER`) and their permission presets, plus invitations and the membership lifecycle (invite, accept, revoke, remove, transfer ownership). No public sign-up: the seed creates the first account and its personal workspace; a valid single-use invitation creates the others. | `repository.ts`, `workspace.ts`, `permissions.ts`, `invitations.ts` |
 | `catalog` | Module catalog (stable keys, prerequisites, configuration schemas) and per-workspace activation. Navigation and the module guards read from it. | `catalog.ts`, `repository.ts` |
 | `budget` | Accounts, categories, transactions, monthly budgets, budget follow-up, salary simulation, recurring forecasts, financial goals, the savings threshold and monthly aggregation. | `domain.ts`, `totals.ts`, `salary.ts`, `report.ts`, `recurrence.ts`, `goals.ts`, `savings.ts`, `transactions.ts`, `repository.ts` |
+| `loans` | Workspace loan registry, rendered as the budget page's Prêts tab: purpose, lender, principal, rate, term, interest-only deferral, insurance and a manual balance snapshot. Its instalments are projected month by month from the recorded terms (`schedule.ts`) and feed the « Prévisions » tab as read-only échéances. Exact decimals, one currency per loan, no conversion, no stored amortisation schedule (M21-02), no account link (M21-03) and no provider call. Archived loans stay in history but leave selection forms; they still appear in the forecast while payments remain due. | `domain.ts`, `schedule.ts`, `repository.ts`, `service.ts` |
 | `real-estate` | Properties, cashflow entries, due dates, the double-counting rule, financing, property events and property indicators. | `domain.ts`, `events.ts`, `kpis.ts`, `repository.ts` |
 | `micro-business` | Clients and projects of a commercial workspace: billing model, status, reference currency, key dates, archive/restore. Revenue documents (invoices, credit notes) and their settling movements (payments, refunds, write-offs), with the derived statement per invoice.  Repository-to-project mappings (M14-01, `mapping.ts`): a repository, label, milestone, branch or folder resolves to one project, most specific level first (folder → branch → label → milestone → repository, longest folder wins); two projects at the deciding level is "ambiguous" and goes to the review queue of `/micro-business/mapping`, like unmapped activity — never attributed by guess. | `domain.ts`, `revenue.ts`, `mapping.ts`, `mapping.repository.ts`, `repository.ts` |
 | `ai-costs` | Exact cost entries (amount, currency, mandatory actuality, immutable source reference, billing period), their allocation across project/client/repository/developer/agent/issue/PR/environment/tag dimensions, and frozen exchange-rate snapshots used to normalise an amount into another currency (M9-04). Conservation is exact in cents; finalized entries are immutable. No provider call yet. | `domain.ts`, `actuality.ts`, `source.ts`, `money.ts`, `amount.ts`, `dimensions.ts`, `allocation.ts`, `ledger.ts`, `exchange.ts`, `overview.ts`, `explorer.ts`, `repository.ts` |
@@ -479,24 +480,37 @@ asked for: a cascade here would silently change what a property is worth.
   shows the month's **salary prévision** — computed on the fly from the simulator's
   calendar, never stored — as the first row of the échéances, with its registration in
   the row; recording it calls the same booking action as the Salaire tab, so the two
-  tabs can never disagree. The **6-month scheduler** below the list projects the same
-  rules forward: each month's per-currency row completes the series' occurrences with
-  the month's salary — the simulation of its clicked days, or the amount already booked
-  — so an upcoming month's expected net includes the wage. A month with no clicked day
-  contributes no salary amount (never a zero), the scheduler never materialises
-  anything, and like every forecast figure these projections stay out of actual totals.
+  tabs can never disagree. The tab also shows the month's **loan instalments** in their
+  own read-only table: one row per payment, dated from the loan's first due date (payment
+  day clamped to the month's last day, exactly like a series), with the nature
+  (« Amortissement » or « Intérêts seuls (différé) »), the monthly instalment, the
+  insurance and their sum. A loan with no recorded first due date is listed with the
+  reason instead of silently disappearing, and a loan whose recorded balance is zero is
+  settled, so its series stops instead of inventing instalments. Nothing here is
+  confirmable: a loan carries no account yet (M21-03), so no échéance and no transaction
+  can be written — and a series
+  that already covers the same payment would count twice, which the table says. A missing
+  rate, term or insurance leaves the corresponding part unknown, never zero: the amount
+  is then partial and the row names the missing part. The **6-month scheduler** below the
+  list projects the same rules forward: each month's per-currency row completes the
+  series' occurrences with the month's salary — the simulation of its clicked days, or
+  the amount already booked — and with the loan instalments, shown separately under
+  « Dont prêt », so an upcoming month's expected net includes the wage and the loans. A
+  month with no clicked day contributes no salary amount (never a zero), the scheduler
+  never materialises anything, and like every forecast figure these projections stay out
+  of actual totals.
   Each row also carries a per-currency **simulated balance**: the recorded cumulative
   strictly before the window, advanced month by month by everything dated in that month
   — recorded operations (a booked salary included: it is a real transaction) and pending
-  movements (planned occurrences, simulated salary) — so no movement is counted twice and
-  a month never includes money dated later. A currency with no recorded operation at all
+  movements (planned occurrences, simulated salary, loan instalments) — so no movement is
+  counted twice and a month never includes money dated later. A currency with no recorded operation at all
   reads « — »: a balance that was never recorded is not a zero.
   Above the list, the tab sums the month into per-currency
   **prévisionnel** figures — expected income, expected expenses and the expected net —
   counting pending and confirmed movements (a prévision that came true is still part
-  of what the month was expected to be) and excluding passed and dismissed ones. Like
-  every forecast figure, these totals never feed an actual total: only recorded
-  transactions do.
+  of what the month was expected to be), including the loan instalments, and excluding
+  passed and dismissed ones. Like every forecast figure, these totals never feed an
+  actual total: only recorded transactions do.
 - Financial goals (budget page, « Objectifs » tab) — progress of a savings or repayment
   target, always shown as an amount **and** a percentage, with the currency explicit on
   every figure. The rules are fixed here so the table can be read without guessing:
@@ -873,12 +887,13 @@ asked for: a cascade here would silently change what a property is worth.
   - *solde enregistré* — the currency's balance strictly before the month, advanced by each
     recorded operation;
   - *échéances du mois* — the month's undecided movements as their own cumulative from zero
-    (their weight so far, not a balance);
+    (their weight so far, not a balance), loan instalments included;
   - *simulé cumulé* — **report simulé** + recorded + échéances, i.e. the simulated balance
     the six-month schedule shows, accumulated day by day.
 
   The **report simulé** is what the simulation had already counted and the ledger never
-  received: the previous month's undecided échéances and its simulated (unbooked) salary.
+  received: the previous month's undecided échéances, its simulated (unbooked) salary and
+  its loan instalments (a loan has no account, so nothing records them there).
   Without it the simulated line would restart from the recorded balance every month and
   silently drop the month before; a decided occurrence or a booked salary is a recorded
   operation and is therefore never carried a second time. It covers the **immediately
