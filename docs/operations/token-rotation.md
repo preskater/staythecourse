@@ -10,7 +10,7 @@ from the application.
 | Secret | Where it lives | What a rotation invalidates |
 | --- | --- | --- |
 | GitHub / GitLab token | Encrypted with AES-256-GCM in `IntegrationConnection.credentialsCiphertext` | Nothing, if replaced correctly: the next synchronisation uses it. |
-| AI provider key (OpenAI, Anthropic, OpenRouter) | Encrypted with AES-256-GCM in `AiProviderConnection.credentialsCiphertext` | Nothing, if replaced from the page: the new key is tested before it overwrites the old one. |
+| AI provider key (OpenAI, Anthropic, OpenRouter, Cursor) | Encrypted with AES-256-GCM in `AiProviderConnection.credentialsCiphertext` | Nothing, if replaced from the page: the new key is tested before it overwrites the old one. |
 | `FINAPI_CLIENT_SECRET` | `.env` or the deployment secret store; never in the database | Nothing local: the next token acquisition uses the new secret. Rotate it in the finAPI dashboard too. |
 | finAPI user identity | Encrypted with AES-256-GCM in `BankIdentity` | Unreadable if `INTEGRATION_ENCRYPTION_KEY` changes; the bank must be reconnected. |
 | `INTEGRATION_ENCRYPTION_KEY` | `.env` or the deployment secret store | Every stored provider token, AI provider key and finAPI identity becomes unreadable. |
@@ -88,11 +88,13 @@ The page shows each key's provider, account, permissions and last test; never th
 not even masked.
 
 The keys are organisation-level and can do more than read: an OpenAI admin key, an
-Anthropic Admin API key, an OpenRouter management key. The application only reads with
-them, but treat each as an administrator credential.
+Anthropic Admin API key, an OpenRouter management key. The Cursor team key is already
+read-only (`read:*`). The application only reads with them, but treat each as an
+administrator credential.
 
 1. **Create the replacement key at the provider.** For OpenAI, restrict the admin key
-   to read access on usage and projects; Anthropic and OpenRouter offer no narrower key.
+   to read access on usage and projects; Anthropic, OpenRouter and Cursor offer no
+   narrower key.
 2. **Paste it** in **Ajouter ou remplacer une clé** with the same **Fournisseur** and
    choose **Tester et enregistrer**. The key is tested with the provider first: a
    refused key is not stored, and the previous one stays in place, unchanged.

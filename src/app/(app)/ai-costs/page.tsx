@@ -33,6 +33,7 @@ import {
 } from "@/modules/ai-costs/repository";
 import Decimal from "decimal.js";
 import { AiCostsTabs, resolveAiCostsTab } from "./ai-costs-tabs";
+import { CopilotSection } from "./copilot-section";
 import { BudgetsSection } from "./budgets-section";
 import { SubscriptionsSection } from "./subscriptions-section";
 import { bookDueRenewals, readForecastInputs } from "@/modules/ai-costs/subscription.repository";
@@ -340,6 +341,8 @@ export default async function AiCostsPage({
           </tbody>
         </TableShell>
       </Card>
+
+      <CopilotSection workspaceId={user.workspace.id} />
     </>
   );
 }

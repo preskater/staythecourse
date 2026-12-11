@@ -57,6 +57,9 @@ export const AUDIT_ACTIONS = [
   "loan.update",
   "loan.archive",
   "loan.restore",
+  // Provider invoices (M11-06): the invoice identifier and its line count, never an amount.
+  "cost.invoice_create",
+  "cost.invoice_delete",
   // Configuration that changes what the dashboard computes.
   "rate.write",
   "rate.billing_write",
@@ -137,6 +140,7 @@ export const AUDIT_ENTITY_TYPES = [
   "COST_IMPORT",
   "COST_ENTRY",
   "LOAN",
+  "PROVIDER_INVOICE",
   "ESTIMATE",
   "QUOTE",
   "QUOTE_SETTINGS",

@@ -318,6 +318,17 @@ enum CostSourceKind {
   MANUAL
 }
 
+/// What an AI provider invoice line is (M11-06). Only `USAGE` is compared with the
+/// provider-reported cost; the other categories explain the rest of the gap.
+enum InvoiceLineCategory {
+  USAGE
+  CREDIT
+  DISCOUNT
+  TAX
+  FX
+  OTHER
+}
+
 /// A draft entry can be edited and allocated; a finalized one is history.
 enum CostEntryStatus {
   DRAFT
@@ -434,6 +445,9 @@ model Workspace {
   aiUsageLines            AiUsageLine[]
   aiConnections           AiProviderConnection[]
   allocationPolicies      AllocationPolicy[]
+  providerInvoices        ProviderInvoice[]
+  copilotSeatSnapshots    CopilotSeatSnapshot[]
+  copilotUsageDays        CopilotUsageDay[]
 }
 
 /// Activation of one catalog module (`src/modules/catalog`) in one workspace. The key is
@@ -2232,7 +2246,8 @@ model ExchangeRateSnapshot {
   source        Json
   recordedAt    DateTime @default(now()) @db.Timestamptz(3)
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invoices  ProviderInvoice[]
 
   @@index([workspaceId, baseCurrency, quoteCurrency, rateDate], map: "ExchangeRateSnapshot_workspace_pair_rateDate_idx")
 }
@@ -2310,6 +2325,114 @@ model AiCostLine {
 
   @@unique([workspaceId, connectionKey, externalId])
   @@index([workspaceId, connectionKey, periodStart])
+}
+
+/// GitHub Copilot seat breakdown of one organization, one row per UTC day (M11-08):
+/// a re-run the same day updates it. Counts only: no member login is ever stored.
+model CopilotSeatSnapshot {
+  id                  String   @id @default(cuid())
+  workspaceId         String
+  /// Stable identifier of the connection; chosen by the caller until M11-05.
+  connectionKey       String
+  /// GitHub organization login.
+  organization        String
+  /// UTC day of the reading.
+  day                 DateTime @db.Date
+  planType            String?
+  total               Int
+  activeThisCycle     Int
+  inactiveThisCycle   Int
+  addedThisCycle      Int
+  pendingInvitation   Int
+  pendingCancellation Int
+  /// Seats counted in GitHub's seat list, reconciled with `total`; `null` when the list
+  /// was longer than the read bound.
+  listedSeats         Int?
+  fetchedAt           DateTime @db.Timestamptz(3)
+  createdAt           DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, connectionKey, organization, day])
+}
+
+/// One organization day of the Copilot usage-metrics report (M11-08), as GitHub
+/// reports it. Activity, never productivity; a `null` figure is unknown, never zero.
+model CopilotUsageDay {
+  id                         String   @id @default(cuid())
+  workspaceId                String
+  connectionKey              String
+  organization               String
+  day                        DateTime @db.Date
+  dailyActiveUsers           Int
+  weeklyActiveUsers          Int?
+  monthlyActiveUsers         Int?
+  monthlyActiveAgentUsers    Int?
+  dailyActiveCloudAgentUsers Int?
+  interactionCount           Int?
+  codeGenerationCount        Int?
+  codeAcceptanceCount        Int?
+  /// `[{ agentId, agentName, interactions }]`: GitHub's stable agent identifiers.
+  thirdPartyAgents           Json     @default("[]")
+  fetchedAt                  DateTime @db.Timestamptz(3)
+  createdAt                  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt                  DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, connectionKey, organization, day])
+  @@index([workspaceId, day])
+}
+
+/// Metadata of one AI provider invoice, typed by hand (M11-06). Never the document
+/// itself. Compared with the provider-reported `AiCostLine` totals of its period;
+/// neither side ever overwrites the other.
+model ProviderInvoice {
+  id                     String   @id @default(cuid())
+  workspaceId            String
+  /// `AiProvider` code, for example `OPENAI`.
+  provider               String
+  number                 String
+  /// First calendar day billed, inclusive.
+  periodStart            DateTime @db.Date
+  /// Last calendar day billed, inclusive.
+  periodEnd              DateTime @db.Date
+  issuedOn               DateTime @db.Date
+  currency               String   @db.Char(3)
+  /// Total due as printed on the invoice. Signed: a credit note is negative.
+  total                  Decimal  @db.Decimal(18, 2)
+  /// Rate used to express the provider-reported cost in the invoice currency, when
+  /// they differ. Required by `FX` lines.
+  exchangeRateSnapshotId String?
+  notes                  String?
+  createdAt              DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace    Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  exchangeRate ExchangeRateSnapshot? @relation(fields: [exchangeRateSnapshotId], references: [id], onDelete: Restrict)
+  lines        ProviderInvoiceLine[]
+
+  @@unique([workspaceId, provider, number])
+  @@index([workspaceId, periodStart])
+  @@index([exchangeRateSnapshotId])
+}
+
+/// One line of a provider invoice. Child table: reached only through its invoice,
+/// which is workspace-scoped (M7-04).
+model ProviderInvoiceLine {
+  id        String              @id @default(cuid())
+  invoiceId String
+  /// 0-based order on the invoice.
+  position  Int
+  label     String
+  /// Signed: a credit or a discount is negative.
+  amount    Decimal             @db.Decimal(18, 2)
+  category  InvoiceLineCategory
+
+  invoice ProviderInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@unique([invoiceId, position])
 }
 
 /// Which part of a repository a mapping selects (M14-01), most specific first.

@@ -259,6 +259,22 @@ asked for: a cascade here would silently change what a property is worth.
   (manual entry today, CSV import when M9-05 lands) — there is no live rate feed, and no
   rate is ever inferred. Snapshots are workspace-scoped and are never updated or deleted
   in code.
+- **Invoice reconciliation** (`ProviderInvoice` / `ProviderInvoiceLine`, M11-06,
+  `/ai-costs/reconciliation`) compares three figures per provider period without letting
+  one overwrite another: the estimate (`CostEntry` ESTIMATED with a `PROVIDER` source),
+  the provider-reported cost (`AiCostLine` buckets **starting** inside the invoice's
+  inclusive UTC days) and the invoice, typed by hand as **metadata only** — the document
+  is never stored. The provider sum keeps full precision, is converted with the invoice's
+  own rate snapshot when the currencies differ and is rounded half-up to the cent once;
+  without a snapshot it stays **unknown** ("taux manquant"), never zero. Only `USAGE`
+  lines are compared with it, within the M11-02 tolerance of **0.01**; `CREDIT`,
+  `DISCOUNT`, `TAX` and `FX` lines are classified adjustments, and an `FX` line requires
+  the rate snapshot. `OTHER` lines stay unmatched and keep the invoice in "écart", as
+  does any gap between the total and the sum of its lines (exact to the cent). A month
+  with reported usage and no invoice reads "facture manquante"; an invoice without
+  reported usage reads "usage manquant". Invoices are never updated: a correction is a
+  delete (audited) and a new entry. A manual or CSV estimate names no provider (the
+  ledger's source constraint), so it does not appear in the estimate column.
 - **Imports** are made re-runnable by a unique constraint on
   `(accountId, externalRef)`: replaying an import fails loudly instead of
   duplicating a line. The manual CSV import (page « Importer un CSV », see below) uses
@@ -1575,6 +1591,19 @@ age is not restorability: that verification is SO-04.
   There is no cost entry UI, no import, no provider synchronisation, no exchange-rate conversion and no
   profitability calculation yet. Finalization is per entry, not a separate
   period-closing record: every entry of a period must be finalized to close it.
+- GitHub Copilot (M11-08, `src/modules/integrations/copilot.ts`) is read with a classic
+  `read:org` token (fine-grained: "View Organization Copilot Metrics"; the seat
+  endpoints also need organization owner rights). It stores, per organization and UTC
+  day, the seat breakdown (`CopilotSeatSnapshot`, reconciled exactly with a count of
+  GitHub's seat list) and the `organization-1-day` usage report (`CopilotUsageDay`,
+  including third-party agents with GitHub's stable `agentId`). Reports are NDJSON
+  files behind signed links, fetched without the token; they exist from 2025-12-12 and
+  land about two UTC days late, and a day without a report stays absent. No member
+  login is stored and no figure is shown per member. Copilot exposes no price, so the
+  adapter implements no `listCosts`: its cost comes from the GitHub invoice. The
+  "GitHub Copilot" card on `/ai-costs` labels every figure as activity, never
+  productivity. No scheduled synchronisation calls `importCopilotUsage` yet, and the
+  token is passed per call until M11-05 stores it.
 - The `micro-business` module ships clients and projects only: no revenue entry,
   invoice, credit note, payment, rate card or business expense exists yet (M10-02 and
   later). No client or project is deleted, only archived.

@@ -50,6 +50,8 @@ export type ClientModules = {
   "src/app/(app)/ai-costs/delete-ai-budget-button.tsx": typeof import("@/app/(app)/ai-costs/delete-ai-budget-button");
   "src/app/(app)/ai-costs/import/cost-csv-importer.tsx": typeof import("@/app/(app)/ai-costs/import/cost-csv-importer");
   "src/app/(app)/ai-costs/inbox/inbox-table.tsx": typeof import("@/app/(app)/ai-costs/inbox/inbox-table");
+  "src/app/(app)/ai-costs/reconciliation/delete-invoice-button.tsx": typeof import("@/app/(app)/ai-costs/reconciliation/delete-invoice-button");
+  "src/app/(app)/ai-costs/reconciliation/invoice-form.tsx": typeof import("@/app/(app)/ai-costs/reconciliation/invoice-form");
   "src/app/(app)/ai-costs/subscription-form.tsx": typeof import("@/app/(app)/ai-costs/subscription-form");
   "src/app/(app)/alerts/dismiss-alert-button.tsx": typeof import("@/app/(app)/alerts/dismiss-alert-button");
   "src/app/(app)/alerts/refresh-alerts-button.tsx": typeof import("@/app/(app)/alerts/refresh-alerts-button");
