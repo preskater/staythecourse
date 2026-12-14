@@ -119,6 +119,11 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "ai_connection.rotate": "Clé IA remplacée",
   "ai_connection.validate": "Clé IA testée",
   "ai_connection.revoke": "Clé IA révoquée",
+  "billing_connection.connect": "Clé Stripe connectée",
+  "billing_connection.rotate": "Clé Stripe remplacée",
+  "billing_connection.validate": "Clé Stripe testée",
+  "billing_connection.revoke": "Clé Stripe révoquée",
+  "billing.sync": "Synchronisation de facturation",
   "backup.run": "Sauvegarde",
   "restore.run": "Restauration",
 };

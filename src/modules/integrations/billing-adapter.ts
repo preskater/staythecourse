@@ -30,6 +30,12 @@ import { collectAiPages, type AiPage, type AiPageOutcome, type AiPageRequest, ty
  * the record type (payment vs refund) and the invoice `kind` (invoice vs credit note).
  * A missing amount is invalid, never zero.
  *
+ * Credit notes have no payment lifecycle: `total` is the credit amount, `amountPaid`
+ * and `amountDue` are zero, `dueAt` is `null`, and a credit note is `PAID` once issued
+ * and `VOID` once voided. A refund always names its payment and is never a negative
+ * payment; when both a credit note and a refund exist for the same invoice, both are
+ * kept — the credit reduces issued revenue, the refund reduces net received cash.
+ *
  * Record shape checks live in `billing-adapter.utils.ts`.
  */
 
@@ -107,6 +113,11 @@ export type BillingInvoice = {
   /** `null` while a draft is not issued. */
   issuedAt: Date | null;
   dueAt: Date | null;
+  /**
+   * Provider metadata attached to the document, empty when there is none. Project
+   * references live here and are consumed by matching (M16-03), never by the adapter.
+   */
+  metadata: Readonly<Record<string, string>>;
   /** Every line: an adapter reads all of them or fails, never a silent subset. */
   lines: BillingInvoiceLine[];
 };

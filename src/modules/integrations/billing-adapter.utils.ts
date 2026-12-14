@@ -26,6 +26,10 @@ import {
 
 export const MAGNITUDE = /^\d+(\.\d+)?$/;
 export const CURRENCY = /^[A-Z]{3}$/;
+/** Provider metadata bounds (Stripe's own limits: 50 keys, 40/500 characters). */
+export const METADATA_MAX_KEYS = 50;
+export const METADATA_KEY_MAX = 40;
+export const METADATA_VALUE_MAX = 500;
 
 export type Loose<T> = Partial<Record<keyof T, unknown>>;
 
@@ -37,6 +41,21 @@ export const isInstantOrNull = (value: unknown) => value === null || isInstant(v
 export const isOneOf = (values: readonly string[], value: unknown) =>
   typeof value === "string" && values.includes(value);
 export const isCurrency = (value: unknown) => typeof value === "string" && CURRENCY.test(value);
+
+export function isMetadata(value: unknown): value is Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const entries = Object.entries(value as Record<string, unknown>);
+  return (
+    entries.length <= METADATA_MAX_KEYS &&
+    entries.every(
+      ([key, item]) =>
+        key.length > 0 &&
+        key.length <= METADATA_KEY_MAX &&
+        typeof item === "string" &&
+        item.length <= METADATA_VALUE_MAX,
+    )
+  );
+}
 
 export function invalid(what: string): ProviderError {
   return new ProviderError("INVALID_RESPONSE", `${what} incomplet ou invalide.`);
@@ -88,6 +107,7 @@ export function assertBillingInvoice(record: Loose<BillingInvoice>): void {
     !isMagnitude(record.amountDue) ||
     !isInstantOrNull(record.issuedAt) ||
     !isInstantOrNull(record.dueAt) ||
+    !isMetadata(record.metadata) ||
     !Array.isArray(record.lines) ||
     !record.lines.every(isLine)
   ) {

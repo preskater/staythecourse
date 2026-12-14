@@ -134,6 +134,12 @@ export const AUDIT_ACTIONS = [
   "ai_connection.rotate",
   "ai_connection.validate",
   "ai_connection.revoke",
+  // Billing provider credentials and imports (M16-02): never the key or an amount.
+  "billing_connection.connect",
+  "billing_connection.rotate",
+  "billing_connection.validate",
+  "billing_connection.revoke",
+  "billing.sync",
   // Operator procedures, recorded by a server-side job rather than the browser.
   "backup.run",
   "restore.run",

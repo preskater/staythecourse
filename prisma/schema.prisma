@@ -484,6 +484,11 @@ model Workspace {
   aiCostLines             AiCostLine[]
   aiUsageLines            AiUsageLine[]
   aiConnections           AiProviderConnection[]
+  billingConnections      BillingConnection[]
+  billingCustomers        BillingCustomer[]
+  billingInvoices         BillingInvoice[]
+  billingPayments         BillingPayment[]
+  billingRefunds          BillingRefund[]
   allocationPolicies      AllocationPolicy[]
   providerInvoices        ProviderInvoice[]
   copilotSeatSnapshots    CopilotSeatSnapshot[]
@@ -2956,6 +2961,39 @@ enum AiConnectionStatus {
   REVOKED
 }
 
+/// Lifecycle of a read-only billing-provider credential (M16-02).
+enum BillingConnectionStatus {
+  VALID
+  INVALID
+  REVOKED
+}
+
+enum BillingInvoiceKind {
+  INVOICE
+  CREDIT_NOTE
+}
+
+enum BillingInvoiceStatus {
+  DRAFT
+  OPEN
+  PAID
+  VOID
+  UNCOLLECTIBLE
+}
+
+enum BillingPaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum BillingRefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
 /// One AI provider credential of a workspace (M11-05), separate from the code-hosting
 /// `IntegrationConnection`s. The secret is stored encrypted (AES-256-GCM,
 /// `INTEGRATION_ENCRYPTION_KEY`) and never read back into a response; revoking it
@@ -2987,6 +3025,192 @@ model AiProviderConnection {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@unique([workspaceId, provider, instanceUrl])
+}
+
+/// One billing-provider credential of a workspace (M16-02), read-only.
+///
+/// Same rules as `AiProviderConnection`: the restricted key is tested with the adapter
+/// before being stored, encrypted with AES-256-GCM (`INTEGRATION_ENCRYPTION_KEY`), and
+/// never read back into a response. Revoking erases the ciphertext and keeps the row, so
+/// imported records keep their connection. `live` is `false` for a test/sandbox account.
+model BillingConnection {
+  id                    String                  @id @default(cuid())
+  workspaceId           String
+  /// `BillingProvider` code, for example `STRIPE`.
+  provider              String
+  /// Empty string means the provider's public API.
+  instanceUrl           String                  @default("")
+  /// `NULL` once revoked.
+  credentialsCiphertext String?
+  /// Display label returned by the provider; never the credential.
+  accountLabel          String?
+  grantedScopes         String[]                @default([])
+  scopesReported        Boolean                 @default(false)
+  live                  Boolean                 @default(false)
+  status                BillingConnectionStatus @default(VALID)
+  lastValidatedAt       DateTime?               @db.Timestamptz(3)
+  lastValidationError   String?
+  /// Last time a new secret was stored (first connection or rotation).
+  credentialUpdatedAt   DateTime                @db.Timestamptz(3)
+  revokedAt             DateTime?               @db.Timestamptz(3)
+  lastSyncedAt          DateTime?               @db.Timestamptz(3)
+  /// Safe error code of the last failed import, never a payload or a secret.
+  lastSyncError         String?
+  createdAt             DateTime                @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime                @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  customers BillingCustomer[]
+  invoices  BillingInvoice[]
+  payments  BillingPayment[]
+  refunds   BillingRefund[]
+
+  @@unique([workspaceId, provider, instanceUrl])
+  @@index([workspaceId])
+}
+
+/// One customer imported from a billing provider (M16-02). Business data only: no
+/// e-mail, address or payment method is stored. Re-running a window upserts by
+/// `(connectionId, externalId)` and never duplicates the row.
+model BillingCustomer {
+  id                String   @id @default(cuid())
+  workspaceId       String
+  connectionId      String
+  provider          String
+  instanceUrl       String   @default("")
+  externalId        String
+  sourceUrl         String?
+  name              String?
+  providerCreatedAt DateTime @db.Timestamptz(3)
+  /// Instant of the synchronisation that last wrote the row.
+  fetchedAt         DateTime @db.Timestamptz(3)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection BillingConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([workspaceId, connectionId])
+}
+
+/// One invoice or credit note imported from a billing provider (M16-02).
+///
+/// Amounts are positive magnitudes in the document's currency (provider precision
+/// preserved); `kind` carries the direction and a credit note names the invoice it
+/// reduces in `creditNoteForExternalId`. `metadata` holds the provider's string map
+/// (project references for M16-03) and stays server-side. This is a provider snapshot,
+/// never a `RevenueDocument`: project matching (M16-03) is what links it to revenue.
+model BillingInvoice {
+  id                      String               @id @default(cuid())
+  workspaceId             String
+  connectionId            String
+  provider                String
+  instanceUrl             String               @default("")
+  externalId              String
+  sourceUrl               String?
+  kind                    BillingInvoiceKind
+  /// External id of the invoice a credit note reduces; `null` on an invoice.
+  creditNoteForExternalId String?
+  customerExternalId      String?
+  number                  String?
+  status                  BillingInvoiceStatus
+  currency                String               @db.Char(3)
+  total                   Decimal              @db.Decimal(24, 10)
+  tax                     Decimal?             @db.Decimal(24, 10)
+  amountPaid              Decimal              @db.Decimal(24, 10)
+  amountDue               Decimal              @db.Decimal(24, 10)
+  issuedAt                DateTime?            @db.Timestamptz(3)
+  dueAt                   DateTime?            @db.Timestamptz(3)
+  metadata                Json                 @default("{}")
+  fetchedAt               DateTime             @db.Timestamptz(3)
+  createdAt               DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt               DateTime             @updatedAt @db.Timestamptz(3)
+
+  workspace  Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection BillingConnection    @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  lines      BillingInvoiceLine[]
+
+  @@unique([connectionId, externalId])
+  @@index([workspaceId, connectionId])
+  @@index([workspaceId, kind])
+  @@index([workspaceId, issuedAt])
+}
+
+/// One line of an imported billing document; child table reached only through its
+/// invoice. Replaced as a set whenever the document is re-imported, so a removed line
+/// disappears and no stale subset remains.
+model BillingInvoiceLine {
+  id          String    @id @default(cuid())
+  invoiceId   String
+  /// 0-based order on the document, as the provider returned it.
+  position    Int
+  externalId  String
+  description String?
+  quantity    Decimal?  @db.Decimal(24, 10)
+  amount      Decimal   @db.Decimal(24, 10)
+  periodStart DateTime? @db.Timestamptz(3)
+  periodEnd   DateTime? @db.Timestamptz(3)
+
+  invoice BillingInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@unique([invoiceId, externalId])
+  @@index([invoiceId])
+}
+
+/// One payment imported from a billing provider (M16-02), positive magnitude. Stripe
+/// charges carry no invoice link in the pinned API version: `invoiceExternalId` stays
+/// `null` instead of being guessed.
+model BillingPayment {
+  id                 String               @id @default(cuid())
+  workspaceId        String
+  connectionId       String
+  provider           String
+  instanceUrl        String               @default("")
+  externalId         String
+  sourceUrl          String?
+  invoiceExternalId  String?
+  customerExternalId String?
+  status             BillingPaymentStatus
+  amount             Decimal              @db.Decimal(24, 10)
+  currency           String               @db.Char(3)
+  providerCreatedAt  DateTime             @db.Timestamptz(3)
+  fetchedAt          DateTime             @db.Timestamptz(3)
+  createdAt          DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime             @updatedAt @db.Timestamptz(3)
+
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection BillingConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([workspaceId, connectionId, providerCreatedAt])
+}
+
+/// One refund imported from a billing provider (M16-02), positive magnitude and never a
+/// negative payment. `paymentExternalId` names the payment it returns money from.
+model BillingRefund {
+  id                 String              @id @default(cuid())
+  workspaceId        String
+  connectionId       String
+  provider           String
+  instanceUrl        String              @default("")
+  externalId         String
+  sourceUrl          String?
+  paymentExternalId  String
+  invoiceExternalId  String?
+  status             BillingRefundStatus
+  amount             Decimal             @db.Decimal(24, 10)
+  currency           String              @db.Char(3)
+  providerCreatedAt  DateTime            @db.Timestamptz(3)
+  fetchedAt          DateTime            @db.Timestamptz(3)
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
+
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection BillingConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([workspaceId, connectionId, providerCreatedAt])
 }
 
 /// Imported AI provider usage lines (M11-03): token and request counts, metadata only.

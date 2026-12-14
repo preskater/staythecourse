@@ -314,6 +314,95 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
       OWNER,
       { dimensions: {}, from: date, to: date, groupBy: "provider", page: 1 },
     ],
+    saveBillingCredential: [
+      OWNER,
+      {
+        provider: "STRIPE",
+        instanceUrl: "",
+        token: "fixture",
+        accountLabel: "fixture",
+        grantedScopes: null,
+        live: false,
+        validatedAt: date,
+      },
+    ],
+    upsertBillingCustomers: [
+      OWNER,
+      {
+        connectionId: "fixture",
+        records: [
+          {
+            source: { provider: "STRIPE", instanceUrl: "", externalId: "fixture", url: null },
+            name: null,
+            createdAt: date,
+          },
+        ],
+        fetchedAt: date,
+      },
+    ],
+    upsertBillingInvoices: [
+      OWNER,
+      {
+        connectionId: "fixture",
+        records: [
+          {
+            source: { provider: "STRIPE", instanceUrl: "", externalId: "fixture", url: null },
+            kind: "INVOICE",
+            creditNoteForId: null,
+            customerId: null,
+            number: null,
+            status: "OPEN",
+            currency: "EUR",
+            total: "1.00",
+            tax: null,
+            amountPaid: "0.00",
+            amountDue: "1.00",
+            issuedAt: null,
+            dueAt: null,
+            metadata: {},
+            lines: [],
+          },
+        ],
+        fetchedAt: date,
+      },
+    ],
+    upsertBillingPayments: [
+      OWNER,
+      {
+        connectionId: "fixture",
+        records: [
+          {
+            source: { provider: "STRIPE", instanceUrl: "", externalId: "fixture", url: null },
+            invoiceId: null,
+            customerId: null,
+            status: "SUCCEEDED",
+            amount: "1.00",
+            currency: "EUR",
+            createdAt: date,
+          },
+        ],
+        fetchedAt: date,
+      },
+    ],
+    upsertBillingRefunds: [
+      OWNER,
+      {
+        connectionId: "fixture",
+        records: [
+          {
+            source: { provider: "STRIPE", instanceUrl: "", externalId: "fixture", url: null },
+            paymentId: "fixture",
+            invoiceId: null,
+            status: "SUCCEEDED",
+            amount: "1.00",
+            currency: "EUR",
+            createdAt: date,
+          },
+        ],
+        fetchedAt: date,
+      },
+    ],
+    sumBillingCash: [OWNER, { connectionId: "fixture", start: date, end: date }],
   };
   if (special[name]) return special[name];
   const args = /^async function \w+\(\s*input\b/.test(fn.toString())
@@ -354,6 +443,8 @@ const MODULES = {
   aiSubscriptions: () => import("@/modules/ai-costs/subscription.repository"),
   aiConnections: () => import("@/modules/ai-costs/connections.repository"),
   agents: () => import("@/modules/agents/repository"),
+  billingConnections: () => import("@/modules/micro-business/billing-connections.repository"),
+  billing: () => import("@/modules/micro-business/billing.repository"),
 };
 
 async function firstQueriesOf(fn: (...args: unknown[]) => unknown, name: string) {
