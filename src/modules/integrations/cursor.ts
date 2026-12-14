@@ -255,7 +255,7 @@ async function listMembers(request: AiRequest): Promise<AiScope[]> {
   });
 }
 
-export const cursorAdapter: AiProviderAdapter = {
+export const cursorAdapter = {
   provider: "CURSOR",
   requiredScopes: ["read:*"],
 
@@ -271,7 +271,7 @@ export const cursorAdapter: AiProviderAdapter = {
 
   listUsage: (request) => readItems(request, toUsage),
   listCosts: (request) => readItems(request, toCost),
-};
+} satisfies AiProviderAdapter;
 
 /**
  * Cursor gives no windowed total independent of its billing items (`/teams/spend` only

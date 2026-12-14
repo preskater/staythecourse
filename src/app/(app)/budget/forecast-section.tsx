@@ -27,6 +27,12 @@ import {
 } from "@/modules/budget/repository";
 import { buildDailyBalance, carryOverNet } from "@/modules/budget/evolution";
 import { buildSimulatedBalances } from "@/modules/budget/projection";
+import { listLoans } from "@/modules/loans/repository";
+import {
+  loanPaymentsInRange,
+  loansWithoutSchedule,
+  type LoanPayment,
+} from "@/modules/loans/schedule";
 import { sumPerCurrency } from "@/modules/budget/table-totals";
 import {
   OCCURRENCE_STATUS_LABELS,
@@ -74,6 +80,42 @@ const STATUS_TONES: Record<
   SKIPPED: "neutral",
   DISMISSED: "neutral",
 };
+
+/**
+ * A loan instalment as a budget contribution, so the month's prévisionnel and the
+ * schedule read it with the same rule as a series échéance. Loans carry no decision:
+ * they are always pending. An instalment that could not be computed at all is left out
+ * of the totals; a partial one (insurance not recorded) counts for its known part, and
+ * the row names what is missing.
+ */
+function loanContributions(payments: readonly LoanPayment[]): ForecastContribution[] {
+  return payments.flatMap((payment) =>
+    payment.amount === null
+      ? []
+      : [
+          {
+            currency: payment.currency,
+            type: "EXPENSE" as const,
+            amount: payment.amount,
+            status: "PENDING" as const,
+          },
+        ],
+  );
+}
+
+/** Known loan outflow of the payments, grouped by currency (no conversion, ever). */
+function loanTotalsByCurrency(payments: readonly LoanPayment[]): Map<Currency, Decimal> {
+  const totals = new Map<Currency, Decimal>();
+
+  for (const payment of payments) {
+    if (payment.amount === null) {
+      continue;
+    }
+    totals.set(payment.currency, (totals.get(payment.currency) ?? new Decimal(0)).plus(payment.amount));
+  }
+
+  return totals;
+}
 
 /**
  * "Prévisions" tab: the month's expected occurrences, and the series that produce them.
@@ -138,6 +180,7 @@ export async function ForecastSection({
     previousWorkDays,
     previousSalaryBooking,
     editTarget,
+    loans,
   ] = await Promise.all([
     listRecurringEntries(workspaceId),
     listRecurringOccurrences(workspaceId, { from: range.start, to: range.end }),
@@ -179,6 +222,9 @@ export async function ForecastSection({
       salaryBookingRef(previous.year, previous.month),
     ),
     editRecurringId ? findRecurringEntry(workspaceId, editRecurringId) : Promise.resolve(null),
+    // The loan registry, archived rows included: a loan whose payments are still due
+    // belongs in the forecast even when it left the selection forms.
+    listLoans(workspaceId),
   ]);
 
   const entryEditing = editTarget;
@@ -234,6 +280,21 @@ export async function ForecastSection({
     });
   }
 
+  // Loan instalments of the month: a real outflow the ledger knows nothing about yet,
+  // because a loan carries no account. They count in the prévisionnel and the chart,
+  // never in the échéances table's "en attente" footer — nothing can be confirmed here.
+  const monthLoanPayments = loanPaymentsInRange(loans, range.start, range.end);
+  const loanMovements = monthLoanPayments.flatMap((payment) =>
+    payment.amount === null
+      ? []
+      : [{ currency: payment.currency, date: payment.date, amount: payment.amount.negated() }],
+  );
+  const loanTotals = loanTotalsByCurrency(monthLoanPayments);
+  const unscheduledLoans = loansWithoutSchedule(loans);
+  // Everything that still waits for the month's balance to move: series échéances, the
+  // simulated salary and the loan instalments.
+  const chartPendingMovements = [...pendingMovements, ...loanMovements];
+
   // Footer of the échéances table: signed net of what still waits for a decision, per
   // currency (see `sumPerCurrency` for the currency rule).
   const pendingTotals = sumPerCurrency(pendingMovements, (row) => row);
@@ -251,7 +312,8 @@ export async function ForecastSection({
   ].sort();
 
   // What the simulation had already counted at the end of the previous month and the
-  // ledger never received: its undecided échéances and its simulated (unbooked) salary.
+  // ledger never received: its undecided échéances, its simulated (unbooked) salary and
+  // its loan instalments (a loan carries no account, so nothing ever records them here).
   // The simulated line starts from there instead of restarting from the recorded balance.
   const previousContributions: ForecastContribution[] = [];
 
@@ -268,6 +330,10 @@ export async function ForecastSection({
       status: occurrence.status,
     });
   }
+
+  previousContributions.push(
+    ...loanContributions(loanPaymentsInRange(loans, previousRange.start, previousRange.end)),
+  );
 
   const previousRate = resolveSalaryRate(rates, previous.year, previous.month);
   const previousSalary = salaryMonthContribution({
@@ -307,23 +373,23 @@ export async function ForecastSection({
                 date: transaction.operationDate,
                 amount: transaction.amount,
               })),
-            pending: pendingMovements
+            pending: chartPendingMovements
               .filter((movement) => movement.currency === currency)
               .map(({ date, amount }) => ({ date, amount })),
           }),
         };
       });
 
-  // Currencies that only hold undecided échéances: no recorded operation to build a
+  // Currencies that only hold undecided movements: no recorded operation to build a
   // balance from, so the chart says so instead of drawing a line from zero.
-  const pendingOnlyCurrencies = [...new Set(pendingMovements.map((movement) => movement.currency))]
+  const pendingOnlyCurrencies = [...new Set(chartPendingMovements.map((movement) => movement.currency))]
     .filter((currency) => !evolutionCurrencies.includes(currency))
     .sort();
 
   // The month's prévisionnel: every expected movement, whatever its source — the series
-  // échéances and the salary prévision. Confirmed ones count (a prévision that came
-  // true), passed and dismissed ones do not; the domain rule decides, here we only
-  // hand in the contributions.
+  // échéances, the salary prévision and the loan instalments. Confirmed ones count (a
+  // prévision that came true), passed and dismissed ones do not; the domain rule
+  // decides, here we only hand in the contributions.
   const contributions: ForecastContribution[] = [];
   for (const occurrence of occurrences) {
     const entry = entriesById.get(occurrence.recurringId);
@@ -354,6 +420,8 @@ export async function ForecastSection({
     contributions.push(salaryContribution);
   }
 
+  contributions.push(...loanContributions(monthLoanPayments));
+
   const forecastTotals = summariseForecastMonth(contributions);
 
   // The scheduler looks at the months **after** the displayed one: six months of planned
@@ -370,6 +438,21 @@ export async function ForecastSection({
       bucket.push(day);
     } else {
       upcomingWorkDaysByMonth.set(key, [day]);
+    }
+  }
+
+  // Loan instalments of the window, bucketed per month: they are computed from the loan
+  // terms, never materialised, exactly like the series' occurrences.
+  const upcomingLoanPaymentsByMonth = new Map<string, LoanPayment[]>();
+
+  for (const payment of loanPaymentsInRange(loans, upcomingRange.from, upcomingRange.to)) {
+    const key = toDateOnlyString(payment.date).slice(0, 7);
+    const bucket = upcomingLoanPaymentsByMonth.get(key);
+
+    if (bucket) {
+      bucket.push(payment);
+    } else {
+      upcomingLoanPaymentsByMonth.set(key, [payment]);
     }
   }
 
@@ -410,6 +493,9 @@ export async function ForecastSection({
       monthContributions.push(salary);
     }
 
+    const monthLoanPayments = upcomingLoanPaymentsByMonth.get(key) ?? [];
+    monthContributions.push(...loanContributions(monthLoanPayments));
+
     // Only the not-yet-recorded movements advance the simulated balance: a confirmed one
     // (a booked salary) is already a recorded operation of its month.
     const pendingNet = new Map<Currency, Decimal>();
@@ -424,6 +510,7 @@ export async function ForecastSection({
       label: formatMonthLabel(parsed.year, parsed.month),
       totals: summariseForecastMonth(monthContributions),
       salary,
+      loans: loanTotalsByCurrency(monthLoanPayments),
       recorded: recordedByMonth.get(key) ?? new Map<Currency, Decimal>(),
       pendingNet,
     };
@@ -513,9 +600,11 @@ export async function ForecastSection({
               ))}
             </div>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Prévisionnel du mois : échéances des séries et salaire simulé, confirmés
-              compris ; passés et écartés exclus. Aucune devise n&apos;est convertie —
-              seules les opérations enregistrées entrent dans les totaux réels.
+              Prévisionnel du mois : échéances des séries, salaire simulé et échéances de
+              prêt, confirmés compris ; passés et écartés exclus. Une échéance de prêt dont
+              le montant est partiel compte pour sa part connue, et le détail le dit plus
+              bas. Aucune devise n&apos;est convertie — seules les opérations enregistrées
+              entrent dans les totaux réels.
             </p>
           </div>
         ) : null}
@@ -535,14 +624,15 @@ export async function ForecastSection({
                 Trois courbes, jour par jour : le solde enregistré (trait plein), les
                 échéances du mois cumulées depuis zéro (pointillé bleu) et le simulé cumulé
                 — le report simulé du mois précédent, le solde enregistré et ces échéances,
-                salaire simulé compris (pointillé ambre), c&apos;est-à-dire le solde simulé
-                de l&apos;échéancier, accumulé jour après jour. Le report reprend ce que la
-                simulation avait déjà compté et que le compte n&apos;a pas reçu — échéances
-                non tranchées et salaire simulé non enregistré du mois précédent — sans quoi
-                la simulation repartirait chaque mois du solde enregistré et perdrait le mois
-                d&apos;avant. L&apos;écart entre le solde enregistré et le simulé cumulé est
-                exactement ce qui n&apos;est pas encore confirmé : rien de tout cela
-                n&apos;entre dans un solde réel avant la décision.
+                salaire simulé et échéances de prêt compris (pointillé ambre), c&apos;est-à-dire
+                le solde simulé de l&apos;échéancier, accumulé jour après jour. Le report
+                reprend ce que la simulation avait déjà compté et que le compte n&apos;a pas
+                reçu — échéances non tranchées, salaire simulé non enregistré et échéances de
+                prêt du mois précédent — sans quoi la simulation repartirait chaque mois du
+                solde enregistré et perdrait le mois d&apos;avant. L&apos;écart entre le
+                solde enregistré et le simulé cumulé est exactement ce qui n&apos;est pas
+                encore confirmé : rien de tout cela n&apos;entre dans un solde réel avant la
+                décision.
               </p>
             </div>
             {monthBalances.map((balance) => (
@@ -827,6 +917,136 @@ export async function ForecastSection({
         ) : null}
       </Card>
 
+      {loans.length > 0 ? (
+        <Card
+          title={`Échéances de prêt — ${monthLabel}`}
+          description="Ce que les prêts de l'espace coûtent ce mois-ci, calculé depuis leurs conditions : première échéance, jour de paiement, taux, durée et assurance. Lecture seule : un prêt n'est pas encore rattaché à un compte, donc rien n'est écrit dans le budget et aucune échéance ne se confirme ici."
+        >
+          {unscheduledLoans.length > 0 ? (
+            <div className="mb-4">
+              <Notice tone="warning">
+                {unscheduledLoans.length === 1
+                  ? `« ${unscheduledLoans[0].loan.label} » reste invisible : ${unscheduledLoans[0].reason}`
+                  : `${unscheduledLoans.length} prêts restent invisibles, faute de première échéance : ${unscheduledLoans
+                      .map(({ loan }) => `« ${loan.label} »`)
+                      .join(", ")}.`}{" "}
+                <Link href="/budget?tab=loans" className="underline underline-offset-2">
+                  Compléter dans Prêts
+                </Link>
+                .
+              </Notice>
+            </div>
+          ) : null}
+
+          {monthLoanPayments.length === 0 ? (
+            <Notice tone="info">
+              Aucune échéance de prêt en {monthLabel} : soit aucun prêt ne couvre ce mois,
+              soit leur terme est atteint, soit leur solde enregistré est à zéro.
+            </Notice>
+          ) : (
+            <TableShell caption={`Échéances de prêt — ${monthLabel}`}>
+              <thead>
+                <tr>
+                  <th scope="col" className={thClass}>
+                    Date
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Prêt
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Nature
+                  </th>
+                  <th scope="col" className={`${thClass} text-right`}>
+                    Montant
+                  </th>
+                  <th scope="col" className={thClass}>
+                    Détail
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthLoanPayments.map((payment) => (
+                  <tr key={`${payment.loanId}|${toDateOnlyString(payment.date)}`}>
+                    <td className={`${tdClass} whitespace-nowrap`}>
+                      {formatDateOnly(payment.date)}
+                    </td>
+                    <td className={tdClass}>
+                      {payment.label}{" "}
+                      {payment.archived ? <Badge>Archivé</Badge> : null}
+                    </td>
+                    <td className={tdClass}>
+                      {payment.interestOnly ? "Intérêts seuls (différé)" : "Amortissement"}
+                    </td>
+                    <td className={`${tdClass} whitespace-nowrap text-right tabular-nums`}>
+                      {payment.amount === null ? (
+                        <span className="text-zinc-500 dark:text-zinc-400">
+                          non renseigné
+                        </span>
+                      ) : (
+                        formatMoney({ amount: payment.amount, currency: payment.currency })
+                      )}
+                    </td>
+                    <td className={`${tdClass} text-xs text-zinc-500 dark:text-zinc-400`}>
+                      {payment.instalment !== null && payment.insurance !== null ? (
+                        <>
+                          Mensualité{" "}
+                          {formatMoney({
+                            amount: payment.instalment,
+                            currency: payment.currency,
+                          })}{" "}
+                          + assurance{" "}
+                          {formatMoney({
+                            amount: payment.insurance,
+                            currency: payment.currency,
+                          })}
+                        </>
+                      ) : (
+                        <span className="text-amber-700 dark:text-amber-300">
+                          {[
+                            payment.instalment === null
+                              ? "mensualité inconnue (taux ou durée non renseignés)"
+                              : null,
+                            payment.insurance === null
+                              ? "assurance non renseignée"
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                {[...loanTotals.entries()].map(([currency, amount]) => (
+                  <tr key={currency}>
+                    <th scope="row" colSpan={3} className={`${tdClass} text-right font-semibold`}>
+                      Total des échéances de prêt ({currency})
+                    </th>
+                    <td
+                      className={`${tdClass} whitespace-nowrap text-right font-semibold tabular-nums`}
+                    >
+                      {formatMoney({ amount, currency })}
+                    </td>
+                    <td className={tdClass} />
+                  </tr>
+                ))}
+              </tfoot>
+            </TableShell>
+          )}
+
+          <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+            Montant = mensualité (capital + intérêts) + assurance. Pendant un différé,
+            seule l&apos;assurance et les intérêts sont dus. Un taux, une durée ou une
+            assurance non renseignés laissent la part correspondante inconnue — jamais à
+            zéro — et le total ne retient alors que la part connue. Si une série récurrente
+            couvre déjà ce prêt, elle compte une seconde fois : supprimez-la pour ne compter
+            qu&apos;une fois.
+          </p>
+        </Card>
+      ) : null}
+
       <Card
         title="Séries récurrentes"
         description="Une série décrit une recette ou une dépense attendue — loyer, abonnement, taxe, salaire. Elle n'écrit rien dans le budget : chaque mois, elle alimente la liste des échéances à traiter, et le montant se confirme dans la devise du compte, sans conversion. Cadence mensuelle, trimestrielle ou annuelle."
@@ -960,12 +1180,13 @@ export async function ForecastSection({
 
       <Card
         title="Échéancier des 6 prochains mois"
-        description="Échéances à venir des séries, calculées depuis le calendrier, salaire compris : la simulation des jours cliqués dans Salaire (« simulé »), ou le montant déjà enregistré (« enregistré »). Rien n'est matérialisé d'avance, un mois sans jour cliqué n'affiche aucun salaire — jamais un zéro — et aucune devise n'est convertie."
+        description="Échéances à venir des séries, calculées depuis le calendrier, salaire compris : la simulation des jours cliqués dans Salaire (« simulé »), ou le montant déjà enregistré (« enregistré »). Les échéances de prêt y entrent aussi, d'après leurs conditions, et restent lisibles dans la colonne « Dont prêt ». Rien n'est matérialisé d'avance, un mois sans jour cliqué n'affiche aucun salaire — jamais un zéro — et aucune devise n'est convertie."
       >
-        {entries.length === 0 && monthPlans.every((plan) => plan.salary === null) ? (
+        {monthPlans.every((plan) => plan.totals.length === 0) ? (
           <Notice tone="info">
-            Aucune série et aucun jour de salaire cliqué : l&apos;échéancier se remplira dès
-            la première série définie, ou dès que des jours seront planifiés dans Salaire.
+            Aucune série, aucun jour de salaire cliqué et aucune échéance de prêt :
+            l&apos;échéancier se remplira dès la première série définie, dès que des jours
+            seront planifiés dans Salaire, ou dès qu&apos;un prêt aura une première échéance.
           </Notice>
         ) : (
           <>
@@ -983,6 +1204,9 @@ export async function ForecastSection({
                 </th>
                 <th scope="col" className={`${thClass} text-right`}>
                   Dont salaire
+                </th>
+                <th scope="col" className={`${thClass} text-right`}>
+                  Dont prêt
                 </th>
                 <th scope="col" className={`${thClass} text-right`}>
                   Dépenses prévues
@@ -1003,7 +1227,7 @@ export async function ForecastSection({
                 upcoming.totals.length === 0 ? (
                   <tr key={upcoming.key}>
                     <td className={tdClass}>{upcoming.label}</td>
-                    <td className={`${tdClass} text-zinc-500 dark:text-zinc-400`} colSpan={7}>
+                    <td className={`${tdClass} text-zinc-500 dark:text-zinc-400`} colSpan={8}>
                       Aucune échéance prévue
                     </td>
                   </tr>
@@ -1011,6 +1235,7 @@ export async function ForecastSection({
                   upcoming.totals.map((totals) => {
                     const balance =
                       balancesByMonth.get(upcoming.key)?.get(totals.currency) ?? null;
+                    const loanAmount = upcoming.loans.get(totals.currency) ?? null;
 
                     return (
                     <tr key={`${upcoming.key}|${totals.currency}`}>
@@ -1032,6 +1257,13 @@ export async function ForecastSection({
                                 : "simulé"}
                             </span>
                           </>
+                        ) : (
+                          <span className="text-zinc-500 dark:text-zinc-400">—</span>
+                        )}
+                      </td>
+                      <td className={`${tdClass} whitespace-nowrap text-right tabular-nums`}>
+                        {loanAmount !== null ? (
+                          formatMoney({ amount: loanAmount, currency: totals.currency })
                         ) : (
                           <span className="text-zinc-500 dark:text-zinc-400">—</span>
                         )}
@@ -1066,9 +1298,10 @@ export async function ForecastSection({
               Solde simulé : cumul enregistré de la devise avant la période, report simulé
               du mois affiché compris (ses échéances non tranchées et son salaire simulé),
               avancé mois par mois par les opérations déjà saisies et les mouvements prévus
-              — chaque mouvement ne compte qu&apos;une fois.
+              — chaque mouvement ne compte qu&apos;une fois, échéances de prêt comprises.
               « — » : aucune opération enregistrée dans cette devise, un solde inconnu
-              n&apos;est pas un zéro.
+              n&apos;est pas un zéro ; ou aucune échéance de prêt pour la colonne « Dont
+              prêt ».
             </p>
             {simulatedBalances === null ? (
               <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
