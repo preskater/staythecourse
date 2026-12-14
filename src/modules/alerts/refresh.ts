@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
-import { currentMonthKey, monthRange, parseMonthKey } from "@/lib/dates";
+import { currentMonthKey, monthRange, parseMonthKey, todayDateOnly } from "@/lib/dates";
+import { publicEnv } from "@/lib/env";
 import {
   evaluateBudgetOverrun,
   evaluateBudgetThreshold,
@@ -25,6 +26,15 @@ import {
 } from "@/modules/agents/policy.repository";
 import { evaluateStaleIntegration } from "@/modules/integrations/alerts";
 import { listConnections } from "@/modules/integrations/repository";
+import {
+  evaluateClientConcentration,
+  evaluateOverdueInvoice,
+  evaluatePaymentDelayPattern,
+  evaluateRunwayDeterioration,
+  evaluateUpcomingObligation,
+} from "@/modules/micro-business/alerts";
+import { computeCashForecast } from "@/modules/micro-business/cash-forecast";
+import { loadCashForecastData } from "@/modules/micro-business/cash-forecast.repository";
 import { evaluateOverdueEvent } from "@/modules/real-estate/alerts";
 import { listDueCashflows } from "@/modules/real-estate/repository";
 import type { Viewer } from "@/modules/identity/scope";
@@ -64,8 +74,10 @@ export async function refreshAlerts(
   const monthKey = currentMonthKey(now);
   const { year, month } = parseMonthKey(monthKey);
   const range = monthRange(year, month);
+  const timeZone = publicEnv.NEXT_PUBLIC_DEFAULT_TIME_ZONE;
+  const asOf = todayDateOnly(timeZone, now);
 
-  const [ruleRows, accounts, balanceTotals, budgets, monthSeries, connections, dueCashflows, existing, aiBudgets] =
+  const [ruleRows, accounts, balanceTotals, budgets, monthSeries, connections, dueCashflows, existing, aiBudgets, cashData] =
     await Promise.all([
       listAlertRules(viewer.workspaceId),
       listAccountsForManagement(viewer),
@@ -76,6 +88,7 @@ export async function refreshAlerts(
       listDueCashflows(viewer, { until: now }),
       listAlerts(viewer),
       listAiBudgets(viewer.workspaceId),
+      loadCashForecastData(viewer.workspaceId, { asOf, timeZone }),
     ]);
   // The month the budget rules above use (UTC key); spend follows the overview rule.
   const aiSpends =
@@ -114,6 +127,8 @@ export async function refreshAlerts(
   const reportRows = buildBudgetReport(budgets, monthSeries.transactions);
   const budgetRuleOptions = { monthKey, truncated: monthSeries.truncated };
 
+  const cashForecast = computeCashForecast(cashData);
+
   const candidates = [
     ...evaluateLowBalance(accountBalances, ruleFor("LOW_BALANCE")),
     ...evaluateBudgetOverrun(reportRows, ruleFor("BUDGET_OVERRUN"), budgetRuleOptions),
@@ -130,6 +145,13 @@ export async function refreshAlerts(
     ...evaluateAiBudgetThreshold(aiBudgets, aiSpends, ruleFor("AI_BUDGET_THRESHOLD"), {
       monthKey,
       percentFor: percentFor("thresholdPercent"),
+    }),
+    ...evaluateOverdueInvoice(cashData.receivables, ruleFor("OVERDUE_INVOICE"), { asOf }),
+    ...evaluatePaymentDelayPattern(cashData.historyDelays, ruleFor("PAYMENT_DELAY_PATTERN")),
+    ...evaluateClientConcentration(cashData.receivables, ruleFor("CLIENT_CONCENTRATION")),
+    ...evaluateRunwayDeterioration(cashForecast, ruleFor("RUNWAY_DETERIORATION")),
+    ...evaluateUpcomingObligation(cashData.businessExpenses, ruleFor("UPCOMING_OBLIGATION"), {
+      asOf,
     }),
   ];
 

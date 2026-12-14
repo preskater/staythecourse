@@ -14,12 +14,19 @@ import { listBusinessExpenses, listQuotes, listRevenueDocuments } from "./reposi
 
 type ImportedInvoiceRow = {
   id: string;
+  connectionId: string;
   externalId: string;
   number: string | null;
   currency: string;
   amountDue: Decimal | string | number;
   dueAt: Date | null;
+  customerExternalId: string | null;
+  project: { clientId: string | null; client: { name: string } | null } | null;
 };
+
+function normalizedNameKey(name: string): string {
+  return `name:${name.trim().replace(/\s+/g, " ").toLocaleLowerCase("fr")}`;
+}
 
 export async function loadCashForecastData(
   workspaceId: string,
@@ -34,11 +41,14 @@ export async function loadCashForecastData(
       where: { workspaceId, kind: "INVOICE", status: "OPEN" },
       select: {
         id: true,
+        connectionId: true,
         externalId: true,
         number: true,
         currency: true,
         amountDue: true,
         dueAt: true,
+        customerExternalId: true,
+        project: { select: { clientId: true, client: { select: { name: true } } } },
       },
       orderBy: [{ externalId: "asc" }],
     }) as Promise<ImportedInvoiceRow[]>,
@@ -60,6 +70,12 @@ export async function loadCashForecastData(
         amount: statement.outstanding,
         currency: document.currency,
         dueDay: document.dueOn,
+        clientKey: document.clientId
+          ? `client:${document.clientId}`
+          : document.clientName
+            ? normalizedNameKey(document.clientName)
+            : null,
+        clientName: document.clientName,
       });
     }
 
@@ -80,9 +96,47 @@ export async function loadCashForecastData(
     }
   }
 
-  for (const row of importedRows) {
-    const amount = new Decimal(row.amountDue.toString());
-    if (!amount.greaterThan(0)) continue;
+  const importedWithAmount = importedRows
+    .map((row) => ({ row, amount: new Decimal(row.amountDue.toString()) }))
+    .filter(({ amount }) => amount.greaterThan(0));
+
+  const pendingCustomerRows = importedWithAmount.filter(
+    ({ row }) => !row.project?.clientId && row.customerExternalId,
+  );
+  let customerNames = new Map<string, string | null>();
+  if (pendingCustomerRows.length > 0) {
+    const customerRows = await prisma.billingCustomer.findMany({
+      where: {
+        workspaceId,
+        connectionId: { in: [...new Set(pendingCustomerRows.map(({ row }) => row.connectionId))] },
+        externalId: {
+          in: [...new Set(pendingCustomerRows.map(({ row }) => row.customerExternalId as string))],
+        },
+      },
+      select: { connectionId: true, externalId: true, name: true },
+    });
+    customerNames = new Map(
+      customerRows.map((customer) => [
+        `${customer.connectionId}|${customer.externalId}`,
+        customer.name,
+      ]),
+    );
+  }
+
+  for (const { row, amount } of importedWithAmount) {
+    let clientKey: string | null = null;
+    let clientName: string | null = null;
+    if (row.project?.clientId) {
+      clientKey = `client:${row.project.clientId}`;
+      clientName = row.project.client?.name ?? null;
+    } else if (row.customerExternalId) {
+      clientKey = `customer:${row.connectionId}:${row.customerExternalId}`;
+      clientName =
+        customerNames.get(`${row.connectionId}|${row.customerExternalId}`) ?? null;
+    } else if (row.project?.client?.name) {
+      clientKey = normalizedNameKey(row.project.client.name);
+      clientName = row.project.client.name;
+    }
     receivables.push({
       id: row.id,
       source: "IMPORTED",
@@ -90,6 +144,8 @@ export async function loadCashForecastData(
       amount,
       currency: row.currency.toUpperCase(),
       dueDay: row.dueAt ? dateOnlyInTimeZone(row.dueAt, options.timeZone) : null,
+      clientKey,
+      clientName,
     });
   }
 

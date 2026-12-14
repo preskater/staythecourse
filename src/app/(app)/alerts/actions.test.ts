@@ -46,6 +46,11 @@ const VALID_RULES = {
   overdueEvent: { enabled: true, thresholdDays: "0" },
   aiBudgetOverrun: { enabled: true, thresholdPercent: "5" },
   aiBudgetThreshold: { enabled: true, thresholdPercent: "75" },
+  overdueInvoice: { enabled: true, thresholdDays: "1" },
+  paymentDelayPattern: { enabled: true, thresholdDays: "12" },
+  clientConcentration: { enabled: true, thresholdPercent: "40" },
+  runwayDeterioration: { enabled: true, thresholdDays: "21" },
+  upcomingObligation: { enabled: true, thresholdDays: "10" },
 };
 
 beforeEach(() => {
@@ -129,15 +134,25 @@ describe("saveAlertRulesAction", () => {
       "OVERDUE_EVENT",
       "AI_BUDGET_OVERRUN",
       "AI_BUDGET_THRESHOLD",
+      "OVERDUE_INVOICE",
+      "PAYMENT_DELAY_PATTERN",
+      "CLIENT_CONCENTRATION",
+      "RUNWAY_DETERIORATION",
+      "UPCOMING_OBLIGATION",
     ]);
     expect(configs.find((config) => config.kind === "AI_BUDGET_THRESHOLD")?.thresholdPercent?.toString()).toBe("75");
+    expect(configs.find((config) => config.kind === "OVERDUE_INVOICE")?.thresholdDays).toBe(1);
+    expect(configs.find((config) => config.kind === "PAYMENT_DELAY_PATTERN")?.thresholdDays).toBe(12);
+    expect(configs.find((config) => config.kind === "CLIENT_CONCENTRATION")?.thresholdPercent?.toString()).toBe("40");
+    expect(configs.find((config) => config.kind === "RUNWAY_DETERIORATION")?.thresholdDays).toBe(21);
+    expect(configs.find((config) => config.kind === "UPCOMING_OBLIGATION")?.thresholdDays).toBe(10);
     // The rule change is audited, with no threshold value in the trail.
     expect(recordAuditMock).toHaveBeenCalledWith(
       expect.objectContaining({
         workspaceId: OWNER.workspace.id,
         action: "alert_rules.save",
         entityType: "ALERT_RULE",
-        metadata: { enabledCount: 8 },
+        metadata: { enabledCount: 13 },
       }),
     );
 
