@@ -14,6 +14,8 @@ import {
   listTransactionsForSeries,
 } from "@/modules/budget/repository";
 import { evaluateAiBudgetOverrun, evaluateAiBudgetThreshold } from "@/modules/ai-costs/budgets";
+import { evaluateCostWaste } from "@/modules/ai-costs/waste";
+import { readWasteSignals } from "@/modules/ai-costs/waste.repository";
 import { listAiBudgets, readAiBudgetSpend } from "@/modules/ai-costs/repository";
 import { evaluateStaleIntegration } from "@/modules/integrations/alerts";
 import { listConnections } from "@/modules/integrations/repository";
@@ -33,9 +35,10 @@ import { resolveAlertRules, type AlertKind } from "./domain";
  * silences the warning.
  *
  * The pass is bounded: accounts with their grouped balances, the month's budgets and
- * transactions, the connections, the due cashflows, the stored episodes. A read that
- * could be partial (the month series hitting its row bound) makes the depending rules
- * stay quiet rather than accuse on half-read data.
+ * transactions, the connections, the due cashflows, the AI budgets and the cost-waste
+ * signals (a bounded window of ledger days and provider cost lines). A read that
+ * could be partial (the month series hitting its row bound, or the cost lines hitting
+ * theirs) makes the depending rules stay quiet rather than accuse on half-read data.
  */
 
 export type AlertRefreshSummary = {
@@ -56,7 +59,7 @@ export async function refreshAlerts(
   const { year, month } = parseMonthKey(monthKey);
   const range = monthRange(year, month);
 
-  const [ruleRows, accounts, balanceTotals, budgets, monthSeries, connections, dueCashflows, existing, aiBudgets] =
+  const [ruleRows, accounts, balanceTotals, budgets, monthSeries, connections, dueCashflows, existing, aiBudgets, wasteSignals] =
     await Promise.all([
       listAlertRules(workspaceId),
       listAccountsForManagement(workspaceId),
@@ -67,6 +70,7 @@ export async function refreshAlerts(
       listDueCashflows(workspaceId, { until: now }),
       listAlerts(workspaceId),
       listAiBudgets(workspaceId),
+      readWasteSignals(workspaceId, { now }),
     ]);
   // The month the budget rules above use (UTC key); spend follows the overview rule.
   const aiSpends =
@@ -104,6 +108,7 @@ export async function refreshAlerts(
     ...evaluateOverdueEvent(dueCashflows, ruleFor("OVERDUE_EVENT"), { now }),
     ...evaluateAiBudgetOverrun(aiBudgets, aiSpends, ruleFor("AI_BUDGET_OVERRUN"), { monthKey }),
     ...evaluateAiBudgetThreshold(aiBudgets, aiSpends, ruleFor("AI_BUDGET_THRESHOLD"), { monthKey }),
+    ...evaluateCostWaste(wasteSignals, ruleFor, { now, monthKey }),
   ];
 
   const plan = planAlertChanges(

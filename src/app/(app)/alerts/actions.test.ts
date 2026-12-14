@@ -46,6 +46,12 @@ const VALID_RULES = {
   overdueEvent: { enabled: true, thresholdDays: "0" },
   aiBudgetOverrun: { enabled: true, thresholdPercent: "5" },
   aiBudgetThreshold: { enabled: true, thresholdPercent: "75" },
+  unusualBurn: { enabled: true, thresholdPercent: "50", thresholdDays: "7" },
+  idleSeats: { enabled: true, thresholdPercent: "25", thresholdDays: "14" },
+  duplicatedTools: { enabled: true },
+  runawayKey: { enabled: true, thresholdPercent: "100", thresholdDays: "7" },
+  expensiveFallback: { enabled: true, thresholdPercent: "0", thresholdDays: "30" },
+  expiringCredits: { enabled: true, thresholdDays: "7" },
 };
 
 beforeEach(() => {
@@ -129,6 +135,12 @@ describe("saveAlertRulesAction", () => {
       "OVERDUE_EVENT",
       "AI_BUDGET_OVERRUN",
       "AI_BUDGET_THRESHOLD",
+      "UNUSUAL_BURN",
+      "IDLE_SEATS",
+      "DUPLICATED_TOOLS",
+      "RUNAWAY_KEY",
+      "EXPENSIVE_FALLBACK",
+      "EXPIRING_CREDITS",
     ]);
     expect(configs.find((config) => config.kind === "AI_BUDGET_THRESHOLD")?.thresholdPercent?.toString()).toBe("75");
     // The rule change is audited, with no threshold value in the trail.
@@ -137,7 +149,7 @@ describe("saveAlertRulesAction", () => {
         workspaceId: OWNER.workspace.id,
         action: "alert_rules.save",
         entityType: "ALERT_RULE",
-        metadata: { enabledCount: 8 },
+        metadata: { enabledCount: 14 },
       }),
     );
 

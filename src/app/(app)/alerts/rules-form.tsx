@@ -345,6 +345,230 @@ export function RulesForm({ defaults }: { defaults: AlertRulesFormValues }) {
         </div>
       </fieldset>
 
+      <fieldset className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+        <legend className="px-1 text-sm font-medium">Détection du gaspillage (Coûts IA)</legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+          Détecteurs déterministes, sans score ni modèle : une fenêtre, un seuil, une comparaison.
+          Chaque règle se tait quand ses données sont absentes ou trop rares — une donnée manquante
+          n&apos;est jamais lue comme un zéro.
+        </p>
+
+        <div className="flex flex-col gap-4">
+          <div className="grid gap-3 border-t border-zinc-100 pt-3 first:border-t-0 first:pt-0 sm:grid-cols-3 dark:border-zinc-800">
+            <div className="sm:col-span-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" className="h-4 w-4" {...form.register("unusualBurn.enabled")} />
+                {ALERT_KIND_LABELS.UNUSUAL_BURN}
+              </label>
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                {ALERT_RULE_DESCRIPTIONS.UNUSUAL_BURN}
+              </p>
+            </div>
+            <Field
+              label="Fenêtre récente (jours)"
+              htmlFor="alert-burn-window"
+              error={errors.unusualBurn?.thresholdDays?.message}
+              hint="Vide : 7 jours. La base reste fixée à 28 jours."
+            >
+              <input
+                id="alert-burn-window"
+                className={inputClass}
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="7"
+                {...form.register("unusualBurn.thresholdDays")}
+              />
+            </Field>
+            <Field
+              label="Hausse (%)"
+              htmlFor="alert-burn-percent"
+              error={errors.unusualBurn?.thresholdPercent?.message}
+              hint="Vide : 50 % au-dessus de la moyenne de base."
+            >
+              <input
+                id="alert-burn-percent"
+                className={inputClass}
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="50"
+                {...form.register("unusualBurn.thresholdPercent")}
+              />
+            </Field>
+          </div>
+
+          <div className="grid gap-3 border-t border-zinc-100 pt-3 sm:grid-cols-3 dark:border-zinc-800">
+            <div className="sm:col-span-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" className="h-4 w-4" {...form.register("idleSeats.enabled")} />
+                {ALERT_KIND_LABELS.IDLE_SEATS}
+              </label>
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                {ALERT_RULE_DESCRIPTIONS.IDLE_SEATS}
+              </p>
+            </div>
+            <Field
+              label="Fiabilité du relevé (jours)"
+              htmlFor="alert-idle-window"
+              error={errors.idleSeats?.thresholdDays?.message}
+              hint="Vide : 14 jours. Un relevé plus ancien est ignoré."
+            >
+              <input
+                id="alert-idle-window"
+                className={inputClass}
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="14"
+                {...form.register("idleSeats.thresholdDays")}
+              />
+            </Field>
+            <Field
+              label="Part inactive (%)"
+              htmlFor="alert-idle-percent"
+              error={errors.idleSeats?.thresholdPercent?.message}
+              hint="Vide : 25 % des sièges."
+            >
+              <input
+                id="alert-idle-percent"
+                className={inputClass}
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="25"
+                {...form.register("idleSeats.thresholdPercent")}
+              />
+            </Field>
+          </div>
+
+          <div className="border-t border-zinc-100 pt-3 dark:border-zinc-800">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input type="checkbox" className="h-4 w-4" {...form.register("duplicatedTools.enabled")} />
+              {ALERT_KIND_LABELS.DUPLICATED_TOOLS}
+            </label>
+            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+              {ALERT_RULE_DESCRIPTIONS.DUPLICATED_TOOLS}
+            </p>
+          </div>
+
+          <div className="grid gap-3 border-t border-zinc-100 pt-3 sm:grid-cols-3 dark:border-zinc-800">
+            <div className="sm:col-span-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" className="h-4 w-4" {...form.register("runawayKey.enabled")} />
+                {ALERT_KIND_LABELS.RUNAWAY_KEY}
+              </label>
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                {ALERT_RULE_DESCRIPTIONS.RUNAWAY_KEY}
+              </p>
+            </div>
+            <Field
+              label="Fenêtre récente (jours)"
+              htmlFor="alert-key-window"
+              error={errors.runawayKey?.thresholdDays?.message}
+              hint="Vide : 7 jours. La base reste fixée à 28 jours."
+            >
+              <input
+                id="alert-key-window"
+                className={inputClass}
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="7"
+                {...form.register("runawayKey.thresholdDays")}
+              />
+            </Field>
+            <Field
+              label="Hausse (%)"
+              htmlFor="alert-key-percent"
+              error={errors.runawayKey?.thresholdPercent?.message}
+              hint="Vide : 100 % (un doublement)."
+            >
+              <input
+                id="alert-key-percent"
+                className={inputClass}
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="100"
+                {...form.register("runawayKey.thresholdPercent")}
+              />
+            </Field>
+          </div>
+
+          <div className="grid gap-3 border-t border-zinc-100 pt-3 sm:grid-cols-3 dark:border-zinc-800">
+            <div className="sm:col-span-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  {...form.register("expensiveFallback.enabled")}
+                />
+                {ALERT_KIND_LABELS.EXPENSIVE_FALLBACK}
+              </label>
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                {ALERT_RULE_DESCRIPTIONS.EXPENSIVE_FALLBACK}
+              </p>
+            </div>
+            <Field
+              label="Fenêtre (jours)"
+              htmlFor="alert-fallback-window"
+              error={errors.expensiveFallback?.thresholdDays?.message}
+              hint="Vide : 30 jours."
+            >
+              <input
+                id="alert-fallback-window"
+                className={inputClass}
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="30"
+                {...form.register("expensiveFallback.thresholdDays")}
+              />
+            </Field>
+            <Field
+              label="Dépassement du principal (%)"
+              htmlFor="alert-fallback-percent"
+              error={errors.expensiveFallback?.thresholdPercent?.message}
+              hint="Vide : 0 % (tout coût supérieur au principal)."
+            >
+              <input
+                id="alert-fallback-percent"
+                className={inputClass}
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="0"
+                {...form.register("expensiveFallback.thresholdPercent")}
+              />
+            </Field>
+          </div>
+
+          <div className="grid gap-3 border-t border-zinc-100 pt-3 sm:grid-cols-3 dark:border-zinc-800">
+            <div className="sm:col-span-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  {...form.register("expiringCredits.enabled")}
+                />
+                {ALERT_KIND_LABELS.EXPIRING_CREDITS}
+              </label>
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                {ALERT_RULE_DESCRIPTIONS.EXPIRING_CREDITS}
+              </p>
+            </div>
+            <Field
+              label="Préavis avant renouvellement (jours)"
+              htmlFor="alert-credits-window"
+              error={errors.expiringCredits?.thresholdDays?.message}
+              hint="Vide : 7 jours."
+            >
+              <input
+                id="alert-credits-window"
+                className={inputClass}
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="7"
+                {...form.register("expiringCredits.thresholdDays")}
+              />
+            </Field>
+          </div>
+        </div>
+      </fieldset>
+
       <div className="flex flex-wrap items-center gap-2">
         <SubmitButton label="Enregistrer les règles" pending={isSubmitting} />
       </div>

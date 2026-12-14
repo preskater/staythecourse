@@ -1573,6 +1573,25 @@ age is not restorability: that verification is SO-04.
   follows the calendar month for every provider (the ledger has no per-provider invoice
   cycle); subscriptions renew on their own day, a renewal on the month's last day
   counting in that month. The forecast card lists every assumption.
+  The waste detectors (M12-06, `waste.ts`) reuse the alert engine and stay silent when
+  their data is missing or incomplete; each finding stores only its inputs, so the
+  reason is recomputed server-side. `UNUSUAL_BURN` compares metered spend (entries
+  without the `subscription` tag) over a 1–30 day window with the fixed 28 days before
+  it: `(recentDaily − baselineDaily) / baselineDaily × 100`, firing at the configured
+  percentage (default 50 %); it needs at least 5 baseline days with an entry and a
+  strictly positive baseline. `IDLE_SEATS` reads the latest GitHub Copilot seat
+  breakdown and fires when `inactiveThisCycle / total × 100` reaches the threshold
+  (default 25 %), ignoring a reading older than the configured window (default 14
+  days). `DUPLICATED_TOOLS` fires for two or more active subscriptions of the same
+  provider and currency. `RUNAWAY_KEY` applies the burn formula per provider
+  `apiKeyId` (default 100 %), using only cost lines that report one. `EXPENSIVE_FALLBACK`
+  compares each active agent's latest configured fallback model spend with its primary
+  model over the window and fires at the configured percentage (default 0 %, i.e. any
+  excess); both models must have cost lines. `EXPIRING_CREDITS` fires when a
+  subscription with a declared allowance still has `allowance − metered spend > 0`
+  within the configured days before its next renewal, and stays silent when there is
+  no metered entry. All six are `ai-costs` alerts, dismissible and resolvable like the
+  others; changing a rule re-evaluates them immediately.
   There is no cost entry UI, no import, no provider synchronisation, no exchange-rate conversion and no
   profitability calculation yet. Finalization is per entry, not a separate
   period-closing record: every entry of a period must be finalized to close it.

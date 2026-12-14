@@ -43,6 +43,12 @@ export const ALERT_KINDS = [
   "OVERDUE_EVENT",
   "AI_BUDGET_OVERRUN",
   "AI_BUDGET_THRESHOLD",
+  "UNUSUAL_BURN",
+  "IDLE_SEATS",
+  "DUPLICATED_TOOLS",
+  "RUNAWAY_KEY",
+  "EXPENSIVE_FALLBACK",
+  "EXPIRING_CREDITS",
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
@@ -59,6 +65,12 @@ export const ALERT_KIND_MODULES: Record<AlertKind, ModuleKey> = {
   OVERDUE_EVENT: "real-estate",
   AI_BUDGET_OVERRUN: "ai-costs",
   AI_BUDGET_THRESHOLD: "ai-costs",
+  UNUSUAL_BURN: "ai-costs",
+  IDLE_SEATS: "ai-costs",
+  DUPLICATED_TOOLS: "ai-costs",
+  RUNAWAY_KEY: "ai-costs",
+  EXPENSIVE_FALLBACK: "ai-costs",
+  EXPIRING_CREDITS: "ai-costs",
 };
 
 export function isAlertVisible(kind: AlertKind, modules: readonly ModuleKey[]): boolean {
@@ -74,6 +86,12 @@ export const ALERT_KIND_LABELS: Record<AlertKind, string> = {
   OVERDUE_EVENT: "Échéance dépassée",
   AI_BUDGET_OVERRUN: "Dépassement de budget IA",
   AI_BUDGET_THRESHOLD: "Seuil de budget IA atteint",
+  UNUSUAL_BURN: "Consommation IA inhabituelle",
+  IDLE_SEATS: "Sièges inactifs",
+  DUPLICATED_TOOLS: "Outils en doublon",
+  RUNAWAY_KEY: "Clé API emballée",
+  EXPENSIVE_FALLBACK: "Modèle de repli coûteux",
+  EXPIRING_CREDITS: "Crédits inutilisés avant renouvellement",
 };
 
 /** The lifecycle. Kept in sync with the `AlertStatus` enum in the schema. */
@@ -423,6 +441,174 @@ function describeAiBudgetThreshold(inputs: z.infer<typeof AI_BUDGET_THRESHOLD_IN
   };
 }
 
+/* ------------------------------------------------------------------ Cost waste */
+
+const UNUSUAL_BURN_INPUTS = z.object({
+  currency: z.string(),
+  month: z.string(),
+  windowDays: z.string(),
+  baselineDays: z.string(),
+  recentTotal: z.string(),
+  baselineTotal: z.string(),
+  recentDaily: z.string(),
+  baselineDaily: z.string(),
+  increasePercent: z.string(),
+  thresholdPercent: z.string(),
+});
+
+function describeUnusualBurn(inputs: z.infer<typeof UNUSUAL_BURN_INPUTS>): DescribedAlert {
+  const recentTotal = money(inputs.recentTotal, inputs.currency);
+  const recentDaily = money(inputs.recentDaily, inputs.currency);
+  const baselineDaily = money(inputs.baselineDaily, inputs.currency);
+
+  if (recentTotal === null || recentDaily === null || baselineDaily === null) {
+    return unreadable(ALERT_KIND_LABELS.UNUSUAL_BURN);
+  }
+
+  return {
+    title: ALERT_KIND_LABELS.UNUSUAL_BURN,
+    reason: `Consommation mesurée (${inputs.currency}, ${monthLabelOf(inputs.month)}) : ${recentTotal} sur ${daysLabel(inputs.windowDays)}, soit ${recentDaily} par jour — ${frenchNumber(inputs.increasePercent)} % au-dessus de la moyenne de ${baselineDaily} par jour des ${daysLabel(inputs.baselineDays)} précédents (seuil : ${frenchNumber(inputs.thresholdPercent)} %).`,
+    tone: "warning",
+  };
+}
+
+const IDLE_SEATS_INPUTS = z.object({
+  organization: z.string(),
+  day: z.string(),
+  total: z.string(),
+  inactive: z.string(),
+  active: z.string(),
+  inactiveShare: z.string(),
+  thresholdPercent: z.string(),
+  maxAgeDays: z.string(),
+});
+
+function describeIdleSeats(inputs: z.infer<typeof IDLE_SEATS_INPUTS>): DescribedAlert {
+  let dayLabel = inputs.day;
+  try {
+    dayLabel = formatDateOnly(parseDateOnly(inputs.day));
+  } catch {
+    // Display-only fallback.
+  }
+
+  return {
+    title: ALERT_KIND_LABELS.IDLE_SEATS,
+    reason: `GitHub Copilot, organisation « ${inputs.organization} » : ${inputs.inactive} siège${inputs.inactive === "1" ? "" : "s"} inactif${inputs.inactive === "1" ? "" : "s"} sur ${inputs.total} (${frenchNumber(inputs.inactiveShare)} %), d'après le relevé du ${dayLabel} — au-delà du seuil de ${frenchNumber(inputs.thresholdPercent)} % ; un relevé de plus de ${daysLabel(inputs.maxAgeDays)} est ignoré.`,
+    tone: "warning",
+  };
+}
+
+const DUPLICATED_TOOLS_INPUTS = z.object({
+  provider: z.string(),
+  currency: z.string(),
+  count: z.string(),
+  plans: z.string(),
+  seats: z.string(),
+});
+
+function describeDuplicatedTools(inputs: z.infer<typeof DUPLICATED_TOOLS_INPUTS>): DescribedAlert {
+  return {
+    title: ALERT_KIND_LABELS.DUPLICATED_TOOLS,
+    reason: `${inputs.provider} (${inputs.currency}) : ${inputs.count} abonnements actifs — « ${inputs.plans} » — pour ${inputs.seats} siège${inputs.seats === "1" ? "" : "s"} au total. Vérifiez le chevauchement des outils.`,
+    tone: "warning",
+  };
+}
+
+const RUNAWAY_KEY_INPUTS = z.object({
+  provider: z.string(),
+  keyLabel: z.string(),
+  currency: z.string(),
+  month: z.string(),
+  windowDays: z.string(),
+  baselineDays: z.string(),
+  recentTotal: z.string(),
+  baselineTotal: z.string(),
+  recentDaily: z.string(),
+  baselineDaily: z.string(),
+  increasePercent: z.string(),
+  thresholdPercent: z.string(),
+});
+
+function describeRunawayKey(inputs: z.infer<typeof RUNAWAY_KEY_INPUTS>): DescribedAlert {
+  const recentTotal = money(inputs.recentTotal, inputs.currency);
+  const recentDaily = money(inputs.recentDaily, inputs.currency);
+  const baselineDaily = money(inputs.baselineDaily, inputs.currency);
+
+  if (recentTotal === null || recentDaily === null || baselineDaily === null) {
+    return unreadable(ALERT_KIND_LABELS.RUNAWAY_KEY);
+  }
+
+  return {
+    title: ALERT_KIND_LABELS.RUNAWAY_KEY,
+    reason: `${inputs.provider}, clé ${inputs.keyLabel} (${inputs.currency}, ${monthLabelOf(inputs.month)}) : ${recentTotal} sur ${daysLabel(inputs.windowDays)}, soit ${recentDaily} par jour — ${frenchNumber(inputs.increasePercent)} % au-dessus de sa moyenne de ${baselineDaily} par jour des ${daysLabel(inputs.baselineDays)} précédents (seuil : ${frenchNumber(inputs.thresholdPercent)} %).`,
+    tone: "warning",
+  };
+}
+
+const EXPENSIVE_FALLBACK_INPUTS = z.object({
+  agentName: z.string(),
+  primaryModel: z.string(),
+  fallbackModel: z.string(),
+  currency: z.string(),
+  month: z.string(),
+  windowDays: z.string(),
+  fallbackSpend: z.string(),
+  primarySpend: z.string(),
+  fallbackToPrimary: z.string(),
+  thresholdPercent: z.string(),
+});
+
+function describeExpensiveFallback(
+  inputs: z.infer<typeof EXPENSIVE_FALLBACK_INPUTS>,
+): DescribedAlert {
+  const fallbackSpend = money(inputs.fallbackSpend, inputs.currency);
+  const primarySpend = money(inputs.primarySpend, inputs.currency);
+
+  if (fallbackSpend === null || primarySpend === null) {
+    return unreadable(ALERT_KIND_LABELS.EXPENSIVE_FALLBACK);
+  }
+
+  return {
+    title: ALERT_KIND_LABELS.EXPENSIVE_FALLBACK,
+    reason: `Agent « ${inputs.agentName} » (${inputs.currency}, ${monthLabelOf(inputs.month)}) : le modèle de repli ${inputs.fallbackModel} a coûté ${fallbackSpend} sur ${daysLabel(inputs.windowDays)}, contre ${primarySpend} pour le modèle principal ${inputs.primaryModel} (${frenchNumber(inputs.fallbackToPrimary)} % ; seuil : ${frenchNumber(inputs.thresholdPercent)} %).`,
+    tone: "warning",
+  };
+}
+
+const EXPIRING_CREDITS_INPUTS = z.object({
+  provider: z.string(),
+  plan: z.string(),
+  currency: z.string(),
+  allowance: z.string(),
+  used: z.string(),
+  remaining: z.string(),
+  renewalDate: z.string(),
+  daysUntil: z.string(),
+  thresholdDays: z.string(),
+});
+
+function describeExpiringCredits(inputs: z.infer<typeof EXPIRING_CREDITS_INPUTS>): DescribedAlert {
+  const remaining = money(inputs.remaining, inputs.currency);
+  const allowance = money(inputs.allowance, inputs.currency);
+
+  if (remaining === null || allowance === null) {
+    return unreadable(ALERT_KIND_LABELS.EXPIRING_CREDITS);
+  }
+
+  let renewalLabel = inputs.renewalDate;
+  try {
+    renewalLabel = formatDateOnly(parseDateOnly(inputs.renewalDate));
+  } catch {
+    // Display-only fallback.
+  }
+
+  return {
+    title: ALERT_KIND_LABELS.EXPIRING_CREDITS,
+    reason: `${inputs.provider} — plan « ${inputs.plan} » : ${remaining} d'allocation incluse encore inutilisés sur ${allowance}, avant le renouvellement du ${renewalLabel} (dans ${daysLabel(inputs.daysUntil)} ; seuil : ${daysLabel(inputs.thresholdDays)}).`,
+    tone: "warning",
+  };
+}
+
 /** An alert whose stored inputs cannot be read is explained as such, never rendered blank. */
 function unreadable(title: string): DescribedAlert {
   return {
@@ -476,6 +662,30 @@ export function describeAlert(alert: { kind: AlertKind; inputs: unknown }): Desc
       const result = AI_BUDGET_THRESHOLD_INPUTS.safeParse(value);
       return result.success ? describeAiBudgetThreshold(result.data) : unreadable(ALERT_KIND_LABELS.AI_BUDGET_THRESHOLD);
     },
+    UNUSUAL_BURN: (value) => {
+      const result = UNUSUAL_BURN_INPUTS.safeParse(value);
+      return result.success ? describeUnusualBurn(result.data) : unreadable(ALERT_KIND_LABELS.UNUSUAL_BURN);
+    },
+    IDLE_SEATS: (value) => {
+      const result = IDLE_SEATS_INPUTS.safeParse(value);
+      return result.success ? describeIdleSeats(result.data) : unreadable(ALERT_KIND_LABELS.IDLE_SEATS);
+    },
+    DUPLICATED_TOOLS: (value) => {
+      const result = DUPLICATED_TOOLS_INPUTS.safeParse(value);
+      return result.success ? describeDuplicatedTools(result.data) : unreadable(ALERT_KIND_LABELS.DUPLICATED_TOOLS);
+    },
+    RUNAWAY_KEY: (value) => {
+      const result = RUNAWAY_KEY_INPUTS.safeParse(value);
+      return result.success ? describeRunawayKey(result.data) : unreadable(ALERT_KIND_LABELS.RUNAWAY_KEY);
+    },
+    EXPENSIVE_FALLBACK: (value) => {
+      const result = EXPENSIVE_FALLBACK_INPUTS.safeParse(value);
+      return result.success ? describeExpensiveFallback(result.data) : unreadable(ALERT_KIND_LABELS.EXPENSIVE_FALLBACK);
+    },
+    EXPIRING_CREDITS: (value) => {
+      const result = EXPIRING_CREDITS_INPUTS.safeParse(value);
+      return result.success ? describeExpiringCredits(result.data) : unreadable(ALERT_KIND_LABELS.EXPIRING_CREDITS);
+    },
   };
 
   return parsed[alert.kind](alert.inputs);
@@ -519,6 +729,18 @@ export const ALERT_RULE_DESCRIPTIONS: Record<AlertKind, string> = {
     "Déclenche quand la dépense IA du mois civil (entrées du registre dont la période commence dans le mois, remboursements déduits) dépasse un budget IA (onglet Budgets des Coûts IA), dans sa devise — aucune conversion. La marge est le pourcentage de dépassement à partir duquel l'alerte apparaît. Un budget sans aucune entrée ce mois-ci reste silencieux.",
   AI_BUDGET_THRESHOLD:
     "Déclenche quand la dépense IA du mois atteint le pourcentage configuré d'un budget IA, sans l'avoir encore dépassé. Elle se résout d'elle-même dès que le dépassement prend le relais. Un budget sans aucune entrée ce mois-ci reste silencieux.",
+  UNUSUAL_BURN:
+    "Déclenche quand la consommation mesurée (opérations hors abonnements) sur la fenêtre récente dépasse la moyenne journalière des 28 jours précédents. Formule : (moyenne récente − moyenne de base) ÷ moyenne de base × 100. Il faut au moins 5 jours de données dans la base et une base strictement positive, sinon la règle se tait. Le seuil est la hausse en pourcentage ; la fenêtre récente est le nombre de jours.",
+  IDLE_SEATS:
+    "Déclenche quand le dernier relevé GitHub Copilot d'une organisation compte au moins le pourcentage configuré de sièges inactifs sur le cycle. Un relevé plus ancien que la fenêtre de jours est ignoré : une donnée périmée ne prouve pas l'inactivité.",
+  DUPLICATED_TOOLS:
+    "Déclenche quand deux abonnements actifs ou plus existent pour le même fournisseur et la même devise à la même date. Le nom du fournisseur est comparé sans tenir compte de la casse ; deux offres d'un même fournisseur restent deux factures.",
+  RUNAWAY_KEY:
+    "Déclenche quand la consommation d'une clé API (ligne de coût fournisseur portant un identifiant de clé) dépasse sa propre moyenne journalière des 28 jours précédents, avec la même formule et les mêmes garde-fous que la consommation inhabituelle. Une clé sans identifiant n'est pas évaluée.",
+  EXPENSIVE_FALLBACK:
+    "Déclenche quand un modèle de repli configuré sur un agent coûte plus que le modèle principal de cet agent sur la fenêtre. Formule : coût du repli ÷ coût du principal × 100. Les deux modèles doivent avoir des lignes de coût dans la fenêtre, sinon la règle se tait. Le seuil est le pourcentage minimal au-dessus du principal.",
+  EXPIRING_CREDITS:
+    "Déclenche quand une allocation incluse d'abonnement reste partiellement inutilisée à l'approche du renouvellement (dans la fenêtre de jours). Il faut une allocation déclarée et au moins une entrée de consommation mesurée sur la période : sans donnée, aucun crédit n'est déclaré perdu.",
 };
 
 /** Applied when no row is stored yet, so the engine runs before any configuration. */
@@ -589,6 +811,58 @@ export const ALERT_RULE_DEFAULTS: Record<AlertKind, AlertRuleConfig> = {
     // Same preventive level as the personal budgets.
     thresholdPercent: new Decimal(80),
     thresholdDays: null,
+  },
+  UNUSUAL_BURN: {
+    kind: "UNUSUAL_BURN",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    // Half again the recent daily mean is a spike worth reading.
+    thresholdPercent: new Decimal(50),
+    thresholdDays: 7,
+  },
+  IDLE_SEATS: {
+    kind: "IDLE_SEATS",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    thresholdPercent: new Decimal(25),
+    // A seat reading older than two weeks cannot describe the current cycle.
+    thresholdDays: 14,
+  },
+  DUPLICATED_TOOLS: {
+    kind: "DUPLICATED_TOOLS",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    thresholdPercent: null,
+    thresholdDays: null,
+  },
+  RUNAWAY_KEY: {
+    kind: "RUNAWAY_KEY",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    // A key that doubled is the clearest runaway signal.
+    thresholdPercent: new Decimal(100),
+    thresholdDays: 7,
+  },
+  EXPENSIVE_FALLBACK: {
+    kind: "EXPENSIVE_FALLBACK",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    // Any fallback spend above its primary is worth a look.
+    thresholdPercent: new Decimal(0),
+    thresholdDays: 30,
+  },
+  EXPIRING_CREDITS: {
+    kind: "EXPIRING_CREDITS",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    thresholdPercent: null,
+    thresholdDays: 7,
   },
 };
 
@@ -692,6 +966,28 @@ const optionalDaysField = z
     return parsed;
   });
 
+/**
+ * Waste-detector window: bounded so the repository read stays bounded too. One to 30
+ * days, matching the detectors' own clamp.
+ */
+const optionalWasteWindowField = z
+  .string()
+  .trim()
+  .nullish()
+  .transform((value, ctx) => {
+    if (value === null || value === undefined || value === "") {
+      return null;
+    }
+
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 30) {
+      ctx.addIssue({ code: "custom", message: "Nombre de jours attendu entre 1 et 30." });
+      return z.NEVER;
+    }
+
+    return parsed;
+  });
+
 const amountRuleBlock = z.object({
   enabled: z.boolean(),
   thresholdAmount: optionalAmountField,
@@ -785,6 +1081,33 @@ export const alertRulesInputSchema = z.object({
     enabled: z.boolean(),
     thresholdPercent: optionalPercentField,
   }),
+  unusualBurn: z.object({
+    enabled: z.boolean(),
+    thresholdPercent: optionalPercentField,
+    thresholdDays: optionalWasteWindowField,
+  }),
+  idleSeats: z.object({
+    enabled: z.boolean(),
+    thresholdPercent: optionalPercentField,
+    thresholdDays: optionalWasteWindowField,
+  }),
+  duplicatedTools: z.object({
+    enabled: z.boolean(),
+  }),
+  runawayKey: z.object({
+    enabled: z.boolean(),
+    thresholdPercent: optionalPercentField,
+    thresholdDays: optionalWasteWindowField,
+  }),
+  expensiveFallback: z.object({
+    enabled: z.boolean(),
+    thresholdPercent: optionalPercentField,
+    thresholdDays: optionalWasteWindowField,
+  }),
+  expiringCredits: z.object({
+    enabled: z.boolean(),
+    thresholdDays: optionalWasteWindowField,
+  }),
 });
 
 export type AlertRulesInput = z.output<typeof alertRulesInputSchema>;
@@ -839,6 +1162,33 @@ export function toAlertRulesFormValues(
     aiBudgetThreshold: {
       enabled: byKind.get("AI_BUDGET_THRESHOLD")?.enabled ?? true,
       thresholdPercent: byKind.get("AI_BUDGET_THRESHOLD")?.thresholdPercent?.toString() ?? "",
+    },
+    unusualBurn: {
+      enabled: byKind.get("UNUSUAL_BURN")?.enabled ?? true,
+      thresholdPercent: byKind.get("UNUSUAL_BURN")?.thresholdPercent?.toString() ?? "",
+      thresholdDays: byKind.get("UNUSUAL_BURN")?.thresholdDays?.toString() ?? "",
+    },
+    idleSeats: {
+      enabled: byKind.get("IDLE_SEATS")?.enabled ?? true,
+      thresholdPercent: byKind.get("IDLE_SEATS")?.thresholdPercent?.toString() ?? "",
+      thresholdDays: byKind.get("IDLE_SEATS")?.thresholdDays?.toString() ?? "",
+    },
+    duplicatedTools: {
+      enabled: byKind.get("DUPLICATED_TOOLS")?.enabled ?? true,
+    },
+    runawayKey: {
+      enabled: byKind.get("RUNAWAY_KEY")?.enabled ?? true,
+      thresholdPercent: byKind.get("RUNAWAY_KEY")?.thresholdPercent?.toString() ?? "",
+      thresholdDays: byKind.get("RUNAWAY_KEY")?.thresholdDays?.toString() ?? "",
+    },
+    expensiveFallback: {
+      enabled: byKind.get("EXPENSIVE_FALLBACK")?.enabled ?? true,
+      thresholdPercent: byKind.get("EXPENSIVE_FALLBACK")?.thresholdPercent?.toString() ?? "",
+      thresholdDays: byKind.get("EXPENSIVE_FALLBACK")?.thresholdDays?.toString() ?? "",
+    },
+    expiringCredits: {
+      enabled: byKind.get("EXPIRING_CREDITS")?.enabled ?? true,
+      thresholdDays: byKind.get("EXPIRING_CREDITS")?.thresholdDays?.toString() ?? "",
     },
   };
 }
