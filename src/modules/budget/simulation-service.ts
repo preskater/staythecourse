@@ -8,6 +8,7 @@ import {
 } from "@/lib/dates";
 import { resolveAlertRules } from "@/modules/alerts/domain";
 import { listAlertRules } from "@/modules/alerts/repository";
+import type { Viewer } from "@/modules/identity/scope";
 import { resolveAccountFloor, suggestAccountFloor } from "./account-threshold";
 import { plannedOccurrences } from "./recurrence";
 import {
@@ -79,17 +80,18 @@ function endOfMonth(key: string): Date {
  * checks happen here, against the rows the signed-in workspace actually owns.
  */
 export async function runExpenseSimulation(input: {
-  workspaceId: string;
+  viewer: Viewer;
   values: ValidatedExpenseSimulationInput;
   now?: Date;
 }): Promise<ExpenseSimulationOutcome> {
   const now = input.now ?? new Date();
   const values = input.values;
+  const workspaceId = input.viewer.workspaceId;
 
   const [allAccounts, category] = await Promise.all([
-    listAccountsForManagement(input.workspaceId),
+    listAccountsForManagement(input.viewer),
     values.categoryId
-      ? findCategory(input.workspaceId, values.categoryId)
+      ? findCategory(workspaceId, values.categoryId)
       : Promise.resolve(null),
   ]);
 
@@ -189,33 +191,33 @@ export async function runExpenseSimulation(input: {
     ruleRows,
     budgetMonths,
   ] = await Promise.all([
-    listAccountBalanceTotals(input.workspaceId),
-    sumExpensesByAccount(input.workspaceId, {
+    listAccountBalanceTotals(input.viewer),
+    sumExpensesByAccount(input.viewer, {
       from: historyStart,
       to: currentMonthStart,
     }),
-    sumTransactionsByAccount(input.workspaceId, { before: start }),
-    listTransactionsForSeries(input.workspaceId, { from: start, to: end }),
-    listRecurringEntries(input.workspaceId),
-    listRecurringOccurrences(input.workspaceId, { from: start, to: end }),
-    findSalarySetting(input.workspaceId),
-    listSalaryRates(input.workspaceId),
-    listWorkDays(input.workspaceId, { from: start, to: end }),
+    sumTransactionsByAccount(input.viewer, { before: start }),
+    listTransactionsForSeries(input.viewer, { from: start, to: end }),
+    listRecurringEntries(workspaceId),
+    listRecurringOccurrences(workspaceId, { from: start, to: end }),
+    findSalarySetting(workspaceId),
+    listSalaryRates(workspaceId),
+    listWorkDays(workspaceId, { from: start, to: end }),
     Promise.all(
       horizon.keys.map((key) => {
         const parsed = parseMonthKey(key);
         return findTransactionByExternalRef(
-          input.workspaceId,
+          input.viewer,
           salaryBookingRef(parsed.year, parsed.month),
         );
       }),
     ),
-    listAlertRules(input.workspaceId),
+    listAlertRules(workspaceId),
     values.categoryId
       ? Promise.all(
           horizon.keys.map((key) => {
             const parsed = parseMonthKey(key);
-            return listBudgets(input.workspaceId, {
+            return listBudgets(input.viewer, {
               year: parsed.year,
               month: parsed.month,
             });

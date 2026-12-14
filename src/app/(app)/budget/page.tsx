@@ -14,12 +14,16 @@ import { BudgetTabs, resolveBudgetTab, type BudgetTab } from "./budget-tabs";
 import { BudgetsSection } from "./budgets-section";
 import { ForecastSection } from "./forecast-section";
 import { GoalsSection } from "./goals-section";
+import { LoansSection } from "./loans/loans-section";
+import { HouseholdSection } from "./household-section";
 import { OperationsSection } from "./operations-section";
 import { ReportSection } from "./report-section";
 import { SalarySection } from "./salary-section";
 import { SavingsThresholdCard } from "./savings-threshold-card";
 import { ExpenseSimulationModal } from "./expense-simulation-modal";
 import { listAccounts, listCategories } from "@/modules/budget/repository";
+import { canManageCategories } from "@/modules/identity/permissions";
+import { viewerOf } from "@/modules/identity/scope";
 import { DEFAULT_CURRENCY } from "@/lib/money";
 
 export const dynamic = "force-dynamic";
@@ -41,7 +45,7 @@ export default async function BudgetPage({
   const { year, month } = parseMonthKey(monthKey);
   const monthLabel = formatMonthLabel(year, month);
   const [accounts, categories] = await Promise.all([
-    listAccounts(user.workspace.id),
+    listAccounts(viewerOf(user)),
     listCategories(user.workspace.id),
   ]);
   const expenseCategories = categories.filter((category) => category.kind === "EXPENSE");
@@ -71,6 +75,7 @@ export default async function BudgetPage({
   const editBudgetId = readSearchParam(params, "editBudget");
   const editGoalId = readSearchParam(params, "editGoal");
   const editRecurringId = readSearchParam(params, "editRecurring");
+  const editLoanId = readSearchParam(params, "editLoan");
   // The rolling-average suggestion flow: open the budget form pre-filled from a link.
   const newBudgetCategory = readSearchParam(params, "newBudgetCategory");
   const newBudgetCurrency = readSearchParam(params, "newBudgetCurrency");
@@ -83,7 +88,14 @@ export default async function BudgetPage({
   const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
   const scopeAll = readSearchParam(params, "all") === "1";
 
-  const tab = resolveBudgetTab(readSearchParam(params, "tab"), { editBudgetId, editGoalId, editRecurringId });
+  const householdEnabled = user.workspace.kind === "FAMILY";
+  const tab = resolveBudgetTab(readSearchParam(params, "tab"), {
+    editBudgetId,
+    editGoalId,
+    editRecurringId,
+    editLoanId,
+    includeHousehold: householdEnabled,
+  });
 
   // Month and filters travel from tab to tab (and to the CSV export), so switching a
   // section never silently changes what is displayed. Edition identifiers are left out:
@@ -100,14 +112,17 @@ export default async function BudgetPage({
   if (scopeAll) baseParams.set("all", "1");
 
   const descriptions: Record<BudgetTab, string> = {
+    household: `Vue du foyer pour ${monthLabel} : revenus, dépenses, enveloppes et objectifs partagés, et les contributions de chaque membre. Seules les données marquées « Partagé » comptent, les devises ne sont jamais converties, et un mois sans donnée partagée est dit vide — jamais zéro.`,
     operations: scopeAll
       ? "Recherche dans tous les mois, tous les résultats filtrés. Les montants sont signés : une sortie est négative."
       : `Opérations de ${monthLabel}. Les montants sont signés : une sortie est négative.`,
     analysis: `Analyse de ${monthLabel} : totaux, tendance sur 12 mois, comparaison au mois précédent et à l'an dernier, et répartition par catégorie. Les transferts entre comptes comptent selon leur signe.`,
     budgets: `Budgets de ${monthLabel}, par catégorie et par devise. Les devises ne sont jamais converties.`,
     report: `Suivi du budget de ${monthLabel} : prévu, réalisé et reste par catégorie et par devise, sans conversion.`,
-    forecast: `Prévisions de ${monthLabel} : échéances attendues des séries récurrentes, salaire simulé du mois et échéancier des six mois suivants — salaire compris, avec solde simulé de fin de mois — à confirmer. Rien ne compte dans un total réel avant d'être enregistré.`,
+    forecast: `Prévisions de ${monthLabel} : échéances attendues des séries récurrentes, salaire simulé du mois, échéances de prêt et échéancier des six mois suivants — salaire et prêts compris, avec solde simulé de fin de mois. Les échéances de série se confirment ; celles de prêt restent en lecture seule. Rien ne compte dans un total réel avant d'être enregistré.`,
     goals: "Objectifs d'épargne ou de remboursement : progression, contributions datées, reste à atteindre et seuil de coussin de sécurité. Un solde inconnu ne vaut jamais zéro, et aucune devise n'est convertie.",
+    loans:
+      "Prêts de l'espace : capital, taux, durée, assurance et relevé de solde manuel. Les valeurs inconnues restent « non renseignées », jamais à zéro ; aucune devise n'est convertie et le coût mensuel affiché est celui de l'assurance uniquement.",
     salary: `Salaire simulé de ${monthLabel} : un taux horaire propre au mois (effectif à partir du mois saisi, jusqu'au prochain taux), un calendrier de jours prévus puis travaillés, et la recette du mois en un clic.`,
     accounts: "Comptes et catégories : soldes enregistrés, solde projeté de fin de mois (échéances en attente comprises), renommage, archivage, fusion et suppression. Tout ce qui est utilisé est dit avant d'être modifié.",
   };
@@ -190,11 +205,19 @@ export default async function BudgetPage({
         }
       />
 
-      <BudgetTabs current={tab} baseParams={baseParams} />
+      <BudgetTabs
+        current={tab}
+        baseParams={baseParams}
+        includeHousehold={householdEnabled}
+      />
+
+      {tab === "household" ? (
+        <HouseholdSection viewer={viewerOf(user)} monthKey={monthKey} />
+      ) : null}
 
       {tab === "operations" ? (
         <OperationsSection
-          workspaceId={user.workspace.id}
+          viewer={viewerOf(user)}
           monthKey={monthKey}
           filters={filters}
           editId={editId}
@@ -208,7 +231,7 @@ export default async function BudgetPage({
 
       {tab === "analysis" ? (
         <AnalysisSection
-          workspaceId={user.workspace.id}
+          viewer={viewerOf(user)}
           monthKey={monthKey}
           filters={filters}
           breakdownKind={breakdownKind}
@@ -217,7 +240,7 @@ export default async function BudgetPage({
 
       {tab === "budgets" ? (
         <BudgetsSection
-          workspaceId={user.workspace.id}
+          viewer={viewerOf(user)}
           monthKey={monthKey}
           editBudgetId={editBudgetId}
           newBudgetCategory={newBudgetCategory}
@@ -225,11 +248,11 @@ export default async function BudgetPage({
         />
       ) : null}
 
-      {tab === "report" ? <ReportSection workspaceId={user.workspace.id} monthKey={monthKey} /> : null}
+      {tab === "report" ? <ReportSection viewer={viewerOf(user)} monthKey={monthKey} /> : null}
 
       {tab === "forecast" ? (
         <ForecastSection
-          workspaceId={user.workspace.id}
+          viewer={viewerOf(user)}
           monthKey={monthKey}
           editRecurringId={editRecurringId}
         />
@@ -237,15 +260,23 @@ export default async function BudgetPage({
 
       {tab === "goals" ? (
         <>
-          <SavingsThresholdCard workspaceId={user.workspace.id} />
-          <GoalsSection workspaceId={user.workspace.id} editGoalId={editGoalId} />
+          <SavingsThresholdCard viewer={viewerOf(user)} />
+          <GoalsSection viewer={viewerOf(user)} editGoalId={editGoalId} />
         </>
       ) : null}
 
-      {tab === "salary" ? <SalarySection workspaceId={user.workspace.id} monthKey={monthKey} /> : null}
+      {tab === "loans" ? (
+        <LoansSection
+          workspaceId={user.workspace.id}
+          canLinkProperty={hasModule(user.workspace, "real-estate")}
+          editLoanId={editLoanId}
+        />
+      ) : null}
+
+      {tab === "salary" ? <SalarySection viewer={viewerOf(user)} monthKey={monthKey} /> : null}
 
       {tab === "accounts" ? (
-        <AccountsSection workspaceId={user.workspace.id} monthKey={monthKey} />
+        <AccountsSection viewer={viewerOf(user)} canManageCategories={canManageCategories(user.workspace.role)} monthKey={monthKey} />
       ) : null}
     </>
   );

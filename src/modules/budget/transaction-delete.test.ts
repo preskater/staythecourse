@@ -29,6 +29,9 @@ vi.mock("@/lib/db", () => ({ getPrisma: () => prisma }));
 
 const { deleteTransaction } = await import("./repository");
 
+const VIEWER = { workspaceId: "ws-1", userId: "user-1" };
+const WRITABLE = { OR: [{ scope: "SHARED" }, { userId: "user-1" }] };
+
 beforeEach(() => {
   findFirst.mockReset().mockResolvedValue({ transferGroupId: null });
   findMany.mockReset().mockResolvedValue([]);
@@ -45,12 +48,12 @@ describe("deleteTransaction — bank tombstones", () => {
       { externalRef: null },
     ]);
 
-    const result = await deleteTransaction("ws-1", "tx-1");
+    const result = await deleteTransaction(VIEWER, "tx-1");
 
     expect(result).toEqual({ deleted: true, deletedCount: 1, grouped: false });
     expect(transaction).toHaveBeenCalledTimes(1);
     expect(deleteMany).toHaveBeenCalledWith({
-      where: { id: "tx-1", workspaceId: "ws-1" },
+      where: { id: "tx-1", workspaceId: "ws-1", ...WRITABLE },
     });
     expect(tombstoneCreateMany).toHaveBeenCalledWith({
       data: [
@@ -72,11 +75,11 @@ describe("deleteTransaction — bank tombstones", () => {
     ]);
     deleteMany.mockResolvedValue({ count: 2 });
 
-    const result = await deleteTransaction("ws-1", "tx-leg-1");
+    const result = await deleteTransaction(VIEWER, "tx-leg-1");
 
     expect(result).toEqual({ deleted: true, deletedCount: 2, grouped: true });
     expect(deleteMany).toHaveBeenCalledWith({
-      where: { workspaceId: "ws-1", transferGroupId: "group-1" },
+      where: { workspaceId: "ws-1", transferGroupId: "group-1", ...WRITABLE },
     });
     expect(tombstoneCreateMany).toHaveBeenCalledWith({
       data: [
@@ -90,7 +93,7 @@ describe("deleteTransaction — bank tombstones", () => {
   it("does not tombstone a CSV import reference", async () => {
     findMany.mockResolvedValue([{ externalRef: "import:csv-row" }]);
 
-    await deleteTransaction("ws-1", "tx-1");
+    await deleteTransaction(VIEWER, "tx-1");
 
     expect(tombstoneCreateMany).not.toHaveBeenCalled();
   });
@@ -98,7 +101,7 @@ describe("deleteTransaction — bank tombstones", () => {
   it("writes nothing for an unknown or foreign transaction", async () => {
     findFirst.mockResolvedValue(null);
 
-    await expect(deleteTransaction("ws-1", "tx-other")).resolves.toEqual({
+    await expect(deleteTransaction(VIEWER, "tx-other")).resolves.toEqual({
       deleted: false,
       deletedCount: 0,
       grouped: false,

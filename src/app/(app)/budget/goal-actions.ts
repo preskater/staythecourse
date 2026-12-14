@@ -9,6 +9,13 @@ import {
 } from "@/lib/actions";
 import { requireModule } from "@/lib/auth/guard";
 import { recordIdInput } from "@/lib/validation";
+import { recordAuditEventSafely } from "@/modules/audit/repository";
+import {
+  appliedRecordScope,
+  viewerOf,
+  type RecordScope,
+  type Viewer,
+} from "@/modules/identity/scope";
 import {
   GOAL_CONTRIBUTION_LINKED_MESSAGE,
   goalContributionInputSchema,
@@ -26,6 +33,7 @@ import {
   deleteGoalContribution,
   findAccount,
   findGoal,
+  findGoalContributionContext,
   updateGoal,
 } from "@/modules/budget/repository";
 
@@ -46,6 +54,8 @@ type ResolvedGoalInput = {
   status: GoalStatus;
   currentAmount: Decimal | null;
   accountId: string | null;
+  /** Absent on an edition whose form did not carry it: the scope stays unchanged. */
+  scope?: RecordScope;
 };
 
 /**
@@ -55,14 +65,14 @@ type ResolvedGoalInput = {
  * the goal's currency") — the app never converts between currencies.
  */
 async function resolveGoalInput(
-  workspaceId: string,
-  input: ValidatedGoalInput,
+  viewer: Viewer,
+  input: Omit<ValidatedGoalInput, "scope"> & { scope?: RecordScope },
 ): Promise<{ ok: true; input: ResolvedGoalInput } | { ok: false; result: ActionResult }> {
   if (input.accountId === null) {
     return { ok: true, input: { ...input, accountId: null } };
   }
 
-  const account = await findAccount(workspaceId, input.accountId);
+  const account = await findAccount(viewer, input.accountId);
   if (!account) {
     return { ok: false, result: rejectedResult("accountId", "Compte introuvable.") };
   }
@@ -89,16 +99,40 @@ export async function createGoalAction(values: unknown): Promise<ActionResult> {
     return invalidResult(parsed.error);
   }
 
+  const scope = parsed.data.scope ?? "PRIVATE";
+  let goalId: string;
   try {
-    const resolved = await resolveGoalInput(user.workspace.id, parsed.data);
+    const resolved = await resolveGoalInput(viewerOf(user), parsed.data);
     if (!resolved.ok) {
       return resolved.result;
     }
 
-    await createGoal({ workspaceId: user.workspace.id, ...resolved.input });
+    const created = await createGoal({
+      workspaceId: user.workspace.id,
+      userId: user.id,
+      scope: resolved.input.scope ?? "PRIVATE",
+      name: resolved.input.name,
+      targetAmount: resolved.input.targetAmount,
+      currency: resolved.input.currency,
+      targetDate: resolved.input.targetDate,
+      status: resolved.input.status,
+      currentAmount: resolved.input.currentAmount,
+      accountId: resolved.input.accountId,
+    });
+    goalId = created.id;
   } catch (error) {
     return unexpectedResult("createGoal", error);
   }
+
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action: "goal.create",
+    entityType: "GOAL",
+    entityId: goalId,
+    outcome: "SUCCESS",
+    metadata: { scope },
+  });
 
   revalidatePath("/budget");
   return { status: "ok" };
@@ -116,15 +150,30 @@ export async function updateGoalAction(values: unknown): Promise<ActionResult> {
   const { id, ...fields } = parsed.data;
 
   try {
-    const resolved = await resolveGoalInput(user.workspace.id, fields);
+    const resolved = await resolveGoalInput(viewerOf(user), fields);
     if (!resolved.ok) {
       return resolved.result;
     }
 
-    const updated = await updateGoal(user.workspace.id, id, resolved.input);
+    const existing = await findGoal(viewerOf(user), id);
+    if (!existing) {
+      return rejectedResult("id", "Objectif introuvable : il a peut-être été supprimé entre-temps.");
+    }
+
+    const updated = await updateGoal(viewerOf(user), id, resolved.input);
     if (!updated) {
       return rejectedResult("id", "Objectif introuvable : il a peut-être été supprimé entre-temps.");
     }
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "goal.update",
+      entityType: "GOAL",
+      entityId: id,
+      outcome: "SUCCESS",
+      metadata: { scope: appliedRecordScope(existing, resolved.input.scope) },
+    });
   } catch (error) {
     return unexpectedResult("updateGoal", error);
   }
@@ -143,10 +192,25 @@ export async function deleteGoalAction(values: unknown): Promise<ActionResult> {
   }
 
   try {
-    const deleted = await deleteGoal(user.workspace.id, parsed.data.id);
+    const existing = await findGoal(viewerOf(user), parsed.data.id);
+    if (!existing) {
+      return rejectedResult("id", "Objectif introuvable : il a peut-être déjà été supprimé.");
+    }
+
+    const deleted = await deleteGoal(viewerOf(user), parsed.data.id);
     if (!deleted) {
       return rejectedResult("id", "Objectif introuvable : il a peut-être déjà été supprimé.");
     }
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "goal.delete",
+      entityType: "GOAL",
+      entityId: parsed.data.id,
+      outcome: "SUCCESS",
+      metadata: { scope: existing.scope },
+    });
   } catch (error) {
     return unexpectedResult("deleteGoal", error);
   }
@@ -173,9 +237,15 @@ export async function addGoalContributionAction(values: unknown): Promise<Action
   }
 
   try {
-    const goal = await findGoal(user.workspace.id, parsed.data.goalId);
+    const goal = await findGoal(viewerOf(user), parsed.data.goalId);
     if (!goal) {
       return rejectedResult("goalId", "Objectif introuvable : il a peut-être été supprimé entre-temps.");
+    }
+
+    // A read-only goal of another member is readable but not writable: a forged action
+    // must not add a contribution to it.
+    if (!goal.canEdit) {
+      return rejectedResult("goalId", "Cet objectif est en lecture seule : seul son créateur peut le modifier.");
     }
 
     if (goal.accountId !== null) {
@@ -184,10 +254,21 @@ export async function addGoalContributionAction(values: unknown): Promise<Action
 
     await createGoalContribution({
       workspaceId: user.workspace.id,
+      userId: user.id,
       goalId: goal.id,
       amount: parsed.data.amount,
       date: parsed.data.date,
       note: parsed.data.note,
+    });
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "goal.contribution_create",
+      entityType: "GOAL",
+      entityId: goal.id,
+      outcome: "SUCCESS",
+      metadata: { scope: goal.scope },
     });
   } catch (error) {
     return unexpectedResult("addGoalContribution", error);
@@ -207,9 +288,23 @@ export async function deleteGoalContributionAction(values: unknown): Promise<Act
   }
 
   try {
-    const deleted = await deleteGoalContribution(user.workspace.id, parsed.data.id);
+    const context = await findGoalContributionContext(viewerOf(user), parsed.data.id);
+
+    const deleted = await deleteGoalContribution(viewerOf(user), parsed.data.id);
     if (!deleted) {
       return rejectedResult("id", "Contribution introuvable : elle a peut-être déjà été supprimée.");
+    }
+
+    if (context) {
+      await recordAuditEventSafely({
+        workspaceId: user.workspace.id,
+        actorId: user.id,
+        action: "goal.contribution_delete",
+        entityType: "GOAL",
+        entityId: context.goalId,
+        outcome: "SUCCESS",
+        metadata: { scope: context.goalScope },
+      });
     }
   } catch (error) {
     return unexpectedResult("deleteGoalContribution", error);

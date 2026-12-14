@@ -10,12 +10,14 @@ import Link from "next/link";
  * on the server.
  */
 export const BUDGET_TABS = [
+  { id: "household", label: "Foyer" },
   { id: "operations", label: "Opérations" },
   { id: "analysis", label: "Analyse" },
   { id: "budgets", label: "Budgets" },
   { id: "report", label: "Suivi" },
   { id: "forecast", label: "Prévisions" },
   { id: "goals", label: "Objectifs" },
+  { id: "loans", label: "Prêts" },
   { id: "salary", label: "Salaire" },
   { id: "accounts", label: "Comptes" },
 ] as const;
@@ -26,15 +28,26 @@ export type BudgetTab = (typeof BUDGET_TABS)[number]["id"];
  * Which tab to display.
  *
  * An explicit, valid `?tab=` wins. Otherwise an edition link decides: `?editBudget=`
- * belongs to the budgets tab, `?editGoal=` to the goals tab, and everything else —
- * including `?edit=` — lands on operations, so links written before the tabs existed
- * keep working.
+ * belongs to the budgets tab, `?editGoal=` to the goals tab, `?editLoan=` to the loans
+ * tab, and everything else — including `?edit=` — lands on operations, so links written
+ * before the tabs existed keep working.
  */
 export function resolveBudgetTab(
   requested: string | undefined,
-  options: { editBudgetId?: string; editGoalId?: string; editRecurringId?: string } = {},
+  options: {
+    editBudgetId?: string;
+    editGoalId?: string;
+    editRecurringId?: string;
+    editLoanId?: string;
+    /** The household view only exists for family workspaces. */
+    includeHousehold?: boolean;
+  } = {},
 ): BudgetTab {
-  const explicit = BUDGET_TABS.find((tab) => tab.id === requested);
+  const tabs =
+    options.includeHousehold === false
+      ? BUDGET_TABS.filter((tab) => tab.id !== "household")
+      : BUDGET_TABS;
+  const explicit = tabs.find((tab) => tab.id === requested);
   if (explicit) {
     return explicit.id;
   }
@@ -45,6 +58,10 @@ export function resolveBudgetTab(
 
   if (options.editRecurringId) {
     return "forecast";
+  }
+
+  if (options.editLoanId) {
+    return "loans";
   }
 
   return options.editGoalId ? "goals" : "operations";
@@ -60,13 +77,21 @@ export function resolveBudgetTab(
 export function BudgetTabs({
   current,
   baseParams,
+  includeHousehold = true,
 }: {
   current: BudgetTab;
   baseParams: URLSearchParams;
+  /** The household view only exists for family workspaces. */
+  includeHousehold?: boolean;
 }) {
+  const tabs =
+    includeHousehold
+      ? BUDGET_TABS
+      : BUDGET_TABS.filter((tab) => tab.id !== "household");
+
   return (
     <nav aria-label="Sections du budget" className="flex flex-wrap gap-1">
-      {BUDGET_TABS.map((tab) => {
+      {tabs.map((tab) => {
         const params = new URLSearchParams(baseParams);
         params.set("tab", tab.id);
 

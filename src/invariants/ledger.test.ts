@@ -40,6 +40,9 @@ function transaction(type: TransactionType, amount: Decimal, id: string): Transa
     transferGroupId: type === "TRANSFER" ? "group-fixture" : null,
     reconciledAt: null,
     createdAt: day,
+    scope: "PRIVATE",
+    canEdit: true,
+    canChangeScope: true,
   };
 }
 

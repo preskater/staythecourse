@@ -35,6 +35,7 @@ export async function GET(request: Request): Promise<Response> {
   try {
     summary = await readSituationSummary({
       workspace: user.workspace,
+      userId: user.id,
       params: parseSummaryParams(new URL(request.url).searchParams),
     });
   } catch (error) {

@@ -24,10 +24,16 @@ const table = {
 
 const prisma = {
   account: table,
+  category: table,
+  transaction: table,
+  budget: table,
+  goal: table,
+  goalContribution: table,
   exchangeRateSnapshot: table,
   costEntry: table,
   property: table,
   propertyLoan: table,
+  loan: table,
   propertyValuation: { create: createValuationMock },
   client: table,
   project: table,
@@ -44,7 +50,22 @@ const prisma = {
 
 vi.mock("@/lib/db", () => ({ getPrisma: () => prisma }));
 
-const { createAccount, findAccount } = await import("./budget/repository");
+const {
+  createAccount,
+  createGoalContribution,
+  createTransaction,
+  deleteBudget,
+  deleteGoal,
+  deleteGoalContribution,
+  findAccount,
+  findGoal,
+  listAccountsForManagement,
+  listGoals,
+  listTransactions,
+  updateBudget,
+  updateGoal,
+  updateTransaction,
+} = await import("./budget/repository");
 const { deleteLoan, findProperty, updateProperty } = await import("./real-estate/repository");
 const {
   createClient,
@@ -61,12 +82,23 @@ const { findConnectionForSync, listIssues } = await import("./integrations/repos
 const { findExchangeRateSnapshotById, readAiCostOverviewLedger, recordExchangeRate } =
   await import("./ai-costs/repository");
 const { findAgent, updateAgentDetails } = await import("./agents/repository");
+const {
+  createLoan,
+  findLoan: findRegistryLoan,
+  listLoans: listRegistryLoans,
+  listSelectableLoans,
+  setLoanArchived,
+  updateLoan: updateRegistryLoan,
+} = await import("./loans/repository");
 const { readCopilotOverview } = await import("./ai-costs/copilot.repository");
 const { createProviderInvoice, deleteProviderInvoice, InvalidInvoiceError } = await import(
   "./ai-costs/invoice.repository"
 );
 
 const FOREIGN = "ws-someone-else";
+
+/** The viewer of a repository call: the workspace and the member asking. */
+const VIEWER = (workspaceId: string) => ({ workspaceId, userId: "user-1" });
 
 beforeEach(() => {
   findFirstMock.mockReset().mockResolvedValue(null);
@@ -88,13 +120,15 @@ function lastWhere(mock: ReturnType<typeof vi.fn>) {
 
 describe("budget", () => {
   it("reads a foreign workspace's account as not found", async () => {
-    expect(await findAccount(FOREIGN, "account-1")).toBeNull();
-    expect(where(findFirstMock)).toMatchObject({ id: "account-1", workspaceId: FOREIGN });
+    expect(await findAccount(VIEWER(FOREIGN), "account-1")).toBeNull();
+    expect(where(findFirstMock)).toMatchObject({ id: "account-1", workspaceId: FOREIGN, OR: expect.any(Array) });
   });
 
   it("writes a new account into the given workspace only", async () => {
     await createAccount({
       workspaceId: "ws-1",
+      userId: "user-1",
+      scope: "PRIVATE",
       name: " Courant ",
       type: "CHECKING",
       currency: "EUR",
@@ -209,10 +243,10 @@ describe("micro-business", () => {
 
 describe("alerts", () => {
   it("lists only the workspace's alerts and cannot dismiss a foreign one", async () => {
-    await listAlerts("ws-1");
-    expect(where(findManyMock)).toEqual({ workspaceId: "ws-1" });
+    await listAlerts(VIEWER("ws-1"));
+    expect(where(findManyMock)).toMatchObject({ workspaceId: "ws-1", userId: "user-1" });
 
-    expect(await dismissAlert(FOREIGN, "alert-1", new Date())).toBe(false);
+    expect(await dismissAlert(VIEWER(FOREIGN), "alert-1", new Date())).toBe(false);
     expect(where(updateManyMock)).toMatchObject({ id: "alert-1", workspaceId: FOREIGN });
   });
 });
@@ -306,6 +340,63 @@ describe("copilot", () => {
   });
 });
 
+describe("loans", () => {
+  const loanWrite = {
+    label: "Prêt auto",
+    lender: "Banque",
+    notes: null,
+    purpose: "VEHICLE",
+    currency: "EUR",
+    initialPrincipal: new Decimal("25000.00"),
+    annualRate: new Decimal("3.45"),
+    termMonths: 60,
+    startDate: null,
+    firstDueDate: null,
+    paymentDay: 5,
+    interestOnlyMonths: 0,
+    insuranceMode: "NONE",
+    insuranceMonthlyAmount: null,
+    insuranceRate: null,
+    fees: null,
+    propertyId: null,
+    outstandingBalance: null,
+    balanceAsOf: null,
+  } as const;
+
+  it("lists only the workspace's loans, with and without archived rows", async () => {
+    await listRegistryLoans("ws-1");
+    expect(where(findManyMock)).toEqual({ workspaceId: "ws-1" });
+
+    await listSelectableLoans("ws-1");
+    expect(lastWhere(findManyMock)).toEqual({ workspaceId: "ws-1", archivedAt: null });
+  });
+
+  it("reads a foreign workspace's loan as not found", async () => {
+    expect(await findRegistryLoan(FOREIGN, "loan-1")).toBeNull();
+    expect(where(findFirstMock)).toEqual({ id: "loan-1", workspaceId: FOREIGN });
+  });
+
+  it("writes a new loan into the given workspace only", async () => {
+    await createLoan({ workspaceId: "ws-1", userId: "user-1", ...loanWrite });
+
+    expect(createMock.mock.calls[0][0]).toMatchObject({
+      data: {
+        workspaceId: "ws-1",
+        userId: "user-1",
+        initialPrincipal: "25000.00",
+        annualRate: "3.4500",
+      },
+    });
+  });
+
+  it("refuses to update or archive through a foreign workspace", async () => {
+    expect(await updateRegistryLoan(FOREIGN, "loan-1", loanWrite)).toBe(false);
+    expect(where(updateManyMock)).toEqual({ id: "loan-1", workspaceId: FOREIGN });
+
+    expect(await setLoanArchived(FOREIGN, "loan-1", true)).toBe(false);
+    expect(lastWhere(updateManyMock)).toEqual({ id: "loan-1", workspaceId: FOREIGN });  });
+});
+
 describe("agents", () => {
   it("reads a foreign workspace's agent as not found", async () => {
     findFirstMock.mockResolvedValueOnce(null);
@@ -317,5 +408,163 @@ describe("agents", () => {
     updateManyMock.mockResolvedValueOnce({ count: 0 });
     expect(await updateAgentDetails(FOREIGN, "agent-1", { name: "x" })).toBe(false);
     expect(where(updateManyMock)).toEqual({ id: "agent-1", workspaceId: FOREIGN });
+  });
+});
+
+/**
+ * M8-02 record scopes, one read and one write per scoped entity.
+ *
+ * The fake client answers as PostgreSQL would for a row the viewer may not see: no row,
+ * or a write that matched nothing. Each test checks the visibility filter reaches the
+ * query, so a repository function that forgets it fails here rather than in production.
+ */
+describe("record scopes", () => {
+  const ALICE = { workspaceId: "ws-1", userId: "user-a" };
+  const VISIBLE = {
+    OR: [{ scope: { in: ["SHARED", "READ_ONLY"] } }, { userId: "user-a" }],
+  };
+  const WRITABLE = { OR: [{ scope: "SHARED" }, { userId: "user-a" }] };
+
+  it("filters an account read by its scope", async () => {
+    await listAccountsForManagement(ALICE);
+
+    expect(where(findManyMock)).toEqual({ workspaceId: "ws-1", ...VISIBLE });
+  });
+
+  it("filters a transaction read by its own scope and its account's", async () => {
+    await listTransactions(ALICE);
+
+    expect(where(findManyMock)).toMatchObject({
+      workspaceId: "ws-1",
+      AND: [VISIBLE, { account: VISIBLE }],
+    });
+  });
+
+  it("reads a private row of another member as not found", async () => {
+    findFirstMock.mockResolvedValue(null);
+
+    expect(await findGoal(ALICE, "goal-private")).toBeNull();
+    expect(where(findFirstMock)).toEqual({
+      id: "goal-private",
+      workspaceId: "ws-1",
+      ...VISIBLE,
+    });
+  });
+
+  it("refuses a forged transaction edition: the writable filter matches nothing", async () => {
+    updateManyMock.mockResolvedValue({ count: 0 });
+
+    const updated = await updateTransaction(ALICE, "tx-read-only", {
+      accountId: "account-1",
+      categoryId: null,
+      type: "EXPENSE",
+      label: "Forgée",
+      amount: new Decimal("-10"),
+      currency: "EUR",
+      operationDate: new Date("2026-11-01T00:00:00.000Z"),
+      notes: null,
+    });
+
+    expect(updated).toBe(false);
+    expect(where(updateManyMock)).toMatchObject({
+      id: "tx-read-only",
+      workspaceId: "ws-1",
+      ...WRITABLE,
+    });
+  });
+
+  it("refuses a forged budget edition and deletion", async () => {
+    updateManyMock.mockResolvedValue({ count: 0 });
+    deleteManyMock.mockResolvedValue({ count: 0 });
+
+    const updated = await updateBudget(ALICE, "budget-read-only", {
+      categoryId: "category-1",
+      year: 2026,
+      month: 11,
+      currency: "EUR",
+      amount: new Decimal("100"),
+    });
+    expect(updated).toBe(false);
+    expect(where(updateManyMock)).toMatchObject({ id: "budget-read-only", ...WRITABLE });
+
+    expect(await deleteBudget(ALICE, "budget-read-only")).toBe(false);
+    expect(where(deleteManyMock)).toMatchObject({ id: "budget-read-only", ...WRITABLE });
+  });
+
+  it("refuses a forged goal edition and deletion", async () => {
+    updateManyMock.mockResolvedValue({ count: 0 });
+    deleteManyMock.mockResolvedValue({ count: 0 });
+
+    const updated = await updateGoal(ALICE, "goal-read-only", {
+      name: "Forgé",
+      targetAmount: new Decimal("10"),
+      currency: "EUR",
+      targetDate: new Date("2027-01-01T00:00:00.000Z"),
+      status: "ACTIVE",
+      currentAmount: null,
+      accountId: null,
+    });
+    expect(updated).toBe(false);
+    expect(where(updateManyMock)).toMatchObject({ id: "goal-read-only", ...WRITABLE });
+
+    expect(await deleteGoal(ALICE, "goal-read-only")).toBe(false);
+    expect(where(deleteManyMock)).toMatchObject({ id: "goal-read-only", ...WRITABLE });
+  });
+
+  it("scopes a goal contribution through its goal", async () => {
+    deleteManyMock.mockResolvedValue({ count: 0 });
+
+    expect(await deleteGoalContribution(ALICE, "contribution-1")).toBe(false);
+    expect(where(deleteManyMock)).toEqual({
+      id: "contribution-1",
+      workspaceId: "ws-1",
+      goal: WRITABLE,
+    });
+  });
+
+  it("records the creator on a new goal contribution", async () => {
+    await createGoalContribution({
+      workspaceId: "ws-1",
+      userId: "user-a",
+      goalId: "goal-1",
+      amount: new Decimal("25"),
+      date: new Date("2026-11-01T00:00:00.000Z"),
+      note: null,
+    });
+
+    expect(createMock.mock.calls[0][0]).toMatchObject({
+      data: { workspaceId: "ws-1", userId: "user-a", goalId: "goal-1" },
+    });
+  });
+
+  it("records the creator and the scope on a new transaction", async () => {
+    await createTransaction({
+      workspaceId: "ws-1",
+      userId: "user-a",
+      scope: "READ_ONLY",
+      accountId: "account-1",
+      categoryId: null,
+      type: "EXPENSE",
+      label: " Ligne ",
+      amount: new Decimal("-10"),
+      currency: "EUR",
+      operationDate: new Date("2026-11-01T00:00:00.000Z"),
+      notes: null,
+    });
+
+    expect(createMock.mock.calls[0][0]).toMatchObject({
+      data: {
+        workspaceId: "ws-1",
+        userId: "user-a",
+        scope: "READ_ONLY",
+        label: "Ligne",
+      },
+    });
+  });
+
+  it("lists only the goals the viewer may read", async () => {
+    await listGoals(ALICE);
+
+    expect(where(findManyMock)).toMatchObject({ workspaceId: "ws-1", ...VISIBLE });
   });
 });

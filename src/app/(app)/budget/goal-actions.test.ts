@@ -6,6 +6,9 @@ const findAccountMock = vi.fn();
 const createGoalMock = vi.fn();
 const updateGoalMock = vi.fn();
 const deleteGoalMock = vi.fn();
+const findGoalMock = vi.fn();
+const findGoalContributionContextMock = vi.fn();
+const recordAuditMock = vi.fn();
 const revalidatePathMock = vi.fn();
 
 vi.mock("@/lib/auth/guard", () => ({ requireModule: (key: string) => requireUserMock(key) }));
@@ -14,6 +17,11 @@ vi.mock("@/modules/budget/repository", () => ({
   createGoal: (...args: unknown[]) => createGoalMock(...args),
   updateGoal: (...args: unknown[]) => updateGoalMock(...args),
   deleteGoal: (...args: unknown[]) => deleteGoalMock(...args),
+  findGoal: (...args: unknown[]) => findGoalMock(...args),
+  findGoalContributionContext: (...args: unknown[]) => findGoalContributionContextMock(...args),
+}));
+vi.mock("@/modules/audit/repository", () => ({
+  recordAuditEventSafely: (...args: unknown[]) => recordAuditMock(...args),
 }));
 vi.mock("next/cache", () => ({
   revalidatePath: (...args: unknown[]) => revalidatePathMock(...args),
@@ -54,6 +62,11 @@ beforeEach(() => {
   createGoalMock.mockReset().mockResolvedValue({ id: "goal-1" });
   updateGoalMock.mockReset().mockResolvedValue(true);
   deleteGoalMock.mockReset().mockResolvedValue(true);
+  findGoalMock.mockReset().mockResolvedValue({ id: "goal-1", scope: "PRIVATE", canEdit: true });
+  findGoalContributionContextMock
+    .mockReset()
+    .mockResolvedValue({ goalId: "goal-1", goalScope: "PRIVATE" });
+  recordAuditMock.mockReset();
   revalidatePathMock.mockReset();
 });
 
@@ -85,13 +98,24 @@ describe("createGoalAction", () => {
     expect(written.status).toBe("ACTIVE");
     expect(written.accountId).toBeNull();
     expect(revalidatePathMock).toHaveBeenCalledWith("/budget");
+
+    // One entry for the mutation, naming the goal, its scope and its actor.
+    expect(recordAuditMock).toHaveBeenCalledTimes(1);
+    expect(recordAuditMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "goal.create",
+        entityType: "GOAL",
+        entityId: "goal-1",
+        metadata: { scope: "PRIVATE" },
+      }),
+    );
   });
 
   it("links one of the owner's accounts, looked up with the session", async () => {
     const result = await createGoalAction({ ...VALID_PAYLOAD, accountId: "account-1" });
 
     expect(result).toEqual({ status: "ok" });
-    expect(findAccountMock).toHaveBeenCalledWith(OWNER.workspace.id, "account-1");
+    expect(findAccountMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, "account-1");
 
     const written = createGoalMock.mock.calls[0][0] as {
       currentAmount: Decimal | null;
@@ -172,7 +196,10 @@ describe("updateGoalAction", () => {
 
     expect(result).toEqual({ status: "ok" });
     expect(updateGoalMock).toHaveBeenCalledTimes(1);
-    expect(updateGoalMock.mock.calls[0][0]).toBe(OWNER.workspace.id);
+    expect(updateGoalMock.mock.calls[0][0]).toEqual({
+      workspaceId: OWNER.workspace.id,
+      userId: OWNER.id,
+    });
     expect(updateGoalMock.mock.calls[0][1]).toBe("goal-1");
 
     const written = updateGoalMock.mock.calls[0][2] as { status: string; accountId: string | null };
@@ -204,7 +231,7 @@ describe("deleteGoalAction", () => {
     const result = await deleteGoalAction({ id: "goal-1" });
 
     expect(result).toEqual({ status: "ok" });
-    expect(deleteGoalMock).toHaveBeenCalledWith(OWNER.workspace.id, "goal-1");
+    expect(deleteGoalMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, "goal-1");
   });
 
   it("answers not-found for a goal that is already gone", async () => {

@@ -5,7 +5,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { FormFeedback, SubmitButton, useRecordedAction } from "@/components/forms";
+import { ScopeBadge } from "@/components/scope-badge";
 import { Field, Notice, inputClass } from "@/components/ui";
+import {
+  RECORD_SCOPES,
+  RECORD_SCOPE_HINTS,
+  RECORD_SCOPE_LABELS,
+} from "@/modules/identity/scope";
 import {
   categoryKindForTransactionType,
   TRANSACTION_TYPES,
@@ -93,6 +99,7 @@ export function TransactionForm({
           amount: editing.amount,
           operationDate: editing.operationDate,
           notes: editing.notes,
+          scope: editing.scope,
         }
       : duplicateOf
         ? {
@@ -105,6 +112,7 @@ export function TransactionForm({
             // story again (a split, a corrected repeat), and the notice asks to check.
             operationDate: duplicateOf.operationDate,
             notes: duplicateOf.notes,
+            scope: duplicateOf.scope,
           }
         : {
             accountId: accounts[0]?.id ?? "",
@@ -114,6 +122,7 @@ export function TransactionForm({
             amount: "",
             operationDate: today,
             notes: "",
+            scope: "PRIVATE",
           },
   });
 
@@ -132,6 +141,7 @@ export function TransactionForm({
 
   const selectedAccountId = useWatch({ control: form.control, name: "accountId" });
   const selectedAccount = accounts.find((account) => account.id === selectedAccountId);
+  const selectedScope = useWatch({ control: form.control, name: "scope" });
   const selectedType = useWatch({ control: form.control, name: "type" });
 
   // The rule lives in the module, so the form and the server cannot disagree.
@@ -225,6 +235,35 @@ export function TransactionForm({
             </option>
           ))}
         </select>
+      </Field>
+
+      <Field
+        label="Partage"
+        htmlFor="transaction-scope"
+        error={errors.scope?.message}
+        hint={
+          editing !== null && !editing.canChangeScope
+            ? "Seul le créateur peut modifier le partage de cette opération."
+            : RECORD_SCOPE_HINTS[selectedScope ?? "PRIVATE"]
+        }
+      >
+        {editing !== null && !editing.canChangeScope ? (
+          <div className="flex h-9 items-center">
+            <ScopeBadge scope={editing.scope} />
+          </div>
+        ) : (
+          <select
+            id="transaction-scope"
+            className={inputClass}
+            {...form.register("scope")}
+          >
+            {RECORD_SCOPES.map((scope) => (
+              <option key={scope} value={scope}>
+                {RECORD_SCOPE_LABELS[scope]}
+              </option>
+            ))}
+          </select>
+        )}
       </Field>
 
       <Field

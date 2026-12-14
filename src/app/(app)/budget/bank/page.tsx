@@ -15,6 +15,7 @@ import { requireUser } from "@/lib/auth/guard";
 import { formatInstant } from "@/lib/dates";
 import { readSearchParam, type SearchParamsInput } from "@/lib/search-params";
 import { hasModule } from "@/modules/catalog/catalog";
+import { viewerOf } from "@/modules/identity/scope";
 import { listAccountsForManagement } from "@/modules/budget/repository";
 import { getFinApiConfig } from "@/modules/bank/config";
 import {
@@ -174,7 +175,7 @@ export default async function BankPage({
 
   const [connections, managedAccounts] = await Promise.all([
     listBankConnectionsWithLinks(user.workspace.id),
-    listAccountsForManagement(user.workspace.id),
+    listAccountsForManagement(viewerOf(user)),
   ]);
 
   const activeAccounts = managedAccounts

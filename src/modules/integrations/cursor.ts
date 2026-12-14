@@ -255,8 +255,9 @@ async function listMembers(request: AiRequest): Promise<AiScope[]> {
   });
 }
 
-// Cursor implements both readers, unlike seat-only adapters: require them in the type.
-export const cursorAdapter: AiProviderAdapter & Required<Pick<AiProviderAdapter, "listUsage" | "listCosts">> = {
+// Cursor implements both lists: keep that in the type so callers need no optional check.
+export const cursorAdapter: AiProviderAdapter &
+  Required<Pick<AiProviderAdapter, "listUsage" | "listCosts">> = {
   provider: "CURSOR",
   requiredScopes: ["read:*"],
 
@@ -272,7 +273,7 @@ export const cursorAdapter: AiProviderAdapter & Required<Pick<AiProviderAdapter,
 
   listUsage: (request) => readItems(request, toUsage),
   listCosts: (request) => readItems(request, toCost),
-};
+} satisfies AiProviderAdapter;
 
 /**
  * Cursor gives no windowed total independent of its billing items (`/teams/spend` only

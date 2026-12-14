@@ -21,6 +21,7 @@ import {
   type TransactionSort,
 } from "@/modules/budget/repository";
 import { buildLabelSuggestions } from "@/modules/budget/suggestions";
+import type { Viewer } from "@/modules/identity/scope";
 import { findCashflowLinkedToTransaction } from "@/modules/real-estate/repository";
 import { AccountForm } from "./account-form";
 import { BudgetFilters, type BudgetFilterValues } from "./budget-filters";
@@ -46,7 +47,7 @@ const TYPE_LABELS: Record<"INCOME" | "EXPENSE" | "TRANSFER", string> = {
  * selected.
  */
 export async function OperationsSection({
-  workspaceId,
+  viewer,
   monthKey,
   filters,
   editId,
@@ -56,7 +57,7 @@ export async function OperationsSection({
   page,
   scopeAll,
 }: {
-  workspaceId: string;
+  viewer: Viewer;
   /** `YYYY-MM`, the month shared by every tab. */
   monthKey: string;
   filters: BudgetFilterValues;
@@ -96,27 +97,27 @@ export async function OperationsSection({
     editLink,
     copyTarget,
   ] = await Promise.all([
-    listAccounts(workspaceId),
-    listCategories(workspaceId),
-    listTransactions(workspaceId, {
+    listAccounts(viewer),
+    listCategories(viewer.workspaceId),
+    listTransactions(viewer, {
       ...readFilters,
       sort,
       dir,
       skip: (page - 1) * TRANSACTION_PAGE_SIZE,
       take: TRANSACTION_PAGE_SIZE,
     }),
-    countTransactions(workspaceId, readFilters),
+    countTransactions(viewer, readFilters),
     // Signed total of **every filtered row**, not of the displayed page: the footnote
     // must not shrink when the reader turns a page.
-    sumTransactionAmountsByCurrency(workspaceId, readFilters),
+    sumTransactionAmountsByCurrency(viewer, readFilters),
     // Deliberately unfiltered: a suggestion is worth offering whatever month or
     // account is being displayed.
-    listLabelHistory(workspaceId),
-    editId ? findTransaction(workspaceId, editId) : Promise.resolve(null),
+    listLabelHistory(viewer),
+    editId ? findTransaction(viewer, editId) : Promise.resolve(null),
     // Read only while editing: the form warns when a correction also moves the totals of
     // a property, which is the case only for a transaction a cashflow points at.
-    editId ? findCashflowLinkedToTransaction(workspaceId, editId) : Promise.resolve(null),
-    copyId ? findTransaction(workspaceId, copyId) : Promise.resolve(null),
+    editId ? findCashflowLinkedToTransaction(viewer, editId) : Promise.resolve(null),
+    copyId ? findTransaction(viewer, copyId) : Promise.resolve(null),
   ]);
 
   const labelSuggestions = buildLabelSuggestions(labelHistory);
@@ -125,13 +126,17 @@ export async function OperationsSection({
   // form lists the active accounts, so it would display — and then submit — an account
   // other than the one the row holds. Refusing beats a silent reassignment.
   const editing =
-    editTarget && accounts.some((account) => account.id === editTarget.accountId)
+    editTarget &&
+    editTarget.canEdit &&
+    accounts.some((account) => account.id === editTarget.accountId)
       ? editTarget
       : null;
   // Set whenever an edition was asked for and none can be offered — a row deleted in
-  // another tab, or an account that is no longer active. Falling back to the creation form
-  // without a word would look like the link did nothing.
+  // another tab, an account that is no longer active, or a read-only row of another
+  // member. Falling back to the creation form without a word would look like the link
+  // did nothing.
   const editTargetIsHidden = Boolean(editId) && editing === null;
+  const editTargetIsReadOnly = Boolean(editId) && editTarget !== null && !editTarget.canEdit;
 
   // Same rule for a copy: the form's account list must contain the row's account.
   const copying =
@@ -226,8 +231,9 @@ export async function OperationsSection({
 
       {editTargetIsHidden ? (
         <Notice tone="warning">
-          L&apos;opération demandée ne peut pas être modifiée ici : son compte n&apos;est
-          plus actif, ou elle n&apos;existe plus. Le formulaire reste en mode création.
+          {editTargetIsReadOnly
+            ? "Cette opération est en lecture seule : seul son créateur peut la modifier."
+            : "L'opération demandée ne peut pas être modifiée ici : son compte n'est plus actif, ou elle n'existe plus. Le formulaire reste en mode création."}
         </Notice>
       ) : null}
 

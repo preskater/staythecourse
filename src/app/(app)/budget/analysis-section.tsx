@@ -12,6 +12,7 @@ import {
 } from "@/lib/dates";
 import { publicEnv } from "@/lib/env";
 import { formatMoney } from "@/lib/money";
+import type { Viewer } from "@/modules/identity/scope";
 import type { TransactionRecord, TransactionType } from "@/modules/budget/domain";
 import {
   listAccounts,
@@ -46,18 +47,19 @@ const PERCENT_FORMAT = new Intl.NumberFormat("fr-FR", {
  * of rows — so opening the operations tab never pays for it.
  */
 export async function AnalysisSection({
-  workspaceId,
+  viewer,
   monthKey,
   filters,
   breakdownKind,
 }: {
-  workspaceId: string;
+  viewer: Viewer;
   /** `YYYY-MM`, the month shared by every tab. */
   monthKey: string;
   filters: BudgetFilterValues;
   /** Which side of the ledger the breakdown shows. */
   breakdownKind: TransactionType;
 }) {
+  const workspaceId = viewer.workspaceId;
   const { year, month } = parseMonthKey(monthKey);
   const range = monthRange(year, month);
   const monthLabel = formatMonthLabel(year, month);
@@ -78,22 +80,22 @@ export async function AnalysisSection({
 
   const [accounts, categories, series, cumulativeTotals, previousRead, lastYearRead] =
     await Promise.all([
-      listAccounts(workspaceId),
+      listAccounts(viewer),
       listCategories(workspaceId),
-      listTransactionsForSeries(workspaceId, {
+      listTransactionsForSeries(viewer, {
         from: trendStart,
         to: range.end,
         ...filters,
       }),
       // The all-time signed total, aggregated in the database: reading the rows to add
       // them up would stop at the read bound and call the page "history".
-      sumTransactionsByCurrency(workspaceId),
-      listTransactionsForSeries(workspaceId, {
+      sumTransactionsByCurrency(viewer),
+      listTransactionsForSeries(viewer, {
         from: previousRange.start,
         to: previousRange.end,
         ...filters,
       }),
-      listTransactionsForSeries(workspaceId, {
+      listTransactionsForSeries(viewer, {
         from: lastYearRange.start,
         to: lastYearRange.end,
         ...filters,

@@ -96,7 +96,7 @@ describe("GET /api/export/budgets", () => {
 
     expect(response.status).toBe(200);
     expect(requireApiAccessMock).toHaveBeenCalledWith("export", "budget");
-    expect(listBudgetsMock).toHaveBeenCalledWith(OWNER.workspace.id, { year: 2026, month: 9 });
+    expect(listBudgetsMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, { year: 2026, month: 9 });
 
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("Content-Disposition")).toBe(
@@ -112,10 +112,10 @@ describe("GET /api/export/budgets", () => {
 
   it("falls back to the current month when the filter is absent or malformed", async () => {
     await GET(new Request("http://test.local/api/export/budgets"));
-    expect(listBudgetsMock).toHaveBeenLastCalledWith(OWNER.workspace.id, { year: 2026, month: 10 });
+    expect(listBudgetsMock).toHaveBeenLastCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, { year: 2026, month: 10 });
 
     await GET(new Request("http://test.local/api/export/budgets?month=2026-13"));
-    expect(listBudgetsMock).toHaveBeenLastCalledWith(OWNER.workspace.id, { year: 2026, month: 10 });
+    expect(listBudgetsMock).toHaveBeenLastCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, { year: 2026, month: 10 });
   });
 
 
@@ -130,7 +130,7 @@ describe("GET /api/export/budgets", () => {
     );
 
     // A budget is stored per month: the window snaps to January-March 2026.
-    expect(listBudgetsInRangeMock).toHaveBeenCalledWith(OWNER.workspace.id, {
+    expect(listBudgetsInRangeMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       from: { year: 2026, month: 1 },
       to: { year: 2026, month: 3 },
       take: 10_001,
@@ -150,7 +150,7 @@ describe("GET /api/export/budgets", () => {
     await GET(new Request("http://test.local/api/export/budgets?to=2026-03-31"));
 
     // The exclusive end is 2026-04-01; stepping back a day keeps March, not April.
-    expect(listBudgetsInRangeMock).toHaveBeenLastCalledWith(OWNER.workspace.id, {
+    expect(listBudgetsInRangeMock).toHaveBeenLastCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       from: undefined,
       to: { year: 2026, month: 3 },
       take: 10_001,
@@ -160,7 +160,7 @@ describe("GET /api/export/budgets", () => {
   it("keeps one side of a month window open", async () => {
     await GET(new Request("http://test.local/api/export/budgets?from=2026-01-01"));
 
-    expect(listBudgetsInRangeMock).toHaveBeenLastCalledWith(OWNER.workspace.id, {
+    expect(listBudgetsInRangeMock).toHaveBeenLastCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       from: { year: 2026, month: 1 },
       to: undefined,
       take: 10_001,

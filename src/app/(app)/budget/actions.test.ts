@@ -8,6 +8,7 @@ const updateTransactionMock = vi.fn();
 const findAccountMock = vi.fn();
 const findCategoryMock = vi.fn();
 const findBudgetByPeriodMock = vi.fn();
+const findBudgetMock = vi.fn();
 const createBudgetMock = vi.fn();
 const updateBudgetMock = vi.fn();
 const deleteBudgetMock = vi.fn();
@@ -49,6 +50,7 @@ vi.mock("@/modules/budget/repository", () => ({
   findAccount: (...args: unknown[]) => findAccountMock(...args),
   findCategory: (...args: unknown[]) => findCategoryMock(...args),
   findBudgetByPeriod: (...args: unknown[]) => findBudgetByPeriodMock(...args),
+  findBudget: (...args: unknown[]) => findBudgetMock(...args),
   createBudget: (...args: unknown[]) => createBudgetMock(...args),
   updateBudget: (...args: unknown[]) => updateBudgetMock(...args),
   deleteBudget: (...args: unknown[]) => deleteBudgetMock(...args),
@@ -120,7 +122,7 @@ const OWNER = {
   id: "owner-1",
   email: "owner@example.test",
   name: null,
-  workspace: { id: "ws-owner-1", modules: ["budget", "real-estate", "development"] },
+  workspace: { id: "ws-owner-1", role: "OWNER", modules: ["budget", "real-estate", "development"] },
 };
 
 describe("deleteTransactionAction", () => {
@@ -138,7 +140,7 @@ describe("deleteTransactionAction", () => {
 
     expect(result).toEqual({ status: "ok" });
     // The owner is always part of the query: a foreign identifier matches nothing.
-    expect(deleteTransactionMock).toHaveBeenCalledWith(OWNER.workspace.id, "tx-1");
+    expect(deleteTransactionMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, "tx-1");
     expect(revalidatePathMock).toHaveBeenCalledWith("/budget");
     expect(revalidatePathMock).toHaveBeenCalledWith("/dashboard");
 
@@ -348,14 +350,14 @@ describe("updateTransactionAction", () => {
     expect(result).toEqual({ status: "ok" });
     expect(updateTransactionMock).toHaveBeenCalledTimes(1);
 
-    const [workspaceId, transactionId, write] = updateTransactionMock.mock.calls[0] as [
-      string,
+    const [viewer, transactionId, write] = updateTransactionMock.mock.calls[0] as [
+      { workspaceId: string; userId: string },
       string,
       Record<string, unknown>,
     ];
 
     // The owner is always part of the query: a foreign identifier matches no row.
-    expect(workspaceId).toBe(OWNER.workspace.id);
+    expect(viewer).toEqual({ workspaceId: OWNER.workspace.id, userId: OWNER.id });
     expect(transactionId).toBe("tx-1");
     expect(write).toMatchObject({
       accountId: ACCOUNT.id,
@@ -492,6 +494,17 @@ describe("createBudgetAction", () => {
     });
     // The typed string became an exact decimal before it reached persistence.
     expect((input.amount as { toFixed(scale: number): string }).toFixed(2)).toBe("300.00");
+
+    // One entry for the mutation, naming the row, its scope and its actor.
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledTimes(1);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "budget.create",
+        entityType: "BUDGET",
+        entityId: "budget-1",
+        metadata: { scope: "PRIVATE" },
+      }),
+    );
     expect(revalidatePathMock).toHaveBeenCalledWith("/budget");
   });
 
@@ -521,7 +534,7 @@ describe("createBudgetAction", () => {
     // The duplicate check asked about each currency separately, not about the month alone.
     expect(findBudgetByPeriodMock).toHaveBeenNthCalledWith(
       2,
-      OWNER.workspace.id,
+      { workspaceId: OWNER.workspace.id, userId: OWNER.id },
       expect.objectContaining({ currency: "USD" }),
     );
   });
@@ -619,6 +632,7 @@ describe("updateBudgetAction", () => {
     requireUserMock.mockReset().mockResolvedValue(OWNER);
     findCategoryMock.mockReset().mockResolvedValue(BUDGET_CATEGORY);
     findBudgetByPeriodMock.mockReset().mockResolvedValue(null);
+    findBudgetMock.mockReset().mockResolvedValue({ id: "budget-1", scope: "PRIVATE" });
     updateBudgetMock.mockReset().mockResolvedValue(true);
     revalidatePathMock.mockReset();
   });
@@ -628,14 +642,14 @@ describe("updateBudgetAction", () => {
 
     expect(result).toEqual({ status: "ok" });
 
-    const [workspaceId, budgetId, write] = updateBudgetMock.mock.calls[0] as [
-      string,
+    const [viewer, budgetId, write] = updateBudgetMock.mock.calls[0] as [
+      { workspaceId: string; userId: string },
       string,
       Record<string, unknown>,
     ];
 
     // The owner is always part of the query: a foreign identifier matches no row.
-    expect(workspaceId).toBe(OWNER.workspace.id);
+    expect(viewer).toEqual({ workspaceId: OWNER.workspace.id, userId: OWNER.id });
     expect(budgetId).toBe("budget-1");
     expect(write).toMatchObject({
       categoryId: BUDGET_CATEGORY.id,
@@ -645,6 +659,30 @@ describe("updateBudgetAction", () => {
     });
     expect((write.amount as { toFixed(scale: number): string }).toFixed(2)).toBe("320.00");
     expect(revalidatePathMock).toHaveBeenCalledWith("/budget");
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledTimes(1);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "budget.update",
+        entityType: "BUDGET",
+        entityId: "budget-1",
+        metadata: { scope: "PRIVATE" },
+      }),
+    );
+  });
+
+  it("audits the scope the row keeps when a forged scope is submitted", async () => {
+    findBudgetMock.mockResolvedValue({
+      id: "budget-1",
+      scope: "SHARED",
+      canChangeScope: false,
+    });
+
+    const result = await updateBudgetAction({ ...validUpdate, scope: "PRIVATE" });
+
+    expect(result.status).toBe("ok");
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: { scope: "SHARED" } }),
+    );
   });
 
   it("does not treat the row being edited as a duplicate of itself", async () => {
@@ -717,6 +755,7 @@ describe("updateBudgetAction", () => {
 describe("deleteBudgetAction", () => {
   beforeEach(() => {
     requireUserMock.mockReset().mockResolvedValue(OWNER);
+    findBudgetMock.mockReset().mockResolvedValue({ id: "budget-1", scope: "PRIVATE" });
     deleteBudgetMock.mockReset().mockResolvedValue(true);
     revalidatePathMock.mockReset();
   });
@@ -726,7 +765,7 @@ describe("deleteBudgetAction", () => {
 
     expect(result).toEqual({ status: "ok" });
     // The owner is always part of the query: a foreign identifier matches nothing.
-    expect(deleteBudgetMock).toHaveBeenCalledWith(OWNER.workspace.id, "budget-1");
+    expect(deleteBudgetMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, "budget-1");
     expect(revalidatePathMock).toHaveBeenCalledWith("/budget");
   });
 
@@ -1183,7 +1222,7 @@ describe("bookSalaryAction", () => {
       expect.objectContaining({
         action: "transaction.salary_book",
         entityId: "tx-salary",
-        metadata: { month: "2026-10", currency: "EUR" },
+        metadata: { month: "2026-10", currency: "EUR", scope: "PRIVATE" },
       }),
     );
   });
@@ -1265,7 +1304,7 @@ describe("bookSalaryAction", () => {
     expect(result.status).toBe("invalid");
     expect(result.status === "invalid" && result.message).toMatch(/déjà enregistrée/);
     // The reference identifies the booking, not a label the owner may have edited.
-    expect(findTransactionByExternalRefMock).toHaveBeenCalledWith(OWNER.workspace.id, "salary:2026-10");
+    expect(findTransactionByExternalRefMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, "salary:2026-10");
     expect(createTransactionMock).not.toHaveBeenCalled();
   });
 
@@ -1337,7 +1376,7 @@ describe("updateAccountAction", () => {
     });
 
     expect(result).toEqual({ status: "ok" });
-    expect(updateAccountMock).toHaveBeenCalledWith(OWNER.workspace.id, ACCOUNT_ROW.id, {
+    expect(updateAccountMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, ACCOUNT_ROW.id, {
       name: "Compte principal",
       type: "CHECKING",
       currency: "EUR",
@@ -1390,6 +1429,9 @@ describe("updateAccountAction", () => {
 describe("setAccountArchivedAction", () => {
   beforeEach(() => {
     requireUserMock.mockReset().mockResolvedValue(OWNER);
+    findManagedAccountMock
+      .mockReset()
+      .mockResolvedValue({ id: "account-1", scope: "PRIVATE" });
     setAccountArchivedMock.mockReset().mockResolvedValue(true);
     revalidatePathMock.mockReset();
   });
@@ -1399,14 +1441,23 @@ describe("setAccountArchivedAction", () => {
 
     expect(result.status).toBe("ok");
     expect(result.status === "ok" && result.message).toMatch(/archivé/);
-    expect(setAccountArchivedMock).toHaveBeenCalledWith(OWNER.workspace.id, "account-1", true);
+    expect(setAccountArchivedMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, "account-1", true);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledTimes(1);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "account.archive",
+        entityType: "ACCOUNT",
+        entityId: "account-1",
+        metadata: { scope: "PRIVATE", archived: true },
+      }),
+    );
   });
 
   it("restores the account", async () => {
     const result = await setAccountArchivedAction({ id: "account-1", archived: "false" });
 
     expect(result.status).toBe("ok");
-    expect(setAccountArchivedMock).toHaveBeenCalledWith(OWNER.workspace.id, "account-1", false);
+    expect(setAccountArchivedMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, "account-1", false);
   });
 });
 
@@ -1501,16 +1552,24 @@ describe("mergeCategoriesAction", () => {
     revalidatePathMock.mockReset();
   });
 
-  it("merges same-kind categories and reports every count, dropped budgets included", async () => {
+  it("merges same-kind categories and reports the move without exposing counts", async () => {
     const result = await mergeCategoriesAction({
       sourceId: SOURCE.id,
       targetId: TARGET.id,
     });
 
     expect(result.status).toBe("ok");
-    expect(result.status === "ok" && result.message).toContain("4 opérations");
-    expect(result.status === "ok" && result.message).toMatch(/doublon/);
+    expect(result.status === "ok" && result.message).toContain("fusionnée");
+    expect(result.status === "ok" && result.message).not.toMatch(/4 opérations|doublon/);
     expect(mergeCategoriesMock).toHaveBeenCalledWith(OWNER.workspace.id, SOURCE.id, TARGET.id);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "category.merge",
+        entityType: "CATEGORY",
+        entityId: SOURCE.id,
+        metadata: { targetId: TARGET.id },
+      }),
+    );
   });
 
   it("refuses a source equal to the target", async () => {
@@ -1554,6 +1613,13 @@ describe("deleteCategoryAction", () => {
 
     expect(result).toEqual({ status: "ok" });
     expect(deleteCategoryMock).toHaveBeenCalledWith(OWNER.workspace.id, "category-1");
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "category.delete",
+        entityType: "CATEGORY",
+        entityId: "category-1",
+      }),
+    );
   });
 
   it("reports an already deleted category", async () => {
@@ -1616,7 +1682,7 @@ describe("createTransferAction", () => {
         action: "transaction.transfer",
         entityType: "TRANSFER",
         entityId: "group-1",
-        metadata: { currency: "EUR", legs: 2 },
+        metadata: { currency: "EUR", legs: 2, scope: "PRIVATE" },
       }),
     );
   });
@@ -1697,16 +1763,15 @@ describe("setTransactionReconciledAction", () => {
     const result = await setTransactionReconciledAction({ id: "tx-1", reconciled: "true" });
 
     expect(result).toEqual({ status: "ok" });
-    expect(setTransactionReconciledMock).toHaveBeenCalledWith({
-      workspaceId: OWNER.workspace.id,
-      transactionId: "tx-1",
-      reconciled: true,
-    });
+    expect(setTransactionReconciledMock).toHaveBeenCalledWith(
+      { workspaceId: OWNER.workspace.id, userId: OWNER.id },
+      { transactionId: "tx-1", reconciled: true },
+    );
     expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "transaction.reconcile",
         entityId: "tx-1",
-        metadata: { reconciled: true },
+        metadata: { reconciled: true, scope: "PRIVATE" },
       }),
     );
   });
@@ -1714,11 +1779,10 @@ describe("setTransactionReconciledAction", () => {
   it("unticks it too", async () => {
     await setTransactionReconciledAction({ id: "tx-1", reconciled: "false" });
 
-    expect(setTransactionReconciledMock).toHaveBeenCalledWith({
-      workspaceId: OWNER.workspace.id,
-      transactionId: "tx-1",
-      reconciled: false,
-    });
+    expect(setTransactionReconciledMock).toHaveBeenCalledWith(
+      { workspaceId: OWNER.workspace.id, userId: OWNER.id },
+      { transactionId: "tx-1", reconciled: false },
+    );
   });
 
   it("reports a missing transaction", async () => {
@@ -1745,11 +1809,13 @@ describe("copyBudgetsAction", () => {
     expect(result.status === "ok" && result.message).toContain("5 budgets");
     expect(result.status === "ok" && result.message).toMatch(/2 déjà présents/);
     // October is the previous month of November: the shift crosses no year here.
-    expect(copyBudgetsMock).toHaveBeenCalledWith({
-      workspaceId: OWNER.workspace.id,
+    expect(copyBudgetsMock).toHaveBeenCalledWith(
+      { workspaceId: OWNER.workspace.id, userId: OWNER.id },
+      {
       from: { year: 2026, month: 10 },
       to: { year: 2026, month: 11 },
-    });
+    }
+    );
   });
 
   it("crosses the year boundary for January", async () => {
@@ -1757,11 +1823,13 @@ describe("copyBudgetsAction", () => {
 
     await copyBudgetsAction({ month: "2027-01" });
 
-    expect(copyBudgetsMock).toHaveBeenCalledWith({
-      workspaceId: OWNER.workspace.id,
+    expect(copyBudgetsMock).toHaveBeenCalledWith(
+      { workspaceId: OWNER.workspace.id, userId: OWNER.id },
+      {
       from: { year: 2026, month: 12 },
       to: { year: 2027, month: 1 },
-    });
+    }
+    );
   });
 
   it("answers an empty source month plainly, not as an error", async () => {

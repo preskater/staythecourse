@@ -339,6 +339,8 @@ async function syncAccount(input: {
 
     rows.push({
       workspaceId: input.workspaceId,
+      userId: link.accountUserId,
+      scope: link.accountScope,
       accountId: link.accountId,
       type: new Decimal(transaction.amount).isNegative() ? "EXPENSE" : "INCOME",
       label: transaction.label,
