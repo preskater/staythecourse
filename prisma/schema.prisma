@@ -489,6 +489,7 @@ model Workspace {
   billingInvoices         BillingInvoice[]
   billingPayments         BillingPayment[]
   billingRefunds          BillingRefund[]
+  billingMatchDecisions   BillingInvoiceMatchDecision[]
   allocationPolicies      AllocationPolicy[]
   providerInvoices        ProviderInvoice[]
   copilotSeatSnapshots    CopilotSeatSnapshot[]
@@ -592,6 +593,7 @@ model User {
   timePersonMappings   TimePersonMapping[]
   sentInvitations      WorkspaceInvitation[]   @relation("InvitationInviter")
   acceptedInvitations  WorkspaceInvitation[]   @relation("InvitationAcceptor")
+  billingMatchDecisions BillingInvoiceMatchDecision[]
 }
 
 /// One signed-in browser session, persisted so the owner can revoke it.
@@ -1200,6 +1202,9 @@ model Project {
   workspaceId  String
   clientId     String?
   name         String
+  /// Optional stable reference written in imported invoice metadata (`project_ref`,
+  /// M16-03). Unique per workspace when set; compared exactly, never derived from the name.
+  billingReference String?
   billingModel BillingModel
   status       ProjectStatus @default(ACTIVE)
   /// Reference currency of the project; never mixed with another one.
@@ -1218,8 +1223,11 @@ model Project {
   client           Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
   revenueDocuments RevenueDocument[]
   mappings         ProjectMapping[]
+  billingInvoices  BillingInvoice[]
+  billingMatchDecisions BillingInvoiceMatchDecision[]
 
   @@unique([workspaceId, name])
+  @@unique([workspaceId, billingReference])
   @@index([workspaceId])
   @@index([workspaceId, clientId])
 }
@@ -2994,6 +3002,14 @@ enum BillingRefundStatus {
   CANCELLED
 }
 
+/// How an imported billing document was attached to a project (M16-03).
+enum BillingMatchDecisionType {
+  METADATA_MATCH
+  PARENT_INVOICE
+  CONFIRM
+  DISMISS
+}
+
 /// One AI provider credential of a workspace (M11-05), separate from the code-hosting
 /// `IntegrationConnection`s. The secret is stored encrypted (AES-256-GCM,
 /// `INTEGRATION_ENCRYPTION_KEY`) and never read back into a response; revoking it
@@ -3126,15 +3142,45 @@ model BillingInvoice {
   fetchedAt               DateTime             @db.Timestamptz(3)
   createdAt               DateTime             @default(now()) @db.Timestamptz(3)
   updatedAt               DateTime             @updatedAt @db.Timestamptz(3)
+  /// Project this document belongs to, once matched (M16-03); `null` while in review.
+  projectId               String?
 
   workspace  Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   connection BillingConnection    @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  project    Project?             @relation(fields: [projectId], references: [id], onDelete: SetNull)
   lines      BillingInvoiceLine[]
+  decisions  BillingInvoiceMatchDecision[]
 
   @@unique([connectionId, externalId])
   @@index([workspaceId, connectionId])
   @@index([workspaceId, kind])
   @@index([workspaceId, issuedAt])
+  @@index([workspaceId, projectId])
+}
+
+/// Append-only record of one invoice-to-project decision (M16-03): an exact metadata
+/// match, a credit note following its parent invoice, a confirmed suggestion or a
+/// dismissed candidate. `basis` holds the evidence at decision time (metadata key and
+/// value, parent external id, or suggestion score/confidence/evidence codes). `actorId`
+/// is null for the automatic deterministic matches.
+model BillingInvoiceMatchDecision {
+  id          String                    @id @default(cuid())
+  workspaceId String
+  invoiceId   String
+  projectId   String?
+  decision    BillingMatchDecisionType
+  basis       Json                      @default("{}")
+  actorId     String?
+  createdAt   DateTime                  @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invoice   BillingInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  project   Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  actor     User?          @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@unique([invoiceId, decision, projectId])
+  @@index([workspaceId, invoiceId])
+  @@index([invoiceId, decision])
 }
 
 /// One line of an imported billing document; child table reached only through its

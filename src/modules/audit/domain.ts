@@ -140,6 +140,9 @@ export const AUDIT_ACTIONS = [
   "billing_connection.validate",
   "billing_connection.revoke",
   "billing.sync",
+  // Invoice-to-project matching decisions (M16-03): the invoice and project identifiers only.
+  "billing_match.confirm",
+  "billing_match.dismiss",
   // Operator procedures, recorded by a server-side job rather than the browser.
   "backup.run",
   "restore.run",
@@ -168,6 +171,7 @@ export const AUDIT_ENTITY_TYPES = [
   "GOAL",
   "CATEGORY",
   "REVENUE_DOCUMENT",
+  "BILLING_INVOICE",
   "SALARY_RATE",
   "BILLING_RATE",
   "INTERNAL_COST_RATE",

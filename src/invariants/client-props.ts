@@ -100,6 +100,7 @@ export type ClientModules = {
   "src/app/(app)/micro-business/expenses/expense-form.tsx": typeof import("@/app/(app)/micro-business/expenses/expense-form");
   "src/app/(app)/micro-business/mapping/delete-mapping-button.tsx": typeof import("@/app/(app)/micro-business/mapping/delete-mapping-button");
   "src/app/(app)/micro-business/mapping/mapping-form.tsx": typeof import("@/app/(app)/micro-business/mapping/mapping-form");
+  "src/app/(app)/micro-business/matching/suggestion-actions.tsx": typeof import("@/app/(app)/micro-business/matching/suggestion-actions");
   "src/app/(app)/micro-business/estimates/client-picker.tsx": typeof import("@/app/(app)/micro-business/estimates/client-picker");
   "src/app/(app)/micro-business/estimates/quote-editor.tsx": typeof import("@/app/(app)/micro-business/estimates/quote-editor");
   "src/app/(app)/micro-business/estimates/quote-lines-editor.tsx": typeof import("@/app/(app)/micro-business/estimates/quote-lines-editor");

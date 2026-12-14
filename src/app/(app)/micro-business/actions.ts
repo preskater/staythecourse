@@ -45,6 +45,20 @@ const CLIENT_NOT_FOUND = "Client introuvable : il a peut-être déjà été supp
 const PROJECT_NOT_FOUND = "Projet introuvable : il a peut-être déjà été supprimé.";
 const DUPLICATE_CLIENT = "Un autre client porte déjà ce nom.";
 const DUPLICATE_PROJECT = "Un autre projet porte déjà ce nom.";
+const DUPLICATE_BILLING_REFERENCE = "Un autre projet utilise déjà cette référence de facturation.";
+
+/** Which project unique constraint failed; unknown targets keep the historical name error. */
+function projectUniqueField(error: unknown): "name" | "billingReference" {
+  const target = (error as { meta?: { target?: unknown } }).meta?.target;
+  const fields = Array.isArray(target)
+    ? target.map(String)
+    : typeof target === "string"
+      ? [target]
+      : [];
+  return fields.some((field) => field.toLowerCase().includes("billingreference"))
+    ? "billingReference"
+    : "name";
+}
 
 export async function createClientAction(values: unknown): Promise<ActionResult> {
   const guard = await requireBusinessManager();
@@ -158,7 +172,11 @@ export async function createProjectAction(values: unknown): Promise<ActionResult
     }
   } catch (error) {
     if (isUniqueConstraintError(error)) {
-      return rejectedResult("name", DUPLICATE_PROJECT);
+      const field = projectUniqueField(error);
+      return rejectedResult(
+        field,
+        field === "billingReference" ? DUPLICATE_BILLING_REFERENCE : DUPLICATE_PROJECT,
+      );
     }
 
     return unexpectedResult("createProject", error);
@@ -197,7 +215,11 @@ export async function updateProjectAction(values: unknown): Promise<ActionResult
     }
   } catch (error) {
     if (isUniqueConstraintError(error)) {
-      return rejectedResult("name", DUPLICATE_PROJECT);
+      const field = projectUniqueField(error);
+      return rejectedResult(
+        field,
+        field === "billingReference" ? DUPLICATE_BILLING_REFERENCE : DUPLICATE_PROJECT,
+      );
     }
 
     return unexpectedResult("updateProject", error);

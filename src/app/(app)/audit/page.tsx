@@ -124,6 +124,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "billing_connection.validate": "Clé Stripe testée",
   "billing_connection.revoke": "Clé Stripe révoquée",
   "billing.sync": "Synchronisation de facturation",
+  "billing_match.confirm": "Suggestion de rapprochement confirmée",
+  "billing_match.dismiss": "Suggestion de rapprochement écartée",
   "backup.run": "Sauvegarde",
   "restore.run": "Restauration",
 };
@@ -139,6 +141,7 @@ const ENTITY_LABELS: Record<AuditEntityType, string> = {
   GOAL: "Objectif",
   CATEGORY: "Catégorie",
   REVENUE_DOCUMENT: "Document de revenu",
+  BILLING_INVOICE: "Facture importée",
   SALARY_RATE: "Taux horaire",
   BILLING_RATE: "Tarif client",
   INTERNAL_COST_RATE: "Coût interne",

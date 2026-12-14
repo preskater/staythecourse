@@ -23,6 +23,7 @@ import { createProjectAction, updateProjectAction } from "./actions";
 export type ProjectFormValues = {
   id: string;
   name: string;
+  billingReference: string;
   clientId: string;
   billingModel: string;
   status: string;
@@ -40,6 +41,7 @@ export type ClientOption = {
 
 const EMPTY: Omit<ProjectFormValues, "id"> = {
   name: "",
+  billingReference: "",
   clientId: "",
   billingModel: "FIXED_PRICE",
   status: "ACTIVE",
@@ -54,6 +56,7 @@ function formDefaults(project?: ProjectFormValues | null): ProjectInput {
 
   return {
     name: values.name,
+    billingReference: values.billingReference,
     clientId: values.clientId,
     billingModel: values.billingModel as BillingModel,
     status: values.status as ProjectStatus,
@@ -104,6 +107,20 @@ export function ProjectForm({
           className={inputClass}
           autoComplete="off"
           {...form.register("name")}
+        />
+      </Field>
+
+      <Field
+        label="Référence de facturation"
+        htmlFor="project-billing-reference"
+        error={errors.billingReference?.message}
+        hint="Facultatif ; à recopier dans la métadonnée Stripe project_ref pour un rapprochement exact."
+      >
+        <input
+          id="project-billing-reference"
+          className={inputClass}
+          autoComplete="off"
+          {...form.register("billingReference")}
         />
       </Field>
 
