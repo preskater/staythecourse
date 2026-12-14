@@ -13,6 +13,7 @@ import {
 import { requireUser } from "@/lib/auth/guard";
 import { ModuleDisabled } from "@/components/module-disabled";
 import { hasModule } from "@/modules/catalog/catalog";
+import { viewerOf } from "@/modules/identity/scope";
 import { formatDateOnly, toDateOnlyString } from "@/lib/dates";
 import { formatMoney, type Currency } from "@/lib/money";
 import type Decimal from "decimal.js";
@@ -81,11 +82,11 @@ export default async function RealEstatePage({
     return <ModuleDisabled moduleKey="real-estate" workspace={user.workspace} />;
   }
   const [properties, recentTransactions, loans, allEvents] = await Promise.all([
-    listProperties(user.workspace.id),
+    listProperties(viewerOf(user)),
     // A cashflow entry can be linked to an operation recorded in the budget, when the
     // budget module is active in this workspace.
     hasModule(user.workspace, "budget")
-      ? listTransactions(user.workspace.id, { take: TRANSACTION_OPTION_LIMIT })
+      ? listTransactions(viewerOf(user), { take: TRANSACTION_OPTION_LIMIT })
       : [],
     listLoans(user.workspace.id),
     listPropertyEvents(user.workspace.id),

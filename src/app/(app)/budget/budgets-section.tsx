@@ -7,8 +7,10 @@ import {
   tdClass,
   thClass,
 } from "@/components/ui";
+import { ScopeBadge } from "@/components/scope-badge";
 import { formatMonthLabel, monthKeysEndingAt, monthRange, parseMonthKey, shiftMonthKey } from "@/lib/dates";
 import { formatMoney, isSupportedCurrency, toDecimalString, type Currency } from "@/lib/money";
+import type { Viewer } from "@/modules/identity/scope";
 import { toBudgetFormInitialValues, type CategoryKind } from "@/modules/budget/domain";
 import {
   findBudget,
@@ -34,13 +36,13 @@ const CATEGORY_KIND_LABELS: Record<CategoryKind, string> = {
  * belongs to this tab because budgets are consulted month by month, like the operations.
  */
 export async function BudgetsSection({
-  workspaceId,
+  viewer,
   monthKey,
   editBudgetId,
   newBudgetCategory,
   newBudgetCurrency,
 }: {
-  workspaceId: string;
+  viewer: Viewer;
   /** `YYYY-MM`, the month shared by every tab. */
   monthKey: string;
   /** `?editBudget=`, an identifier to look up: a foreign one finds nothing. */
@@ -50,6 +52,7 @@ export async function BudgetsSection({
   /** `?newBudgetCurrency=`, the suggestion's currency. */
   newBudgetCurrency?: string;
 }) {
+  const workspaceId = viewer.workspaceId;
   const { year, month } = parseMonthKey(monthKey);
 
   // The rolling window: the three months **before** the displayed one — a running month
@@ -66,9 +69,9 @@ export async function BudgetsSection({
   const [categories, budgets, editBudgetTarget, averageRead] = await Promise.all([
     listCategories(workspaceId),
     // The budgets of the displayed month: the section never mixes months or currencies.
-    listBudgets(workspaceId, { year, month }),
-    editBudgetId ? findBudget(workspaceId, editBudgetId) : Promise.resolve(null),
-    listTransactionsForSeries(workspaceId, { from: averageStart.start, to: averageEnd }),
+    listBudgets(viewer, { year, month }),
+    editBudgetId ? findBudget(viewer, editBudgetId) : Promise.resolve(null),
+    listTransactionsForSeries(viewer, { from: averageStart.start, to: averageEnd }),
   ]);
 
   const averages = averageRead.truncated
@@ -114,8 +117,10 @@ export async function BudgetsSection({
 
   // A stale or foreign identifier fills nothing and is reported, so the form never looks
   // like it silently lost the row.
-  const budgetEditing = editBudgetTarget;
-  const budgetEditTargetIsHidden = Boolean(editBudgetId) && editBudgetTarget === null;
+  const budgetEditing = editBudgetTarget?.canEdit ? editBudgetTarget : null;
+  const budgetEditTargetIsHidden = Boolean(editBudgetId) && budgetEditing === null;
+  const budgetEditTargetIsReadOnly =
+    Boolean(editBudgetId) && editBudgetTarget !== null && !editBudgetTarget.canEdit;
 
   // Where "Annuler" returns to, month and tab preserved.
   const listHref = `/budget?month=${monthKey}&tab=budgets`;
@@ -163,8 +168,9 @@ export async function BudgetsSection({
 
       {budgetEditTargetIsHidden ? (
         <Notice tone="warning">
-          Le budget demandé n&apos;existe plus, ou ne fait pas partie de vos données : le
-          formulaire reste en mode création.
+          {budgetEditTargetIsReadOnly
+            ? "Ce budget est en lecture seule : seul son créateur peut le modifier."
+            : "Le budget demandé n'existe plus, ou ne fait pas partie de vos données : le formulaire reste en mode création."}
         </Notice>
       ) : null}
 
@@ -235,6 +241,9 @@ export async function BudgetsSection({
                 <th scope="col" className={thClass}>
                   Devise
                 </th>
+                <th scope="col" className={thClass}>
+                  Partage
+                </th>
                 <th scope="col" className={`${thClass} text-right`}>
                   Montant prévu
                 </th>
@@ -259,6 +268,9 @@ export async function BudgetsSection({
                   <td className={tdClass}>{budget.categoryName}</td>
                   <td className={tdClass}>{CATEGORY_KIND_LABELS[budget.categoryKind]}</td>
                   <td className={tdClass}>{budget.currency}</td>
+                  <td className={tdClass}>
+                    <ScopeBadge scope={budget.scope} />
+                  </td>
                   <td className={`${tdClass} whitespace-nowrap text-right tabular-nums`}>
                     {formatMoney({
                       amount: budget.amount,
@@ -281,19 +293,27 @@ export async function BudgetsSection({
                   </td>
                   <td className={tdClass}>
                     <div className="flex flex-col items-start gap-1">
-                      <Link
-                        href={`${listHref}&editBudget=${budget.id}`}
-                        className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                      >
-                        Modifier
-                      </Link>
-                      <DeleteBudgetButton
-                        budgetId={budget.id}
-                        label={`${budget.categoryName} — ${formatMonthLabel(
-                          budget.year,
-                          budget.month,
-                        )} (${budget.currency})`}
-                      />
+                      {!budget.canEdit ? (
+                        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                          Lecture seule — seul son créateur peut le modifier.
+                        </span>
+                      ) : (
+                        <>
+                          <Link
+                            href={`${listHref}&editBudget=${budget.id}`}
+                            className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                          >
+                            Modifier
+                          </Link>
+                          <DeleteBudgetButton
+                            budgetId={budget.id}
+                            label={`${budget.categoryName} — ${formatMonthLabel(
+                              budget.year,
+                              budget.month,
+                            )} (${budget.currency})`}
+                          />
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -307,7 +327,7 @@ export async function BudgetsSection({
                   <tr key={currency}>
                     <th
                       scope="row"
-                      colSpan={3}
+                      colSpan={4}
                       className={`${tdClass} text-right font-semibold`}
                     >
                       Total ({currency})

@@ -4,6 +4,7 @@ import { Card, Notice, StatCard, tdClass, thClass } from "@/components/ui";
 import { formatMonthLabel, parseMonthKey } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { listAccounts, listAccountBalanceTotals, listRecurringEntries } from "@/modules/budget/repository";
+import type { Viewer } from "@/modules/identity/scope";
 import {
   buildSavingsThresholds,
   savingsWindow,
@@ -20,11 +21,11 @@ import {
  * constants and edge cases live in `src/modules/budget/savings.ts` and are documented
  * in `docs/architecture/overview.md`.
  */
-export async function SavingsThresholdCard({ workspaceId }: { workspaceId: string }) {
+export async function SavingsThresholdCard({ viewer }: { viewer: Viewer }) {
   const [entries, accounts, balanceTotals] = await Promise.all([
-    listRecurringEntries(workspaceId),
-    listAccounts(workspaceId),
-    listAccountBalanceTotals(workspaceId),
+    listRecurringEntries(viewer.workspaceId),
+    listAccounts(viewer),
+    listAccountBalanceTotals(viewer),
   ]);
 
   const currencyByAccount = new Map(accounts.map((account) => [account.id, account.currency]));

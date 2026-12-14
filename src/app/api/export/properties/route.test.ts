@@ -94,7 +94,7 @@ describe("GET /api/export/properties", () => {
 
     expect(response.status).toBe(200);
     expect(requireApiAccessMock).toHaveBeenCalledWith("export", "real-estate");
-    expect(listPropertiesMock).toHaveBeenCalledWith(OWNER.workspace.id, {
+    expect(listPropertiesMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       from: undefined,
       to: undefined,
       take: 10_001,
@@ -117,7 +117,7 @@ describe("GET /api/export/properties", () => {
       new Request("http://test.local/api/export/properties?from=2021-01-01&to=2021-12-31"),
     );
 
-    expect(listPropertiesMock).toHaveBeenLastCalledWith(OWNER.workspace.id, {
+    expect(listPropertiesMock).toHaveBeenLastCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       from: new Date(Date.UTC(2021, 0, 1)),
       to: new Date(Date.UTC(2022, 0, 1)),
       take: 10_001,

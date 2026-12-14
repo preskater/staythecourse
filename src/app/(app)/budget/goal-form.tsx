@@ -2,10 +2,16 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { FormFeedback, SubmitButton, useRecordedAction } from "@/components/forms";
+import { ScopeBadge } from "@/components/scope-badge";
 import { Field, inputClass } from "@/components/ui";
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES, type Currency } from "@/lib/money";
+import {
+  RECORD_SCOPES,
+  RECORD_SCOPE_HINTS,
+  RECORD_SCOPE_LABELS,
+} from "@/modules/identity/scope";
 import {
   GOAL_STATUSES,
   GOAL_STATUS_LABELS,
@@ -50,11 +56,13 @@ export function GoalForm({
       status: editing?.status ?? "ACTIVE",
       currentAmount: editing?.currentAmount ?? "",
       accountId: editing?.accountId ?? "",
+      scope: editing?.scope ?? "PRIVATE",
     },
   });
 
   // The identifier is added here rather than kept in a hidden field: the values stay the
   // creation contract, and only the action they are sent to distinguishes the cases.
+  const selectedScope = useWatch({ control: form.control, name: "scope" });
   const { result, submit } = useRecordedAction(form, (values) =>
     editing ? updateGoalAction({ ...values, id: editing.id }) : createGoalAction(values),
   );
@@ -130,6 +138,31 @@ export function GoalForm({
             </option>
           ))}
         </select>
+      </Field>
+
+      <Field
+        label="Partage"
+        htmlFor="goal-scope"
+        error={errors.scope?.message}
+        hint={
+          editing !== null && !editing.canChangeScope
+            ? "Seul le créateur peut modifier le partage de cet objectif."
+            : RECORD_SCOPE_HINTS[selectedScope ?? "PRIVATE"]
+        }
+      >
+        {editing !== null && !editing.canChangeScope ? (
+          <div className="flex h-9 items-center">
+            <ScopeBadge scope={editing.scope} />
+          </div>
+        ) : (
+          <select id="goal-scope" className={inputClass} {...form.register("scope")}>
+            {RECORD_SCOPES.map((scope) => (
+              <option key={scope} value={scope}>
+                {RECORD_SCOPE_LABELS[scope]}
+              </option>
+            ))}
+          </select>
+        )}
       </Field>
 
       <Field

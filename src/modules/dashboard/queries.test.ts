@@ -45,6 +45,7 @@ const ALERTS = [
 ];
 
 const now = new Date(Date.UTC(2026, 9, 15, 12));
+const VIEWER = { workspaceId: "ws-owner-1", userId: "owner-1" };
 
 describe("getDashboardOverview by active modules", () => {
   beforeEach(() => {
@@ -60,7 +61,7 @@ describe("getDashboardOverview by active modules", () => {
   });
 
   it("reads and shows every section when all modules are active", async () => {
-    const overview = await getDashboardOverview("owner-1", {
+    const overview = await getDashboardOverview(VIEWER, {
       modules: ["budget", "real-estate", "development"],
       now,
     });
@@ -73,7 +74,7 @@ describe("getDashboardOverview by active modules", () => {
   });
 
   it("reads nothing of the inactive modules and hides their sections and alerts", async () => {
-    const overview = await getDashboardOverview("owner-1", { modules: ["real-estate"], now });
+    const overview = await getDashboardOverview(VIEWER, { modules: ["real-estate"], now });
 
     for (const read of Object.values(budgetReads)) {
       expect(read).not.toHaveBeenCalled();
@@ -91,7 +92,7 @@ describe("getDashboardOverview by active modules", () => {
     [["budget"], ["a-budget"]],
     [["development"], ["a-dev"]],
   ])("with %j shows only the alerts %j", async (modules, ids) => {
-    const overview = await getDashboardOverview("owner-1", { modules, now });
+    const overview = await getDashboardOverview(VIEWER, { modules, now });
     expect(overview.alerts.active.map((alert) => alert.id)).toEqual(ids);
   });
 });

@@ -17,6 +17,7 @@ import {
   listCategories,
   listImportCandidates,
 } from "@/modules/budget/repository";
+import { viewerOf } from "@/modules/identity/scope";
 
 /**
  * Writes the rows the import page previewed, after validating them again server-side.
@@ -54,7 +55,7 @@ export async function importTransactionsAction(
   const input = parsed.data;
 
   try {
-    const account = await findManagedAccount(user.workspace.id, input.accountId);
+    const account = await findManagedAccount(viewerOf(user), input.accountId);
     if (!account) {
       return {
         status: "invalid",
@@ -89,7 +90,7 @@ export async function importTransactionsAction(
 
     const [candidates, categories] = await Promise.all([
       listImportCandidates({
-        workspaceId: user.workspace.id,
+        viewer: viewerOf(user),
         accountId: account.id,
         from: minDate,
         to: scanEnd,
@@ -170,6 +171,8 @@ export async function importTransactionsAction(
 
       toInsert.push({
         workspaceId: user.workspace.id,
+        userId: user.id,
+        scope: "PRIVATE",
         accountId: account.id,
         categoryId,
         type: kind,

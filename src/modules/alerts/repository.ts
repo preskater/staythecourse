@@ -1,11 +1,14 @@
 import Decimal from "decimal.js";
 import { getPrisma } from "@/lib/db";
 import { assertCurrency, type Currency } from "@/lib/money";
+import type { Viewer } from "@/modules/identity/scope";
 import type { AlertKind, AlertRuleConfig, AlertRuleRow, AlertStatus } from "./domain";
 import type { AlertLifecyclePlan } from "./lifecycle";
 
 /**
- * Alert persistence (BP-05). Every statement is scoped to the workspace.
+ * Alert persistence (BP-05). Every statement is scoped to the workspace **and to one
+ * member**: episodes are computed from what that member may see, so they are never
+ * shared between members (M8-02). The rules stay workspace-wide settings.
  *
  * `applyAlertPlan` is the only writer of the lifecycle: it creates the new episodes,
  * refreshes the ones still holding (inputs and `lastSeenAt`), reopens the resolved ones
@@ -78,7 +81,7 @@ const STATUS_ORDER: AlertStatus[] = ["ACTIVE", "DISMISSED", "RESOLVED"];
  * exports a slice may pass a status and a row bound.
  */
 export async function listAlerts(
-  workspaceId: string,
+  viewer: Viewer,
   options: {
     status?: AlertStatus;
     take?: number;
@@ -90,7 +93,8 @@ export async function listAlerts(
 ): Promise<AlertRecord[]> {
   const rows = await getPrisma().alert.findMany({
     where: {
-      workspaceId,
+      workspaceId: viewer.workspaceId,
+      userId: viewer.userId,
       ...(options.status ? { status: options.status } : {}),
       ...(options.from || options.to
         ? {
@@ -123,7 +127,7 @@ export async function listAlerts(
  * cannot raise a unique-constraint error — the other pass simply wins.
  */
 export async function applyAlertPlan(
-  workspaceId: string,
+  viewer: Viewer,
   plan: AlertLifecyclePlan,
   now: Date,
 ): Promise<void> {
@@ -132,7 +136,8 @@ export async function applyAlertPlan(
   if (plan.creates.length > 0) {
     await prisma.alert.createMany({
       data: plan.creates.map((candidate) => ({
-        workspaceId,
+        workspaceId: viewer.workspaceId,
+        userId: viewer.userId,
         kind: candidate.kind,
         fingerprint: candidate.fingerprint,
         status: "ACTIVE" as const,
@@ -148,13 +153,13 @@ export async function applyAlertPlan(
   const operations = [
     ...plan.refreshes.map((entry) =>
       prisma.alert.updateMany({
-        where: { id: entry.id, workspaceId },
+        where: { id: entry.id, workspaceId: viewer.workspaceId, userId: viewer.userId },
         data: { inputs: entry.candidate.inputs as never, lastSeenAt: now },
       }),
     ),
     ...plan.reopens.map((entry) =>
       prisma.alert.updateMany({
-        where: { id: entry.id, workspaceId },
+        where: { id: entry.id, workspaceId: viewer.workspaceId, userId: viewer.userId },
         data: {
           status: "ACTIVE" as const,
           inputs: entry.candidate.inputs as never,
@@ -169,7 +174,7 @@ export async function applyAlertPlan(
     ...(plan.resolves.length > 0
       ? [
           prisma.alert.updateMany({
-            where: { id: { in: plan.resolves }, workspaceId },
+            where: { id: { in: plan.resolves }, workspaceId: viewer.workspaceId, userId: viewer.userId },
             data: { status: "RESOLVED" as const, resolvedAt: now },
           }),
         ]
@@ -185,9 +190,14 @@ export async function applyAlertPlan(
  * Dismisses one active alert. `false` means "not found, not yours, or not active any
  * more" — a dismissal is refused rather than rewriting a resolved episode.
  */
-export async function dismissAlert(workspaceId: string, alertId: string, now: Date): Promise<boolean> {
+export async function dismissAlert(viewer: Viewer, alertId: string, now: Date): Promise<boolean> {
   const { count } = await getPrisma().alert.updateMany({
-    where: { id: alertId, workspaceId, status: "ACTIVE" },
+    where: {
+      id: alertId,
+      workspaceId: viewer.workspaceId,
+      userId: viewer.userId,
+      status: "ACTIVE",
+    },
     data: { status: "DISMISSED", dismissedAt: now },
   });
 

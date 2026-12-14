@@ -3,10 +3,16 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useEffect } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { FormFeedback, SubmitButton, useRecordedAction } from "@/components/forms";
+import { ScopeBadge } from "@/components/scope-badge";
 import { Field, inputClass } from "@/components/ui";
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES, type Currency } from "@/lib/money";
+import {
+  RECORD_SCOPES,
+  RECORD_SCOPE_HINTS,
+  RECORD_SCOPE_LABELS,
+} from "@/modules/identity/scope";
 import {
   budgetInputSchema,
   type BudgetFormInitialValues,
@@ -71,11 +77,13 @@ export function BudgetForm({
       month: editing?.month ?? defaultMonth,
       currency: editing?.currency ?? defaultCurrency ?? DEFAULT_CURRENCY,
       amount: editing?.amount ?? defaultAmount ?? "",
+      scope: editing?.scope ?? "PRIVATE",
     },
   });
 
   // The identifier is added here rather than kept in a hidden field: the values stay the
   // creation contract, and only the action they are sent to distinguishes the cases.
+  const selectedScope = useWatch({ control: form.control, name: "scope" });
   const { result, submit } = useRecordedAction(form, (values) =>
     editing ? updateBudgetAction({ ...values, id: editing.id }) : createBudgetAction(values),
   );
@@ -129,6 +137,31 @@ export function BudgetForm({
             </option>
           ))}
         </select>
+      </Field>
+
+      <Field
+        label="Partage"
+        htmlFor="budget-scope"
+        error={errors.scope?.message}
+        hint={
+          editing !== null && !editing.canChangeScope
+            ? "Seul le créateur peut modifier le partage de ce budget."
+            : RECORD_SCOPE_HINTS[selectedScope ?? "PRIVATE"]
+        }
+      >
+        {editing !== null && !editing.canChangeScope ? (
+          <div className="flex h-9 items-center">
+            <ScopeBadge scope={editing.scope} />
+          </div>
+        ) : (
+          <select id="budget-scope" className={inputClass} {...form.register("scope")}>
+            {RECORD_SCOPES.map((scope) => (
+              <option key={scope} value={scope}>
+                {RECORD_SCOPE_LABELS[scope]}
+              </option>
+            ))}
+          </select>
+        )}
       </Field>
 
       <Field

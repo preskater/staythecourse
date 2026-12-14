@@ -78,7 +78,7 @@ export async function serveEntityExport(
 
   let file;
   try {
-    file = await buildExport(entity, user.workspace, new URL(request.url).searchParams);
+    file = await buildExport(entity, user, new URL(request.url).searchParams);
   } catch (error) {
     if (error instanceof ExportFilterError) {
       return invalidExportFilterResponse(error);

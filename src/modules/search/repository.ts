@@ -4,6 +4,7 @@ import { getPrisma } from "@/lib/db";
 import { assertCurrency, formatMoney } from "@/lib/money";
 import { ACCOUNT_TYPE_LABELS, type AccountType } from "@/modules/budget/domain";
 import type { IntegrationProvider, IntegrationStatus } from "@/modules/integrations/domain";
+import { visibleTo, type Viewer } from "@/modules/identity/scope";
 import {
   normalizeSearchQuery,
   PROVIDER_LABELS,
@@ -32,7 +33,7 @@ import {
 const MAX_LIMIT = 20;
 
 export type SearchAllInput = {
-  workspaceId: string;
+  viewer: Viewer;
   query: string;
   /** Only these kinds are queried. The page passes the ones whose module is active. */
   kinds: readonly SearchKind[];
@@ -52,7 +53,7 @@ export async function searchAll(input: SearchAllInput): Promise<SearchResults> {
   const groups = (
     await Promise.all(
       SEARCH_KINDS.filter((kind) => kinds.has(kind)).map((kind) =>
-        loaders[kind](input.workspaceId, query, limit),
+        loaders[kind](input.viewer, query, limit),
       ),
     )
   ).filter((group): group is SearchGroup => group !== null);
@@ -71,7 +72,7 @@ function clampLimit(limit: number | undefined): number {
   return Math.min(limit, MAX_LIMIT);
 }
 
-type Loader = (workspaceId: string, query: string, limit: number) => Promise<SearchGroup | null>;
+type Loader = (viewer: Viewer, query: string, limit: number) => Promise<SearchGroup | null>;
 
 const loaders: Record<SearchKind, Loader> = {
   transaction: searchTransactions,
@@ -115,12 +116,17 @@ function seeAllHref(kind: SearchKind, query: string): string {
  * label stay distinguishable. The link opens the budget on the operation's own month.
  */
 async function searchTransactions(
-  workspaceId: string,
+  viewer: Viewer,
   query: string,
   limit: number,
 ): Promise<SearchGroup | null> {
   const rows = await getPrisma().transaction.findMany({
-    where: { workspaceId, label: { contains: query, mode: "insensitive" } },
+    where: {
+      workspaceId: viewer.workspaceId,
+      label: { contains: query, mode: "insensitive" },
+      ...visibleTo(viewer),
+      account: visibleTo(viewer),
+    },
     orderBy: [{ operationDate: "desc" }, { createdAt: "desc" }],
     take: limit + 1,
     select: {
@@ -153,14 +159,19 @@ async function searchTransactions(
 }
 
 async function searchAccounts(
-  workspaceId: string,
+  viewer: Viewer,
   query: string,
   limit: number,
 ): Promise<SearchGroup | null> {
   const rows = await getPrisma().account.findMany({
     // An archived account is no longer selectable in the budget: offering it would lead
     // to a filter that displays nothing.
-    where: { workspaceId, archivedAt: null, name: { contains: query, mode: "insensitive" } },
+    where: {
+      workspaceId: viewer.workspaceId,
+      archivedAt: null,
+      name: { contains: query, mode: "insensitive" },
+      ...visibleTo(viewer),
+    },
     orderBy: { name: "asc" },
     take: limit + 1,
     select: { id: true, name: true, type: true, currency: true },
@@ -180,13 +191,13 @@ async function searchAccounts(
 }
 
 async function searchProperties(
-  workspaceId: string,
+  viewer: Viewer,
   query: string,
   limit: number,
 ): Promise<SearchGroup | null> {
   const rows = await getPrisma().property.findMany({
     where: {
-      workspaceId,
+      workspaceId: viewer.workspaceId,
       OR: [
         { name: { contains: query, mode: "insensitive" } },
         { address: { contains: query, mode: "insensitive" } },
@@ -210,13 +221,13 @@ async function searchProperties(
 }
 
 async function searchProjects(
-  workspaceId: string,
+  viewer: Viewer,
   query: string,
   limit: number,
 ): Promise<SearchGroup | null> {
   const rows = await getPrisma().projectSnapshot.findMany({
     // Snapshots carry no workspace column: the scope goes through their connection.
-    where: { connection: { workspaceId }, name: { contains: query, mode: "insensitive" } },
+    where: { connection: { workspaceId: viewer.workspaceId }, name: { contains: query, mode: "insensitive" } },
     orderBy: { name: "asc" },
     take: limit + 1,
     select: { id: true, name: true, externalUrl: true, provider: true },
@@ -235,12 +246,12 @@ async function searchProjects(
 }
 
 async function searchIssues(
-  workspaceId: string,
+  viewer: Viewer,
   query: string,
   limit: number,
 ): Promise<SearchGroup | null> {
   const rows = await getPrisma().issueSnapshot.findMany({
-    where: { connection: { workspaceId }, title: { contains: query, mode: "insensitive" } },
+    where: { connection: { workspaceId: viewer.workspaceId }, title: { contains: query, mode: "insensitive" } },
     orderBy: [{ activityAt: "desc" }],
     take: limit + 1,
     select: {
@@ -271,13 +282,13 @@ async function searchIssues(
 }
 
 async function searchMilestones(
-  workspaceId: string,
+  viewer: Viewer,
   query: string,
   limit: number,
 ): Promise<SearchGroup | null> {
   const rows = await getPrisma().milestoneSnapshot.findMany({
     where: {
-      connection: { workspaceId },
+      connection: { workspaceId: viewer.workspaceId },
       OR: [
         { title: { contains: query, mode: "insensitive" } },
         { repository: { contains: query, mode: "insensitive" } },

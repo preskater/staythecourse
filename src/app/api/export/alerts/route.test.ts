@@ -78,7 +78,7 @@ describe("GET /api/export/alerts", () => {
     const response = await GET(new Request("http://test.local/api/export/alerts"));
 
     expect(response.status).toBe(200);
-    expect(listAlertsMock).toHaveBeenCalledWith(OWNER.workspace.id, {
+    expect(listAlertsMock).toHaveBeenCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       status: undefined,
       from: undefined,
       to: undefined,
@@ -123,7 +123,7 @@ describe("GET /api/export/alerts", () => {
 
   it("forwards a valid status filter and ignores an unknown one", async () => {
     await GET(new Request("http://test.local/api/export/alerts?status=RESOLVED"));
-    expect(listAlertsMock).toHaveBeenLastCalledWith(OWNER.workspace.id, {
+    expect(listAlertsMock).toHaveBeenLastCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       status: "RESOLVED",
       from: undefined,
       to: undefined,
@@ -131,7 +131,7 @@ describe("GET /api/export/alerts", () => {
     });
 
     await GET(new Request("http://test.local/api/export/alerts?status=resolved"));
-    expect(listAlertsMock).toHaveBeenLastCalledWith(OWNER.workspace.id, {
+    expect(listAlertsMock).toHaveBeenLastCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       status: undefined,
       from: undefined,
       to: undefined,
@@ -147,7 +147,7 @@ describe("GET /api/export/alerts", () => {
 
     // A URL carries no time zone, so the bounds are UTC days: 2026-11-01T00:00Z is the
     // exclusive end that makes 2026-10-31 fully included.
-    expect(listAlertsMock).toHaveBeenLastCalledWith(OWNER.workspace.id, {
+    expect(listAlertsMock).toHaveBeenLastCalledWith({ workspaceId: OWNER.workspace.id, userId: OWNER.id }, {
       status: undefined,
       from: new Date(Date.UTC(2026, 9, 1)),
       to: new Date(Date.UTC(2026, 10, 1)),

@@ -14,6 +14,7 @@ type Row = Record<string, unknown>;
 type FindManyArgs = { where?: unknown; take?: number; orderBy?: unknown };
 
 const OWNER = "ws-owner";
+const VIEWER = { workspaceId: OWNER, userId: "user-owner" };
 const FOREIGN = "ws-foreign";
 
 const TABLES = [
@@ -53,6 +54,10 @@ function matches(row: Row, where: unknown): boolean {
     }
 
     const value = row[key];
+
+    if (isPlainObject(condition) && Array.isArray(condition.in)) {
+      return condition.in.includes(value);
+    }
 
     if (isPlainObject(condition) && "contains" in condition) {
       const needle = String(condition.contains);
@@ -97,7 +102,9 @@ function transaction(overrides: Row = {}): Row {
     amount: new Decimal(-950),
     currency: "EUR",
     operationDate: OPERATION_DATE,
-    account: { name: "Compte courant" },
+    scope: "PRIVATE",
+    userId: "user-owner",
+    account: { name: "Compte courant", scope: "SHARED", userId: "user-owner" },
     ...overrides,
   };
 }
@@ -110,6 +117,8 @@ function account(overrides: Row = {}): Row {
     name: "Test courant",
     type: "CHECKING",
     currency: "EUR",
+    scope: "PRIVATE",
+    userId: "user-owner",
     ...overrides,
   };
 }
@@ -194,7 +203,7 @@ describe("searchAll", () => {
   it("never returns a foreign workspace's row, for any kind", async () => {
     seedOneRowPerKind();
 
-    const results = await searchAll({ workspaceId: OWNER, query: "test", kinds: SEARCH_KINDS });
+    const results = await searchAll({ viewer: VIEWER, query: "test", kinds: SEARCH_KINDS });
     const ids = Object.fromEntries(
       results.groups.map((group) => [group.kind, group.items.map((item) => item.id)]),
     );
@@ -213,7 +222,7 @@ describe("searchAll", () => {
   it("scopes every read: workspace column, or the connection for snapshots", async () => {
     seedOneRowPerKind();
 
-    await searchAll({ workspaceId: OWNER, query: "test", kinds: SEARCH_KINDS });
+    await searchAll({ viewer: VIEWER, query: "test", kinds: SEARCH_KINDS });
 
     expect(calls.transaction[0]?.where).toMatchObject({ workspaceId: OWNER });
     expect(calls.account[0]?.where).toMatchObject({ workspaceId: OWNER, archivedAt: null });
@@ -232,7 +241,7 @@ describe("searchAll", () => {
     ];
 
     const results = await searchAll({
-      workspaceId: OWNER,
+      viewer: VIEWER,
       query: "test",
       limit: 2,
       kinds: ["account"],
@@ -249,7 +258,7 @@ describe("searchAll", () => {
     fixtures.account = [account({ id: "account-1" }), account({ id: "account-2" })];
 
     const [group] = (
-      await searchAll({ workspaceId: OWNER, query: "test", limit: 2, kinds: ["account"] })
+      await searchAll({ viewer: VIEWER, query: "test", limit: 2, kinds: ["account"] })
     ).groups;
 
     expect(group.items).toHaveLength(2);
@@ -259,11 +268,11 @@ describe("searchAll", () => {
   it("reads nothing for an empty or too short query", async () => {
     fixtures.account = [account()];
 
-    expect(await searchAll({ workspaceId: OWNER, query: "   ", kinds: SEARCH_KINDS })).toEqual({
+    expect(await searchAll({ viewer: VIEWER, query: "   ", kinds: SEARCH_KINDS })).toEqual({
       groups: [],
       total: 0,
     });
-    expect(await searchAll({ workspaceId: OWNER, query: " a ", kinds: SEARCH_KINDS })).toEqual({
+    expect(await searchAll({ viewer: VIEWER, query: " a ", kinds: SEARCH_KINDS })).toEqual({
       groups: [],
       total: 0,
     });
@@ -273,7 +282,7 @@ describe("searchAll", () => {
   it("returns no group when nothing matches", async () => {
     fixtures.account = [account()];
 
-    expect(await searchAll({ workspaceId: OWNER, query: "introuvable", kinds: SEARCH_KINDS })).toEqual({
+    expect(await searchAll({ viewer: VIEWER, query: "introuvable", kinds: SEARCH_KINDS })).toEqual({
       groups: [],
       total: 0,
     });
@@ -283,7 +292,7 @@ describe("searchAll", () => {
     seedOneRowPerKind();
 
     const results = await searchAll({
-      workspaceId: OWNER,
+      viewer: VIEWER,
       query: "test",
       kinds: ["property"],
     });
@@ -296,7 +305,7 @@ describe("searchAll", () => {
   it("links a transaction to its own month and a provider row to its source", async () => {
     seedOneRowPerKind();
 
-    const results = await searchAll({ workspaceId: OWNER, query: "test", kinds: SEARCH_KINDS });
+    const results = await searchAll({ viewer: VIEWER, query: "test", kinds: SEARCH_KINDS });
     const transaction_ = results.groups.find((group) => group.kind === "transaction")!.items[0];
     const project_ = results.groups.find((group) => group.kind === "project")!.items[0];
 
