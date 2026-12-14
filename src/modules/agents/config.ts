@@ -104,6 +104,11 @@ export function validateAgentStatus(value: unknown): AgentStatus {
   return value as AgentStatus;
 }
 
+/** Validates one `{ provider, model }` reference; exported for the policy list (M13-06). */
+export function validateModelRef(value: unknown, field = "model"): ModelRef {
+  return modelRef(value, field);
+}
+
 function modelRef(value: unknown, field: string): ModelRef {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new InvalidAgentConfigError(field, "expected { provider, model }");

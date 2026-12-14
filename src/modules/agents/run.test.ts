@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { InvalidAgentRunError, missingRunFields, validateAgentRun } from "./run";
+import { AgentRunSignalKind } from "@/generated/prisma/enums";
+import {
+  AGENT_RUN_SIGNAL_KINDS,
+  InvalidAgentRunError,
+  missingRunFields,
+  validateAgentRun,
+} from "./run";
 
 const base = { externalRef: "run-1", agentVersionId: "version-1" };
 
@@ -11,6 +17,7 @@ describe("validateAgentRun", () => {
     expect(run.outputTokens).toBeUndefined();
     expect(run.retries).toBe(0);
     expect(run.deliveryLinks).toEqual([]);
+    expect(run.signals).toEqual([]);
     expect(run.costEntryIds).toEqual([]);
   });
 
@@ -42,6 +49,30 @@ describe("validateAgentRun", () => {
       /credentials/,
     );
     expect(() => validateAgentRun({ ...base, deliveryLinks: ["javascript:alert(1)"] })).toThrow(/http/);
+  });
+
+  it("validates and deduplicates quality signals", () => {
+    const defect = { kind: "DEFECT", url: "https://github.com/org/api/issues/7" };
+    const run = validateAgentRun({
+      ...base,
+      signals: [defect, defect, { kind: "REVERT", url: "https://github.com/org/api/commit/abc" }],
+    });
+
+    expect(run.signals).toEqual([defect, { kind: "REVERT", url: "https://github.com/org/api/commit/abc" }]);
+    expect([...AGENT_RUN_SIGNAL_KINDS]).toEqual(Object.values(AgentRunSignalKind));
+  });
+
+  it("refuses unknown signal kinds, extra fields and unsafe URLs", () => {
+    expect(() => validateAgentRun({ ...base, signals: [{ kind: "REWORK", url: "https://example.test/x" }] })).toThrow(
+      /expected one of/,
+    );
+    expect(() =>
+      validateAgentRun({ ...base, signals: [{ kind: "DEFECT", url: "https://example.test/x", label: "crash" }] }),
+    ).toThrow(/signal contract/);
+    expect(() =>
+      validateAgentRun({ ...base, signals: [{ kind: "DEFECT", url: "https://user:pass@example.test/x" }] }),
+    ).toThrow(/credentials/);
+    expect(() => validateAgentRun({ ...base, signals: "DEFECT" })).toThrow(/list/);
   });
 
   it("refuses bad counts, dates and results", () => {

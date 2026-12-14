@@ -1487,6 +1487,77 @@ deletes pull requests whose last provider update is older than **395 days** (13
 months, `DELIVERY_RETENTION_DAYS`; files, reviews, commits and links cascade), and
 releases and deployments created before the same cutoff.
 
+### Agent run links (M13-04)
+
+An agent run is linked to pull/merge requests through `AgentRunPullRequest`, and to
+reverts, defects and rollbacks through `AgentRunSignal` (URL only). Ingestion matches
+a run's `deliveryLinks` to pull requests stored in the same workspace; a URL with no
+stored target stays a raw delivery link. There is no UI yet.
+
+These rows record an **association, never causality**: no field says a run caused a
+defect or a revert, and the interface must phrase links as "associated with"
+("associé à"), never "caused by". Review cycles are not stored: they are derived from
+the linked pull request's reviews (M13-05), which a re-sync replaces.
+
+Deletion: a pull request link cascades when delivery retention prunes the pull request
+(M14-02), while its raw URL remains in `deliveryLinks`. Signal URLs persist with the
+run because no stored entity exists (or survives) for them.
+
+### Agent performance (M13-05)
+
+The `/agents` page (module `agents`) reports one group per agent version and task
+class; `UNKNOWN` is its own visible class. Runs are read newest ingestion first, at
+most 10,000 per report; the page says when that bound was hit.
+
+Run-level definitions:
+
+- **Success**: `result = SUCCEEDED` over runs whose technical result is known.
+- **Acceptance**: `outcome = ACCEPTED` over runs whose outcome is not `UNKNOWN`;
+  `PARTIAL` is not accepted.
+- **Cost per success**: per currency, the median of each successful run's summed
+  linked `CostEntry` amounts. A success with no cost in that currency is unknown and
+  excluded, never zero. Currencies are never converted or mixed.
+- **Duration**: seconds between `startedAt` and `endedAt`, both known.
+- **Retries**: known `retries` values.
+- Median: middle value, or the average of the two middle values.
+- A rate or median with fewer than **5** known values is `insufficient`: the value is
+  withheld instead of presented as a trend. Zero known values is `no-data`.
+
+Pull requests are reported once each, never per run: review cycles (reviews in
+`CHANGES_REQUESTED`), rework (commits committed after `firstReviewAt`) and defects
+(distinct `DEFECT` signal URLs) may be shared by several runs and agents. A truncated
+review or commit list makes the corresponding figure unknown. Defect signals with no
+linked pull request are counted separately. The page restates that a link is an
+association, never causality.
+
+`initiator` is never selected or grouped: no per-developer ranking can be built from
+these reads.
+
+### Agent policies and overrides (M13-06)
+
+An `AgentPolicy` is the current guardrail of one agent: a declarative allowed-model
+list and optional per-agent alert percentages. It is mutable and audited, not
+versioned, so it cannot reconstruct what applied to a past run; the immutable
+`AgentVersion` remains the agent's own configuration.
+
+The spend ceiling is **not** stored on the policy: it is an `AiBudget` row with
+`dimension = "agent"` and `dimensionValue = agentId`, written through the M12-03
+repository. It keeps the calendar-month and per-currency rules, and the existing
+`AI_BUDGET_THRESHOLD` / `AI_BUDGET_OVERRUN` alerts watch it. A policy percentage
+overrides the workspace `AlertRule` for that agent; a `null` percentage falls back to
+the workspace rule. A policy can exist only through server-side repository calls
+(there is no management UI yet), and the caller must hold the `agents` write
+permission; the repository itself checks only workspace membership.
+
+An `AgentPolicyOverride` records an exception (`CEILING` or `MODEL`) with a mandatory
+actor, reason and optional day range. It is audited (`agent.override_create`), but it
+never silences an alert: no gateway executes agents, so nothing is enforced today. A
+future gateway must look for an active override row; today the row is evidence and
+history, not a bypass. Policy and ceiling writes are audited as `agent.policy_write`
+and `agent.ceiling_write`.
+
+There is no per-model budget: the cost ledger has no model column.
+
 ## Architecture invariants (UX-04)
 
 `src/invariants/` asserts the rules the architecture rests on, each with valid and

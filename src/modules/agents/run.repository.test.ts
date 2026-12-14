@@ -4,6 +4,9 @@ type Row = Record<string, unknown>;
 
 let runs: Row[] = [];
 let links: Row[] = [];
+let pullRequests: Row[] = [];
+let runPullRequests: Row[] = [];
+let runSignals: Row[] = [];
 let sequence = 0;
 const NOW = new Date("2026-11-20T12:00:00.000Z");
 
@@ -74,15 +77,51 @@ const prisma = {
       hits.forEach((row) => Object.entries(data).forEach(([key, value]) => value !== undefined && (row[key] = value)));
       return { count: hits.length };
     }),
-    findMany: vi.fn(async ({ where }: { where: Row & { costs?: { some: { costEntryId: string } } } }) =>
-      runs
-        .filter((row) => row.workspaceId === where.workspaceId)
-        .filter(
-          (row) =>
-            !where.costs ||
-            links.some((link) => link.runId === row.id && link.costEntryId === where.costs!.some.costEntryId),
-        )
-        .map(withCosts),
+    findFirst: vi.fn(
+      async ({ where }: { where: { id: string; workspaceId: string } }) => {
+        const run = runs.find((row) => row.id === where.id && row.workspaceId === where.workspaceId);
+        if (!run) return null;
+
+        return {
+          ...run,
+          pullRequests: runPullRequests
+            .filter((link) => link.runId === run.id)
+            .map((link) => ({ pullRequest: pullRequests.find((row) => row.id === link.pullRequestId) })),
+          signals: runSignals.filter((link) => link.runId === run.id).map(({ kind, url }) => ({ kind, url })),
+        };
+      },
+    ),
+    findMany: vi.fn(
+      async ({
+        where,
+      }: {
+        where: Row & {
+          costs?: { some: { costEntryId: string } };
+          pullRequests?: { some: { pullRequestId: string } };
+          signals?: { some: { url: string } };
+        };
+      }) =>
+        runs
+          .filter((row) => row.workspaceId === where.workspaceId)
+          .filter(
+            (row) =>
+              !where.costs ||
+              links.some((link) => link.runId === row.id && link.costEntryId === where.costs!.some.costEntryId),
+          )
+          .filter(
+            (row) =>
+              !where.pullRequests ||
+              runPullRequests.some(
+                (link) =>
+                  link.runId === row.id && link.pullRequestId === where.pullRequests!.some.pullRequestId,
+              ),
+          )
+          .filter(
+            (row) =>
+              !where.signals ||
+              runSignals.some((link) => link.runId === row.id && link.url === where.signals!.some.url),
+          )
+          .map(withCosts),
     ),
   },
   agentRunCost: {
@@ -94,12 +133,59 @@ const prisma = {
       return { count: fresh.length };
     }),
   },
+  agentRunPullRequest: {
+    createMany: vi.fn(async ({ data }: { data: Row[] }) => {
+      const fresh = data.filter(
+        (item) =>
+          !runPullRequests.some(
+            (link) => link.runId === item.runId && link.pullRequestId === item.pullRequestId,
+          ),
+      );
+      runPullRequests.push(...fresh);
+      return { count: fresh.length };
+    }),
+  },
+  agentRunSignal: {
+    createMany: vi.fn(async ({ data }: { data: Row[] }) => {
+      const fresh = data.filter(
+        (item) =>
+          !runSignals.some(
+            (link) => link.runId === item.runId && link.kind === item.kind && link.url === item.url,
+          ),
+      );
+      runSignals.push(...fresh);
+      return { count: fresh.length };
+    }),
+  },
+  pullRequestSnapshot: {
+    findMany: vi.fn(
+      async ({ where }: { where: { url: { in: string[] }; connection: { workspaceId: string } } }) =>
+        pullRequests.filter(
+          (row) =>
+            where.url.in.includes(row.url as string) && row.workspaceId === where.connection.workspaceId,
+        ),
+    ),
+    findFirst: vi.fn(
+      async ({ where }: { where: { id: string; connection: { workspaceId: string } } }) =>
+        pullRequests.find(
+          (row) => row.id === where.id && row.workspaceId === where.connection.workspaceId,
+        ) ?? null,
+    ),
+  },
   $transaction: vi.fn(async (callback: (tx: unknown) => unknown) => callback(prisma)),
 };
 
 vi.mock("@/lib/db", () => ({ getPrisma: () => prisma }));
 
-const { classifyAgentRun, ingestAgentRuns, listAgentRuns, listRunsForCostEntry } = await import("./run.repository");
+const {
+  classifyAgentRun,
+  ingestAgentRuns,
+  listAgentRunLinks,
+  listAgentRuns,
+  listAgentRunsForPullRequest,
+  listAgentRunsForSignal,
+  listRunsForCostEntry,
+} = await import("./run.repository");
 
 const full = {
   externalRef: "run-a",
@@ -120,6 +206,9 @@ const full = {
 beforeEach(() => {
   runs = [];
   links = [];
+  pullRequests = [];
+  runPullRequests = [];
+  runSignals = [];
   sequence = 0;
   vi.clearAllMocks();
 });
@@ -230,5 +319,73 @@ describe("taxonomy (M13-03)", () => {
     expect(await classifyAgentRun("ws-2", id, { outcome: "ACCEPTED" })).toBe(false);
     await expect(classifyAgentRun("ws-1", id, {})).rejects.toThrow(/task type or an outcome/);
     expect((await listAgentRuns("ws-1"))[0].outcome).toBe("UNKNOWN");
+  });
+});
+
+describe("pull/merge request links (M13-04)", () => {
+  const PR_URL = "https://github.com/org/api/pull/12";
+
+  beforeEach(() => {
+    pullRequests = [
+      { id: "pr-1", workspaceId: "ws-1", provider: "GITHUB", repository: "org/api", number: 12, url: PR_URL },
+    ];
+  });
+
+  it("links a run to a stored pull request by delivery URL, idempotently", async () => {
+    await ingestAgentRuns("ws-1", [full]);
+    await ingestAgentRuns("ws-1", [full]);
+
+    expect(runPullRequests).toEqual([{ runId: runs[0].id, pullRequestId: "pr-1" }]);
+    expect(await listAgentRunLinks("ws-1", runs[0].id as string)).toMatchObject({
+      pullRequests: [{ id: "pr-1", provider: "GITHUB", repository: "org/api", number: 12, url: PR_URL }],
+    });
+  });
+
+  it("never matches a pull request stored for another workspace", async () => {
+    pullRequests = [{ ...pullRequests[0], workspaceId: "ws-2" }];
+    await ingestAgentRuns("ws-1", [full]);
+
+    expect(runPullRequests).toEqual([]);
+  });
+
+  it("traces the link both ways and scopes both sides", async () => {
+    await ingestAgentRuns("ws-1", [full]);
+    const runId = runs[0].id as string;
+
+    expect((await listAgentRunsForPullRequest("ws-1", "pr-1"))?.map((run) => run.externalRef)).toEqual(["run-a"]);
+    expect(await listAgentRunsForPullRequest("ws-2", "pr-1")).toBeNull();
+    expect(await listAgentRunsForPullRequest("ws-1", "pr-unknown")).toBeNull();
+    expect(await listAgentRunLinks("ws-2", runId)).toBeNull();
+  });
+});
+
+describe("quality signals (M13-04)", () => {
+  const DEFECT = "https://github.com/org/api/issues/7";
+
+  it("stores signals, adds new ones on re-ingestion and never duplicates", async () => {
+    await ingestAgentRuns("ws-1", [{ ...full, signals: [{ kind: "DEFECT", url: DEFECT }] }]);
+    await ingestAgentRuns("ws-1", [
+      {
+        ...full,
+        signals: [{ kind: "DEFECT", url: DEFECT }, { kind: "REVERT", url: "https://github.com/org/api/commit/abc" }],
+      },
+    ]);
+
+    expect(runSignals).toHaveLength(2);
+    expect((await listAgentRunLinks("ws-1", runs[0].id as string))?.signals).toEqual([
+      { kind: "DEFECT", url: DEFECT },
+      { kind: "REVERT", url: "https://github.com/org/api/commit/abc" },
+    ]);
+    expect((await listAgentRunsForSignal("ws-1", DEFECT)).map((run) => run.externalRef)).toEqual(["run-a"]);
+    expect(await listAgentRunsForSignal("ws-2", DEFECT)).toEqual([]);
+  });
+
+  it("keeps earlier signals when a later report omits them", async () => {
+    await ingestAgentRuns("ws-1", [
+      { ...full, signals: [{ kind: "ROLLBACK", url: "https://github.com/org/api/pull/13" }] },
+    ]);
+    await ingestAgentRuns("ws-1", [full]);
+
+    expect(runSignals).toHaveLength(1);
   });
 });

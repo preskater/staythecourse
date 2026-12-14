@@ -6,6 +6,7 @@ import {
   validateAgentRun,
   type AgentRunInput,
   type AgentRunResult,
+  type AgentRunSignal,
   type AgentRunWrite,
   type RunTrackedField,
 } from "./run";
@@ -159,6 +160,17 @@ export async function ingestAgentRuns(
       throw new InvalidAgentRunError("costEntryIds", "unknown in this workspace");
     }
 
+    // Delivery links are matched to stored pull/merge requests of the same workspace
+    // (M13-04). A URL with no stored target stays a raw link only.
+    const deliveryUrls = [...new Set(runs.flatMap((run) => run.deliveryLinks))];
+    const pullRequests = deliveryUrls.length
+      ? await tx.pullRequestSnapshot.findMany({
+          where: { url: { in: deliveryUrls }, connection: { workspaceId } },
+          select: { id: true, url: true },
+        })
+      : [];
+    const pullRequestByUrl = new Map(pullRequests.map((pullRequest) => [pullRequest.url, pullRequest.id]));
+
     let created = 0;
     let updated = 0;
 
@@ -207,6 +219,27 @@ export async function ingestAgentRuns(
           skipDuplicates: true,
         });
       }
+
+      const pullRequestIds = [
+        ...new Set(
+          run.deliveryLinks
+            .map((url) => pullRequestByUrl.get(url))
+            .filter((id): id is string => id !== undefined),
+        ),
+      ];
+      if (pullRequestIds.length) {
+        await tx.agentRunPullRequest.createMany({
+          data: pullRequestIds.map((pullRequestId) => ({ runId, pullRequestId })),
+          skipDuplicates: true,
+        });
+      }
+
+      if (run.signals.length) {
+        await tx.agentRunSignal.createMany({
+          data: run.signals.map(({ kind, url }) => ({ runId, kind, url })),
+          skipDuplicates: true,
+        });
+      }
     }
 
     return { created, updated };
@@ -232,6 +265,73 @@ export async function listAgentRuns(
 export async function listRunsForCostEntry(workspaceId: string, costEntryId: string): Promise<AgentRunRecord[]> {
   const rows = (await getPrisma().agentRun.findMany({
     where: { workspaceId, costs: { some: { costEntryId } } },
+    orderBy: [{ startedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+    select: RUN_SELECT,
+  })) as RunRow[];
+
+  return rows.map(toRun);
+}
+
+export type AgentRunLinkSummary = {
+  pullRequests: {
+    id: string;
+    provider: string;
+    repository: string;
+    number: number;
+    url: string;
+  }[];
+  signals: AgentRunSignal[];
+};
+
+/** One run's links (M13-04); `null` when the run is not in this workspace. */
+export async function listAgentRunLinks(workspaceId: string, runId: string): Promise<AgentRunLinkSummary | null> {
+  const run = await getPrisma().agentRun.findFirst({
+    where: { id: runId, workspaceId },
+    select: {
+      pullRequests: {
+        select: {
+          pullRequest: { select: { id: true, provider: true, repository: true, number: true, url: true } },
+        },
+      },
+      signals: { select: { kind: true, url: true } },
+    },
+  });
+  if (!run) return null;
+
+  return {
+    pullRequests: run.pullRequests
+      .map(({ pullRequest }) => pullRequest)
+      .sort((left, right) => left.repository.localeCompare(right.repository) || left.number - right.number),
+    signals: [...run.signals].sort(
+      (left, right) => left.kind.localeCompare(right.kind) || left.url.localeCompare(right.url),
+    ),
+  };
+}
+
+/** Runs linked to one pull/merge request; `null` when it is not in this workspace. */
+export async function listAgentRunsForPullRequest(
+  workspaceId: string,
+  pullRequestId: string,
+): Promise<AgentRunRecord[] | null> {
+  const pullRequest = await getPrisma().pullRequestSnapshot.findFirst({
+    where: { id: pullRequestId, connection: { workspaceId } },
+    select: { id: true },
+  });
+  if (!pullRequest) return null;
+
+  const rows = (await getPrisma().agentRun.findMany({
+    where: { workspaceId, pullRequests: { some: { pullRequestId } } },
+    orderBy: [{ startedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+    select: RUN_SELECT,
+  })) as RunRow[];
+
+  return rows.map(toRun);
+}
+
+/** Runs associated with one revert, defect or rollback URL; empty when none is. */
+export async function listAgentRunsForSignal(workspaceId: string, url: string): Promise<AgentRunRecord[]> {
+  const rows = (await getPrisma().agentRun.findMany({
+    where: { workspaceId, signals: { some: { url } } },
     orderBy: [{ startedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }],
     select: RUN_SELECT,
   })) as RunRow[];
