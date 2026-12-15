@@ -40,6 +40,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   ];
   const utilityLinks: NavLink[] = [
     { href: "/audit", label: "Journal" },
+    { href: "/data-quality", label: "Qualité des données" },
     ...(hasPermission(user.workspace, "read-developer")
       ? [{ href: "/privacy", label: "Confidentialité" }]
       : []),
