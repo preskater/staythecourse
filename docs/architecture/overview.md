@@ -1782,7 +1782,50 @@ the reconciliation partial.
 No per-developer ranking or productivity scoring exists. The month selector defaults
 to the current UTC month; entries count by `periodStart`, like the AI cost overview.
 
-## GitLab delivery, CI and time (M14-03)
+### Waste findings (M17-04)
+
+The **« Constats de gaspillage »** card on `/engineering` adds read-only, aggregate
+observations for the selected calendar month (`[month start, next month start)`), with
+the same month selector and module guards. Every finding carries its rule, window,
+source/matched counts, per-currency amounts (never converted) and unknown counters;
+missing data is unknown, never zero, and a truncated read marks the finding partial.
+No author, reviewer, initiator or developer is selected or attributed, and wording is
+neutral (no blame, no person-level ranking).
+
+Rules:
+
+- **Failed agent runs** — agent runs created in the month (`AgentRun.createdAt`) with
+  technical `result = FAILED`; costs are the sum of their linked `CostEntry` amounts
+  per currency; a run without linked cost is counted separately.
+- **Abandoned work** — agent runs created in the month with acceptance outcome
+  `CANCELLED` or `SUPERSEDED` (stopped or replaced); `UNKNOWN` stays unknown; same
+  cost rule. The two agent rules are independent, so a run may appear in both.
+- **Repeated review** — pull requests linked to at least one agent run and updated in
+  the month, with a complete review list containing at least two
+  `CHANGES_REQUESTED` reviews; cycles, cycles beyond the first and rework commits
+  after `firstReviewAt` (complete commit list) are counted. Read truncation or a
+  truncated review list marks the finding partial (or excludes that pull request).
+  GitLab exposes no `CHANGES_REQUESTED` verdict, so cycles come from GitHub only.
+- **Flaky tests** — state **not measurable**: no test-level result is stored and no
+  proxy is invented; rule and window are still shown.
+- **CI reruns** — CI jobs started in the month with `runAttempt > 1`; amount =
+  rounded-up minutes × runner factor × latest matching rate effective at month end
+  (the M14-07 formula), per currency; jobs without duration or matching rate are
+  counted as unknowns. GitLab jobs always carry attempt 1, so only GitHub reruns are
+  observable.
+- **Superseded pipelines** — stored CI runs started in the month with conclusion
+  `cancelled`/`canceled` and another stored run of the same connection, repository,
+  workflow and branch started strictly later; cancellations without a later stored run
+  are counted separately. This is a mechanical observation and does not judge cause.
+
+Agent-based findings are skipped when the `agents` module is inactive (the card says
+so); CI findings still render. The bounded reads (`waste.repository.ts`) cap agent
+runs, linked pull requests, jobs and runs and report a cut as partial. Each finding's
+counts and amounts are derived from those same bounded rows, which is the
+reconciliation contract tested in `waste.test.ts`; the read selects no title, author,
+initiator or content field.
+
+### GitLab delivery, CI and time (M14-03)
 
 GitLab reads are authorised per connection with the owner and recorded in
 `src/modules/integrations/gitlab.ts`. The token needs `read_api`; self-hosted instance
