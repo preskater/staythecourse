@@ -336,6 +336,15 @@ http://dashboard.localhost:8888 (the proxy belongs to the `full` profile).
 - Backups (`infra/backups/`) and CI (lint, typecheck, tests, `db:deploy` on a fresh
   PostgreSQL service, build).
 
+- Data-quality center (`/data-quality`, read-only): deterministic detectors in
+  `src/modules/data-quality/` for stale sources (24 h threshold), missing dimensions
+  (cost inbox + mapping queue), duplicate candidates (viewer-scoped transactions,
+  12 months, account/date/normalised label/amount), invoice variance (12 months,
+  existing `reconcileInvoice`/`summarizePeriod`) and incomplete periods (sync runs,
+  AI import audit, bank counters). Findings link to resolution workflows and never
+  contain raw labels, issue titles or payloads; each detector is capped at 50 findings
+  and gated by `read-developer`/`read-financial` and the active modules.
+
 ## Not implemented (do not assume they exist)
 
 - No scheduler/cron for sync — the function exists, only the manual trigger ships.

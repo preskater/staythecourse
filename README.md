@@ -168,6 +168,12 @@ Working today:
   budgets) never purged unless the owner opts in and the cleanup runs with
   `--include-financial`. Purges write one `retention.purge` audit entry per workspace
   with per-class counts; a dry run deletes nothing and writes no audit entry.
+- Data-quality center (`/data-quality`): read-only deterministic detectors for stale
+  sources, missing cost dimensions and mapping gaps, transaction duplicate candidates
+  (viewer-scoped, last 12 months), invoice variances (last 12 months) and incomplete
+  sync/import periods, each linked to its resolution workflow. Permission-gated per
+  domain, honest empty/inactive/error states, no automatic fixes and no raw payloads in
+  findings (see the rules in `docs/architecture/overview.md`).
 - Real estate: properties and cashflow entries entered from the real-estate
   page, occupancy status, totals, due dates. A **Financement** card tracks the loans
   of a property — capital, a dated outstanding-balance snapshot, rate, term, monthly

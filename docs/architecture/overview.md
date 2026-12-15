@@ -29,6 +29,7 @@ the pages that consume it.
 | `audit` | Append-only trail of security-sensitive and data-changing actions: authentication, credentials, ledger writes, rates, modules, integrations, exports and operator procedures. Codes, references, counts and calendar days only. | `domain.ts`, `repository.ts` |
 | `privacy` | Telemetry privacy controls (M18-03): content-capture consent per workspace and per connection, the isolated `AgentRunContent` store, first-class deletion of captured content, and the ingestion consent gate. Metadata-only unless the workspace owner explicitly opts in. | `domain.ts`, `repository.ts` |
 | `retention` | Retention policies (M18-06): per-class windows with conservative defaults and per-workspace overrides, plus workspace-scoped, dry-runnable purge helpers for agent runs, prompts, costs, financial records and Copilot aggregates. | `domain.ts`, `repository.ts` |
+| `data-quality` | Reconciliation and data-quality center (M18-04): deterministic, read-only detectors over sync runs, imports, invoice reconciliation, cost allocation, project mapping and visible transactions, with honest empty/inactive/forbidden states and links to each resolution workflow. | `domain.ts`, `detectors.ts`, `repository.ts` |
 
 Cross-cutting code sits in `src/lib` (`db`, `env`, `money`, `dates`, `csv`,
 `markdown`, `crypto`, `auth`). Background work sits in `src/jobs` and is triggered from
@@ -1405,6 +1406,54 @@ default). Only the workspace owner edits windows, on `/privacy`; the change is a
 - **Current-state data.** Project, issue, milestone, CI, Actions and usage snapshots are
   current state replaced by each synchronisation, not history, and are not age-purged
   (delivery history has its own window above).
+
+### Data-quality center (M18-04)
+
+`/data-quality` (utility nav « Qualité des données ») is read-only and open to every
+member with `read`. It never fixes, merges or mutates anything; each finding carries an
+operational summary (connection provider/host, bank name, account name, dates, counts,
+supplier and invoice variance amounts) and a link to its resolution workflow — never a
+transaction label, issue title, imported row, token or raw provider payload. A same
+source may appear in two categories when it is both stale and incomplete.
+
+Detectors are deterministic and documented in `src/modules/data-quality/domain.ts`:
+
+- **Stale sources** (`stale_sources`): integration connection in `ERROR`, never
+  synchronised or stale beyond `STALE_SOURCE_HOURS` (24 h, the existing display
+  threshold); bank connection `REAUTH_REQUIRED`, `ERROR`, never synchronised or stale
+  beyond 24 h; AI provider connection in `INVALID` (revoked keys ignored). Links:
+  `/integrations`, `/budget/bank`, `/ai-costs/connections`.
+- **Missing dimensions** (`missing_dimensions`): draft `CostEntry` rows with an
+  unallocated remainder or no typed dimension/tag (period, amount and state shown, never
+  notes; link `/ai-costs/inbox`), plus unmapped or ambiguous open items of the
+  project-mapping review queue (repository, number, resolution status and candidate
+  project names; never the issue/PR title; link `/micro-business/mapping`).
+- **Duplicate candidates** (`duplicate_candidates`): visible transactions of the last
+  `DUPLICATE_WINDOW_MONTHS` (12) months, read at most `DUPLICATE_SCAN_LIMIT` (5,000)
+  rows and viewer-scoped (`visibleTo(viewer)` on both transaction and account), grouped
+  by account + operation date + whitespace-collapsed label + amount — the existing
+  bank/CSV duplicate identity. Detail shows account, date, count and amount but never
+  the label; link `/budget?tab=operations&month=YYYY-MM&account=…`.
+- **Invoice variance** (`invoice_variance`): over the last `VARIANCE_WINDOW_MONTHS`
+  (12) months, using the existing `reconcileInvoice` / `summarizePeriod` rules — every
+  invoice in `VARIANCE`, `MISSING_USAGE` or `MISSING_RATE`, and provider periods in
+  `MISSING_INVOICE`, or `MISSING_USAGE` without an invoice, with the usage variance
+  amount when known; link `/ai-costs/reconciliation?month=YYYY-MM`. Months without data
+  produce no finding.
+- **Incomplete periods** (`incomplete_periods`): the latest integration `SyncRun` per
+  connection in `PARTIAL`, `FAILED` or `RUNNING` older than the abandoned-run window;
+  the latest AI cost/usage import audit (`integration.sync` metadata, last
+  `AI_IMPORT_AUDIT_LIMIT` = 200 events) with reconciliation `INCOMPLETE`/`MISMATCH`,
+  a stopped-early page or an incomplete Copilot seat list; bank connections in
+  `CONNECTED` with a last sync error, failed rows or a truncated duplicate scan. Links:
+  `/integrations`, `/budget/bank`, `/ai-costs/import`.
+
+Each detector is capped at `MAX_FINDINGS_PER_DETECTOR` (50) and says when the list or
+the scan was truncated. Every section is permission-gated to its domain — developer
+detectors require `read-developer`, financial detectors require `read-financial` — and
+runs only when its module is active; otherwise the page shows « non accessible » or
+« module inactif », never an empty list. A failed read shows an error state for that
+card only, never a misleading zero.
 
 ## Synchronisation
 
