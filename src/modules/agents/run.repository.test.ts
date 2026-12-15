@@ -7,6 +7,8 @@ let links: Row[] = [];
 let pullRequests: Row[] = [];
 let runPullRequests: Row[] = [];
 let runSignals: Row[] = [];
+let contents: Row[] = [];
+let contentConsent = false;
 let sequence = 0;
 const NOW = new Date("2026-11-20T12:00:00.000Z");
 
@@ -26,6 +28,38 @@ function withCosts(run: Row): Row {
 }
 
 const prisma = {
+  workspace: {
+    findFirst: vi.fn(async () => ({ contentCaptureConsent: contentConsent })),
+  },
+  agentRunContent: {
+    upsert: vi.fn(
+      async ({
+        where,
+        create,
+        update,
+      }: {
+        where: { runId: string };
+        create: Row;
+        update: Row;
+      }) => {
+        const existing = contents.find((row) => row.runId === where.runId);
+        if (existing) {
+          Object.entries(update).forEach(
+            ([key, value]) => value !== undefined && (existing[key] = value),
+          );
+          return existing;
+        }
+        const row = {
+          ...Object.fromEntries(Object.entries(create).filter(([, value]) => value !== undefined)),
+          id: `content-${++sequence}`,
+          capturedAt: NOW,
+          updatedAt: NOW,
+        };
+        contents.push(row);
+        return row;
+      },
+    ),
+  },
   agentVersion: {
     findMany: vi.fn(async ({ where }: { where: { id: { in: string[] }; agent: { workspaceId: string } } }) =>
       versions.filter((row) => where.id.in.includes(row.id) && row.workspaceId === where.agent.workspaceId),
@@ -209,6 +243,8 @@ beforeEach(() => {
   pullRequests = [];
   runPullRequests = [];
   runSignals = [];
+  contents = [];
+  contentConsent = false;
   sequence = 0;
   vi.clearAllMocks();
 });
@@ -277,10 +313,58 @@ describe("ingestAgentRuns", () => {
   });
 
   it("validates the whole batch before writing", async () => {
-    await expect(ingestAgentRuns("ws-1", [full, { ...full, externalRef: "run-x", prompt: "secret plan" }])).rejects.toThrow(
+    await expect(ingestAgentRuns("ws-1", [full, { ...full, externalRef: "run-x", extra: "unknown" }])).rejects.toThrow(
       /metadata contract/,
     );
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("content capture gate (M18-03)", () => {
+  it("refuses prompt or completion content without workspace consent and writes nothing", async () => {
+    await expect(
+      ingestAgentRuns("ws-1", [{ ...full, prompt: "secret plan", completion: "done" }]),
+    ).rejects.toThrow(/consent/i);
+
+    expect(runs).toEqual([]);
+    expect(contents).toEqual([]);
+  });
+
+  it("stores content in the isolated table once workspace consent is active", async () => {
+    contentConsent = true;
+
+    await ingestAgentRuns("ws-1", [{ ...full, prompt: "secret plan", completion: "done" }]);
+
+    expect(runs).toHaveLength(1);
+    expect(contents).toHaveLength(1);
+    expect(contents[0]).toMatchObject({
+      workspaceId: "ws-1",
+      runId: runs[0].id,
+      prompt: "secret plan",
+      completion: "done",
+    });
+    const [run] = await listAgentRuns("ws-1");
+    expect(run).not.toHaveProperty("content");
+    expect(JSON.stringify(run)).not.toContain("secret plan");
+  });
+
+  it("keeps stored content untouched when metadata is re-ingested without content", async () => {
+    contentConsent = true;
+    await ingestAgentRuns("ws-1", [{ ...full, prompt: "secret plan", completion: "done" }]);
+    await ingestAgentRuns("ws-1", [{ ...full, traceId: "trace-updated" }]);
+
+    expect(contents).toHaveLength(1);
+    expect(contents[0]).toMatchObject({ prompt: "secret plan", completion: "done" });
+    expect(runs[0].traceId).toBe("trace-updated");
+  });
+
+  it("updates only the content field provided on a later ingestion", async () => {
+    contentConsent = true;
+    await ingestAgentRuns("ws-1", [{ ...full, prompt: "first", completion: "answer" }]);
+    await ingestAgentRuns("ws-1", [{ ...full, prompt: "second" }]);
+
+    expect(contents).toHaveLength(1);
+    expect(contents[0]).toMatchObject({ prompt: "second", completion: "answer" });
   });
 });
 

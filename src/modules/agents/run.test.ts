@@ -38,9 +38,25 @@ describe("validateAgentRun", () => {
     expect(run.costEntryIds).toEqual(["cost-1"]);
   });
 
-  it("refuses content fields outside the metadata contract", () => {
-    expect(() => validateAgentRun({ ...base, prompt: "Hello" })).toThrow(/not part of the run metadata/);
-    expect(() => validateAgentRun({ ...base, completion: "World" })).toThrow(InvalidAgentRunError);
+  it("parses optional prompt and completion content without storing it as metadata", () => {
+    expect(validateAgentRun(base).content).toBeUndefined();
+    expect(validateAgentRun({ ...base, prompt: "Hello", completion: "World" }).content).toEqual({
+      prompt: "Hello",
+      completion: "World",
+    });
+    expect(validateAgentRun({ ...base, prompt: "Hello" }).content).toEqual({ prompt: "Hello" });
+  });
+
+  it("still refuses fields outside the closed run contract", () => {
+    expect(() => validateAgentRun({ ...base, body: "Hello" })).toThrow(/not part of the run metadata/);
+    expect(() => validateAgentRun({ ...base, extra: "World" })).toThrow(InvalidAgentRunError);
+  });
+
+  it("refuses invalid content values before any consent check", () => {
+    expect(() => validateAgentRun({ ...base, prompt: 42 })).toThrow(/expected text/);
+    expect(() => validateAgentRun({ ...base, completion: "" })).toThrow(/is empty/);
+    expect(() => validateAgentRun({ ...base, prompt: "a\u0000b" })).toThrow(/NUL/);
+    expect(() => validateAgentRun({ ...base, prompt: "x".repeat(200_001) })).toThrow(/at most/);
   });
 
   it("refuses credentials in references and links", () => {

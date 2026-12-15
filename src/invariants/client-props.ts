@@ -110,6 +110,7 @@ export type ClientModules = {
   "src/app/(app)/micro-business/settings/quote-data-transfer.tsx": typeof import("@/app/(app)/micro-business/settings/quote-data-transfer");
   "src/app/(app)/micro-business/settings/seller-settings-form.tsx": typeof import("@/app/(app)/micro-business/settings/seller-settings-form");
   "src/app/(app)/modules/module-toggle.tsx": typeof import("@/app/(app)/modules/module-toggle");
+  "src/app/(app)/privacy/privacy-controls.tsx": typeof import("@/app/(app)/privacy/privacy-controls");
   "src/app/(app)/real-estate/cashflow-form.tsx": typeof import("@/app/(app)/real-estate/cashflow-form");
   "src/app/(app)/real-estate/delete-event-button.tsx": typeof import("@/app/(app)/real-estate/delete-event-button");
   "src/app/(app)/real-estate/delete-loan-button.tsx": typeof import("@/app/(app)/real-estate/delete-loan-button");

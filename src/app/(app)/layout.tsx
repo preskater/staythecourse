@@ -40,6 +40,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   ];
   const utilityLinks: NavLink[] = [
     { href: "/audit", label: "Journal" },
+    ...(hasPermission(user.workspace, "read-developer")
+      ? [{ href: "/privacy", label: "Confidentialité" }]
+      : []),
     // Membership management is not a module: a household shares the workspace it
     // already has. Only the roles that can manage it see the entry.
     ...(hasPermission(user.workspace, "manage-members")

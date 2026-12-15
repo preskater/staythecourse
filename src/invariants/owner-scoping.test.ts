@@ -87,6 +87,8 @@ const NOT_OWNER_SCOPED: Record<string, string> = {
   "identity.countOwners": "single-owner bootstrap check",
   "identity.upsertOwner": "seed script, keyed by email",
   "identity.ensureDefaultWorkspace": "workspace id derived from the owner id; membership keyed by userId",
+  // Privacy state reads the workspace row by the session's resolved workspace id.
+  "privacy.readConsentState": "workspace row keyed by the session workspace id",
   // Invitation acceptance is authorised by the bearer token, not by a session scope:
   // the lookup by digest is the check, and the writes are keyed by the row it returned.
   "identity.findWorkspaceInvitationByTokenHash": "bearer-token lookup; the token is the secret",
@@ -363,6 +365,7 @@ const MODULES = {
   aiSubscriptions: () => import("@/modules/ai-costs/subscription.repository"),
   aiConnections: () => import("@/modules/ai-costs/connections.repository"),
   agents: () => import("@/modules/agents/repository"),
+  privacy: () => import("@/modules/privacy/repository"),
 };
 
 async function firstQueriesOf(fn: (...args: unknown[]) => unknown, name: string) {

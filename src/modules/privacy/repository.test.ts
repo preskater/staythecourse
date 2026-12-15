@@ -1,0 +1,275 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const workspaceFindFirst = vi.fn();
+const workspaceUpdate = vi.fn();
+const memberFindUnique = vi.fn();
+const integrationFindMany = vi.fn();
+const integrationUpdateMany = vi.fn();
+const aiFindMany = vi.fn();
+const aiUpdateMany = vi.fn();
+const contentCount = vi.fn();
+const contentAggregate = vi.fn();
+const contentDeleteMany = vi.fn();
+const contentUpsert = vi.fn();
+const transaction = vi.fn();
+
+const prisma = {
+  workspace: { findFirst: workspaceFindFirst, update: workspaceUpdate },
+  workspaceMember: { findUnique: memberFindUnique },
+  integrationConnection: {
+    findMany: integrationFindMany,
+    updateMany: integrationUpdateMany,
+  },
+  aiProviderConnection: { findMany: aiFindMany, updateMany: aiUpdateMany },
+  agentRunContent: {
+    count: contentCount,
+    aggregate: contentAggregate,
+    deleteMany: contentDeleteMany,
+    upsert: contentUpsert,
+  },
+  $transaction: transaction,
+};
+
+vi.mock("@/lib/db", () => ({ getPrisma: () => prisma }));
+
+const {
+  deleteWorkspaceCapturedContent,
+  isWorkspaceContentConsentGranted,
+  readConsentState,
+  saveAgentRunContent,
+  setConnectionContentConsent,
+  setWorkspaceContentConsent,
+} = await import("./repository");
+
+const NOW = new Date("2026-12-15T10:00:00.000Z");
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  transaction.mockImplementation(async (work: unknown) =>
+    typeof work === "function" ? work(prisma) : Promise.all(work as Promise<unknown>[]),
+  );
+});
+
+describe("readConsentState", () => {
+  it("returns consent flags and content counters, never captured text", async () => {
+    workspaceFindFirst.mockResolvedValue({ contentCaptureConsent: true });
+    integrationFindMany.mockResolvedValue([
+      { id: "int-1", provider: "GITHUB", instanceUrl: "", contentCaptureConsent: false },
+    ]);
+    aiFindMany.mockResolvedValue([
+      {
+        id: "ai-1",
+        provider: "OPENAI",
+        instanceUrl: "",
+        accountLabel: "Organisation fictive",
+        contentCaptureConsent: true,
+      },
+    ]);
+    contentCount.mockResolvedValue(3);
+    contentAggregate.mockResolvedValue({ _max: { capturedAt: NOW } });
+
+    const state = await readConsentState("ws-1");
+
+    expect(state).toEqual({
+      workspaceConsent: true,
+      integrationConnections: [
+        { id: "int-1", provider: "GITHUB", instanceUrl: "", contentCaptureConsent: false },
+      ],
+      aiConnections: [
+        {
+          id: "ai-1",
+          provider: "OPENAI",
+          instanceUrl: "",
+          accountLabel: "Organisation fictive",
+          contentCaptureConsent: true,
+        },
+      ],
+      capturedContent: { count: 3, lastCapturedAt: NOW },
+    });
+    expect(JSON.stringify([workspaceFindFirst.mock.calls, aiFindMany.mock.calls, contentCount.mock.calls])).not.toMatch(
+      /prompt|completion/,
+    );
+  });
+
+  it("defaults to no consent and no content when the workspace row is absent", async () => {
+    workspaceFindFirst.mockResolvedValue(null);
+    integrationFindMany.mockResolvedValue([]);
+    aiFindMany.mockResolvedValue([]);
+    contentCount.mockResolvedValue(0);
+    contentAggregate.mockResolvedValue({ _max: { capturedAt: null } });
+
+    const state = await readConsentState("ws-1");
+
+    expect(state.workspaceConsent).toBe(false);
+    expect(state.capturedContent).toEqual({ count: 0, lastCapturedAt: null });
+  });
+});
+
+describe("isWorkspaceContentConsentGranted", () => {
+  it("is true only for an explicit true flag", async () => {
+    workspaceFindFirst.mockResolvedValue({ contentCaptureConsent: true });
+    expect(await isWorkspaceContentConsentGranted(prisma as never, "ws-1")).toBe(true);
+
+    workspaceFindFirst.mockResolvedValue({ contentCaptureConsent: false });
+    expect(await isWorkspaceContentConsentGranted(prisma as never, "ws-1")).toBe(false);
+
+    workspaceFindFirst.mockResolvedValue(null);
+    expect(await isWorkspaceContentConsentGranted(prisma as never, "ws-1")).toBe(false);
+  });
+});
+
+describe("saveAgentRunContent", () => {
+  it("writes provided fields only, leaving an omitted field untouched on update", async () => {
+    await saveAgentRunContent(prisma as never, {
+      workspaceId: "ws-1",
+      runId: "run-1",
+      content: { prompt: "Hello" },
+    });
+
+    expect(contentUpsert).toHaveBeenCalledWith({
+      where: { runId: "run-1" },
+      create: { workspaceId: "ws-1", runId: "run-1", prompt: "Hello" },
+      update: { prompt: "Hello" },
+    });
+  });
+});
+
+describe("setWorkspaceContentConsent", () => {
+  it("lets the owner enable consent without deleting anything", async () => {
+    memberFindUnique.mockResolvedValue({ role: "OWNER" });
+
+    expect(
+      await setWorkspaceContentConsent({ workspaceId: "ws-1", actorId: "owner-1", enabled: true }),
+    ).toEqual({ status: "ok", deleted: 0 });
+
+    expect(workspaceUpdate).toHaveBeenCalledWith({
+      where: { id: "ws-1" },
+      data: { contentCaptureConsent: true },
+    });
+    expect(contentDeleteMany).not.toHaveBeenCalled();
+  });
+
+  it("deletes every captured content row in the same transaction on opt-out", async () => {
+    memberFindUnique.mockResolvedValue({ role: "OWNER" });
+    contentDeleteMany.mockResolvedValue({ count: 4 });
+
+    expect(
+      await setWorkspaceContentConsent({ workspaceId: "ws-1", actorId: "owner-1", enabled: false }),
+    ).toEqual({ status: "ok", deleted: 4 });
+
+    expect(workspaceUpdate).toHaveBeenCalledWith({
+      where: { id: "ws-1" },
+      data: { contentCaptureConsent: false },
+    });
+    expect(contentDeleteMany).toHaveBeenCalledWith({ where: { workspaceId: "ws-1" } });
+  });
+
+  it("refuses non-owners without writing", async () => {
+    memberFindUnique.mockResolvedValue({ role: "ADMIN" });
+
+    expect(
+      await setWorkspaceContentConsent({ workspaceId: "ws-1", actorId: "admin-1", enabled: false }),
+    ).toEqual({ status: "forbidden" });
+    expect(workspaceUpdate).not.toHaveBeenCalled();
+    expect(contentDeleteMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-boolean flag before any query", async () => {
+    expect(
+      await setWorkspaceContentConsent({
+        workspaceId: "ws-1",
+        actorId: "owner-1",
+        enabled: "yes" as never,
+      }),
+    ).toEqual({ status: "invalid" });
+    expect(transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("setConnectionContentConsent", () => {
+  it("updates an integration connection scoped to the workspace", async () => {
+    memberFindUnique.mockResolvedValue({ role: "OWNER" });
+    integrationUpdateMany.mockResolvedValue({ count: 1 });
+
+    expect(
+      await setConnectionContentConsent({
+        workspaceId: "ws-1",
+        actorId: "owner-1",
+        kind: "INTEGRATION",
+        connectionId: "int-1",
+        enabled: true,
+      }),
+    ).toBe("ok");
+    expect(integrationUpdateMany).toHaveBeenCalledWith({
+      where: { id: "int-1", workspaceId: "ws-1" },
+      data: { contentCaptureConsent: true },
+    });
+  });
+
+  it("updates an AI connection and reports a foreign id as not found", async () => {
+    memberFindUnique.mockResolvedValue({ role: "OWNER" });
+    aiUpdateMany.mockResolvedValue({ count: 0 });
+
+    expect(
+      await setConnectionContentConsent({
+        workspaceId: "ws-1",
+        actorId: "owner-1",
+        kind: "AI_CONNECTION",
+        connectionId: "ai-foreign",
+        enabled: false,
+      }),
+    ).toBe("not_found");
+    expect(aiUpdateMany).toHaveBeenCalledWith({
+      where: { id: "ai-foreign", workspaceId: "ws-1" },
+      data: { contentCaptureConsent: false },
+    });
+  });
+
+  it("refuses non-owners and unknown kinds without updating a connection", async () => {
+    memberFindUnique.mockResolvedValue({ role: "MEMBER" });
+    expect(
+      await setConnectionContentConsent({
+        workspaceId: "ws-1",
+        actorId: "member-1",
+        kind: "INTEGRATION",
+        connectionId: "int-1",
+        enabled: true,
+      }),
+    ).toBe("forbidden");
+
+    memberFindUnique.mockResolvedValue({ role: "OWNER" });
+    expect(
+      await setConnectionContentConsent({
+        workspaceId: "ws-1",
+        actorId: "owner-1",
+        kind: "BANK" as never,
+        connectionId: "int-1",
+        enabled: true,
+      }),
+    ).toBe("invalid");
+    expect(integrationUpdateMany).not.toHaveBeenCalled();
+    expect(aiUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("deleteWorkspaceCapturedContent", () => {
+  it("deletes all captured content of the workspace for the owner", async () => {
+    memberFindUnique.mockResolvedValue({ role: "OWNER" });
+    contentDeleteMany.mockResolvedValue({ count: 7 });
+
+    expect(await deleteWorkspaceCapturedContent({ workspaceId: "ws-1", actorId: "owner-1" })).toEqual({
+      status: "ok",
+      deleted: 7,
+    });
+    expect(contentDeleteMany).toHaveBeenCalledWith({ where: { workspaceId: "ws-1" } });
+  });
+
+  it("refuses non-owners without deleting", async () => {
+    memberFindUnique.mockResolvedValue({ role: "ADMIN" });
+
+    expect(await deleteWorkspaceCapturedContent({ workspaceId: "ws-1", actorId: "admin-1" })).toEqual({
+      status: "forbidden",
+    });
+    expect(contentDeleteMany).not.toHaveBeenCalled();
+  });
+});

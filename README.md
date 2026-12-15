@@ -156,6 +156,11 @@ Working today:
   codes, calendar days) — never a label, an amount, a token or a password. Every writer
   goes through one server helper; nothing exposes an update or a delete, and the only
   pruning path is the documented 365-day operator job (`npm run db:cleanup`).
+- Telemetry privacy (`/privacy`): metadata-only by default; prompt/completion content
+  requires explicit workspace consent, stored in an isolated table never rendered, and
+  deleted immediately when the owner revokes consent or deletes it. Consent state is
+  visible per workspace and per connection, and changes are audited (`content.consent_change`,
+  `content.delete`). Automatic content retention arrives with M18-06.
 - Real estate: properties and cashflow entries entered from the real-estate
   page, occupancy status, totals, due dates. A **Financement** card tracks the loans
   of a property — capital, a dated outstanding-balance snapshot, rate, term, monthly
