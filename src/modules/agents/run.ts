@@ -1,12 +1,17 @@
 import { looksLikeSecret } from "@/modules/ai-costs/source";
+import {
+  InvalidCapturedContentError,
+  validateCapturedContent,
+  type CapturedContent,
+} from "@/modules/privacy/domain";
 import { validateOutcome, validateTaskType, type AgentRunOutcome, type AgentTaskType } from "./taxonomy";
 
 /**
- * Agent run contract (M13-02). Pure, no I/O.
+ * Agent run contract (M13-02, content opt-in M18-03). Pure, no I/O.
  *
- * Metadata only: the contract is closed, so a payload carrying a prompt, a
- * completion or any other unknown field is refused rather than silently stored
- * (content capture needs the opt-in of M18-03).
+ * Metadata only by default. `prompt` and `completion` are recognised by the contract
+ * but the repository refuses them unless the workspace content consent is active;
+ * any other field is refused as unknown.
  *
  * Unknown is not zero: an absent or `null` field stays unknown. On re-ingestion it
  * leaves the stored value untouched, so a later, thinner report never erases data.
@@ -55,6 +60,8 @@ const ALLOWED_KEYS = new Set<string>([
   "taskType",
   "outcome",
   "signals",
+  "prompt",
+  "completion",
   ...RUN_TRACKED_FIELDS,
 ]);
 
@@ -92,6 +99,8 @@ export type AgentRunWrite = {
   readonly signals: readonly AgentRunSignal[];
   /** Added to the stored cost links, never replacing them. */
   readonly costEntryIds: readonly string[];
+  /** Present only when the payload carried prompt/completion content. */
+  readonly content?: CapturedContent;
 };
 
 function absent(value: unknown): boolean {
@@ -209,6 +218,16 @@ export function validateAgentRun(input: AgentRunInput): AgentRunWrite {
     throw new InvalidAgentRunError("endedAt", "is before startedAt");
   }
 
+  let content: CapturedContent | undefined;
+  try {
+    content = validateCapturedContent(input.prompt, input.completion);
+  } catch (error) {
+    if (error instanceof InvalidCapturedContentError) {
+      throw new InvalidAgentRunError(error.field, error.reason);
+    }
+    throw error;
+  }
+
   return {
     externalRef: reference(input.externalRef, "externalRef"),
     agentVersionId: reference(input.agentVersionId, "agentVersionId"),
@@ -235,6 +254,7 @@ export function validateAgentRun(input: AgentRunInput): AgentRunWrite {
     costEntryIds: list(input.costEntryIds, "costEntryIds", MAX_COST_LINKS, (value, index) =>
       reference(value, `costEntryIds[${index}]`),
     ),
+    content,
   };
 }
 

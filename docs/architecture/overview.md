@@ -27,6 +27,7 @@ the pages that consume it.
 | `search` | Global search across the owner's own entities and provider snapshots, one bounded and grouped result set per query. | `domain.ts`, `repository.ts` |
 | `dashboard` | Read-only aggregation for the home page, plus the situation summary exported as Markdown. | `queries.ts`, `summary.ts`, `summary-markdown.ts` |
 | `audit` | Append-only trail of security-sensitive and data-changing actions: authentication, credentials, ledger writes, rates, modules, integrations, exports and operator procedures. Codes, references, counts and calendar days only. | `domain.ts`, `repository.ts` |
+| `privacy` | Telemetry privacy controls (M18-03): content-capture consent per workspace and per connection, the isolated `AgentRunContent` store, first-class deletion of captured content, and the ingestion consent gate. Metadata-only unless the workspace owner explicitly opts in. | `domain.ts`, `repository.ts` |
 
 Cross-cutting code sits in `src/lib` (`db`, `env`, `money`, `dates`, `csv`,
 `markdown`, `crypto`, `auth`). Background work sits in `src/jobs` and is triggered from
@@ -1328,6 +1329,40 @@ Retention (DR-05): entries are kept for 365 days (`AUDIT_RETENTION_DAYS`).
 `npm run db:cleanup` calls `cleanUpAuditEvents`, which deletes by `workspaceId` and
 `createdAt` only, workspace by workspace, and is safe to re-run. This operator job is the
 only deletion path in the repository; nothing schedules it from the web process.
+
+### Telemetry privacy controls (M18-03)
+
+Developer telemetry is metadata-only by default: the agent-run contract stores timing,
+counters, identifiers and links; the provider adapters and snapshots never fetch issue
+descriptions, comment text, logs or diffs; and the AI cost/usage imports carry no prompt
+or completion. Prompt/completion content is the exception, accepted only with explicit
+consent.
+
+- **Consent.** `Workspace.contentCaptureConsent`, `IntegrationConnection.contentCaptureConsent`
+  and `AiProviderConnection.contentCaptureConsent` are all `false` by default. The
+  effective consent of a connection is the workspace flag **and** the connection flag;
+  agent-run content requires the workspace flag. The `/privacy` page (guarded by
+  `read-developer`, linked in the utility navigation) shows the state per workspace and
+  per connection, plus the captured entry count and latest capture instant — never the
+  text. Only the workspace owner toggles consent or deletes content; the Server Actions
+  and the repository re-check ownership inside the transaction.
+- **Ingestion gate.** `validateAgentRun` recognises optional top-level `prompt` and
+  `completion` fields (non-empty text, at most 200,000 characters, no NUL). Inside the
+  ingestion transaction, `ingestAgentRuns` reads the workspace consent before any write:
+  if any run in the batch carries content without active consent, the whole batch is
+  refused with `ContentConsentRequiredError` and nothing is stored. With consent, the
+  metadata run and its `AgentRunContent` row are written in the same transaction; a
+  metadata-only re-ingestion leaves stored content untouched, and unknown fields are
+  still refused by the closed contract.
+- **Isolation.** `AgentRunContent` (workspace-scoped, cascading with its run and
+  workspace) is a separate table: `RUN_SELECT`, `AgentRunRecord`, exports, audit metadata
+  and the interface never select or render it. Audit entries record only scope codes,
+  booleans and counts (`content.consent_change`, `content.delete`, entity
+  `CAPTURED_CONTENT`).
+- **Deletion.** Opting the workspace out deletes every captured content row of the
+  workspace in the same transaction; an owner can also delete all captured content
+  explicitly (confirmation required). No automatic retention exists yet: dedicated
+  content retention and purge jobs arrive with M18-06.
 
 ## Synchronisation
 

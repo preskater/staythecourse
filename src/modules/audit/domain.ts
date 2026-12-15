@@ -119,6 +119,10 @@ export const AUDIT_ACTIONS = [
   "workspace.member_role_change",
   "workspace.member_permission_change",
   "workspace.ownership_transfer",
+  // Telemetry privacy (M18-03): consent changes and captured-content deletion. Scope
+  // codes, booleans and counts only: never captured text.
+  "content.consent_change",
+  "content.delete",
   // Provider connections and deferred reads.
   "integration.connect",
   "integration.sync",
@@ -186,6 +190,7 @@ export const AUDIT_ENTITY_TYPES = [
   "INVITATION",
   "INTEGRATION",
   "BANK_CONNECTION",
+  "CAPTURED_CONTENT",
   "OPERATION",
 ] as const;
 

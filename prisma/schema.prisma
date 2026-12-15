@@ -435,11 +435,14 @@ enum AllocationPolicyKind {
 /// A space (personal, family, company) whose members share its data.
 /// Every budget, real-estate, integration and alert record belongs to one (M7-04).
 model Workspace {
-  id        String        @id @default(cuid())
-  name      String
-  kind      WorkspaceKind @default(PERSONAL)
-  createdAt DateTime      @default(now()) @db.Timestamptz(3)
-  updatedAt DateTime      @updatedAt @db.Timestamptz(3)
+  id                    String        @id @default(cuid())
+  name                  String
+  kind                  WorkspaceKind @default(PERSONAL)
+  /// Explicit owner opt-in for capturing prompt/completion content (M18-03).
+  /// Off by default; disabling it deletes every captured content row of this workspace.
+  contentCaptureConsent Boolean       @default(false)
+  createdAt             DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime      @updatedAt @db.Timestamptz(3)
 
   members     WorkspaceMember[]
   modules     WorkspaceModule[]
@@ -486,6 +489,7 @@ model Workspace {
   costImportMappings      CostImportMapping[]
   agents                  Agent[]
   agentRuns               AgentRun[]
+  agentRunContents        AgentRunContent[]
   agentPolicies           AgentPolicy[]
   agentPolicyOverrides    AgentPolicyOverride[]
   aiCostLines             AiCostLine[]
@@ -1625,6 +1629,8 @@ model IntegrationConnection {
   lastSyncedAt          DateTime?           @db.Timestamptz(3)
   lastSyncError         String?
   credentialsCiphertext String?
+  /// Per-connection opt-in for content capture (M18-03); effective only with workspace consent.
+  contentCaptureConsent Boolean            @default(false)
   createdAt             DateTime            @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime            @updatedAt @db.Timestamptz(3)
 
@@ -2867,14 +2873,35 @@ model AgentRun {
   createdAt            DateTime                   @default(now()) @db.Timestamptz(3)
   updatedAt            DateTime                   @updatedAt @db.Timestamptz(3)
 
-  workspace    Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  agentVersion AgentVersion         @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
+  workspace    Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agentVersion AgentVersion          @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
   costs        AgentRunCost[]
   pullRequests AgentRunPullRequest[]
   signals      AgentRunSignal[]
+  content      AgentRunContent?
 
   @@unique([workspaceId, externalRef])
   @@index([agentVersionId])
+}
+
+/// Captured prompt/completion content of one run (M18-03), isolated from metadata.
+///
+/// Written only while the workspace content consent is active; metadata-only queries,
+/// exports and pages never select this table. Deleted when the workspace opts out or an
+/// owner deletes captured content; no automatic retention exists until M18-06.
+model AgentRunContent {
+  id          String   @id @default(cuid())
+  workspaceId String
+  runId       String   @unique
+  prompt      String?
+  completion  String?
+  capturedAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  run       AgentRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, capturedAt])
 }
 
 /// Run <-> cost entry link, readable both ways. A run with no link has an unknown cost.
@@ -3005,6 +3032,8 @@ model AiProviderConnection {
   /// Last time a new secret was stored (first connection or rotation).
   credentialUpdatedAt   DateTime           @db.Timestamptz(3)
   revokedAt             DateTime?          @db.Timestamptz(3)
+  /// Per-connection opt-in for content capture (M18-03); effective only with workspace consent.
+  contentCaptureConsent Boolean            @default(false)
   createdAt             DateTime           @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime           @updatedAt @db.Timestamptz(3)
 
