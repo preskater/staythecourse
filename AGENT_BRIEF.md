@@ -345,6 +345,17 @@ http://dashboard.localhost:8888 (the proxy belongs to the `full` profile).
   contain raw labels, issue titles or payloads; each detector is capped at 50 findings
   and gated by `read-developer`/`read-financial` and the active modules.
 
+- Exports and deletion (M18-05): six normalized CSV entities (`costs`, `allocations`,
+  `projects`, `revenue`, `agents`, `recommendations`) through the existing
+  `/api/export` framework (export + read permission + module, bounded, formula
+  neutralised, audited) and `/api/export/archive` (normalized JSON collections,
+  permission-filtered, 5,000-row collection cap with `truncated`; never captured
+  content or credentials). Connector deletion previews live at
+  `/integrations/[id]/delete`, `/ai-costs/connections/[id]/delete` and
+  `/budget/bank/[id]/delete`; require `manage-credentials` (bank also owner scope),
+  revoke credentials (AI via M11-05, bank at finAPI), keep ledger rows and imported
+  transactions, and audit `integration.delete` / `ai_connection.delete` / `bank.delete`.
+
 ## Not implemented (do not assume they exist)
 
 - No scheduler/cron for sync — the function exists, only the manual trigger ships.

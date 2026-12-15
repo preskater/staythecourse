@@ -17,7 +17,7 @@ import { describeBudgetVariance } from "@/modules/budget/report";
 import { listAccounts, listCategories, listLabelHistory } from "@/modules/budget/repository";
 import { buildLabelSuggestions } from "@/modules/budget/suggestions";
 import { getDashboardOverview } from "@/modules/dashboard/queries";
-import { readableModules } from "@/modules/identity/permissions";
+import { hasPermission, readableModules } from "@/modules/identity/permissions";
 import { viewerOf } from "@/modules/identity/scope";
 import { QuickTransactionCard } from "../budget/quick-transaction-card";
 
@@ -50,11 +50,12 @@ export default async function DashboardPage() {
 
 	// The header keeps one primary gesture and one menu: three side-by-side buttons
 	// wrapped onto two rows and read like a toolbar rather than a page title.
+	const canExport = hasPermission(user.workspace, "export");
 	const exportActions: ActionMenuGroup[] = [
 		{
 			label: "Exporter",
 			items: [
-				...(budget
+				...(budget && canExport
 					? [
 							{
 								href: "/api/export/transactions",
@@ -64,18 +65,84 @@ export default async function DashboardPage() {
 							},
 						]
 					: []),
-				{
-					href: "/api/export/summary",
-					label: "Synthèse de situation (.md)",
-					hint: "Document complet, lisible par un assistant",
-					download: true,
-				},
-				...(budget
+				...(canExport
+					? [
+							{
+								href: "/api/export/summary",
+								label: "Synthèse de situation (.md)",
+								hint: "Document complet, lisible par un assistant",
+								download: true,
+							},
+						]
+					: []),
+				...(budget && canExport
 					? [
 							{
 								href: "/api/export/summary?scope=finance",
 								label: "Situation financière seule (.md)",
 								hint: "Budget uniquement",
+								download: true,
+							},
+						]
+					: []),
+				...(canExport && readable.includes("ai-costs")
+					? [
+							{
+								href: "/api/export/costs",
+								label: "Coûts (CSV)",
+								hint: "Entrées du registre des coûts",
+								download: true,
+							},
+							{
+								href: "/api/export/allocations",
+								label: "Allocations (CSV)",
+								hint: "Répartitions des coûts",
+								download: true,
+							},
+						]
+					: []),
+				...(canExport && readable.includes("micro-business")
+					? [
+							{
+								href: "/api/export/projects",
+								label: "Projets (CSV)",
+								hint: "Projets commerciaux",
+								download: true,
+							},
+							{
+								href: "/api/export/revenue",
+								label: "Revenus (CSV)",
+								hint: "Factures et avoirs",
+								download: true,
+							},
+						]
+					: []),
+				...(canExport && readable.includes("agents")
+					? [
+							{
+								href: "/api/export/agents",
+								label: "Agents (CSV)",
+								hint: "Agents déclarés",
+								download: true,
+							},
+						]
+					: []),
+				...(canExport && readable.includes("budget")
+					? [
+							{
+								href: "/api/export/recommendations",
+								label: "Recommandations (CSV)",
+								hint: "Décisions de budget",
+								download: true,
+							},
+						]
+					: []),
+				...(canExport
+					? [
+							{
+								href: "/api/export/archive",
+								label: "Archive normalisée (JSON)",
+								hint: "Coûts, allocations, projets, revenus, agents, recommandations",
 								download: true,
 							},
 						]

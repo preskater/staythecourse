@@ -111,6 +111,21 @@ Working today:
   writes to the ledger automatically. Missing data is never treated as an anomaly: an
   account with no operation, a never-synced connection or a partially-read month keeps
   the rule quiet.
+- Normalized exports (M18-05): six additional CSV entities through the same
+  `/api/export/<entity>` and `/api/export?entity=` routes — `costs`, `allocations`,
+  `projects`, `revenue` (invoices and credit notes), `agents`, `recommendations` —
+  requiring `export` plus the entity's read permission and active module; and one
+  authenticated JSON archive `/api/export/archive` with normalized collections
+  (including revenue movements, agent versions and run metadata, never captured
+  prompts/completions or credentials), each bounded at 5,000 rows with `truncated`,
+  permission-filtered collections listed in `omitted`, audited as `export.archive` and
+  linked from the dashboard export menu. Formula-neutralised CSV conventions apply.
+- Connector deletion (M18-05): integrations, AI provider connections and bank
+  connections have a two-step preview page showing what is deleted vs kept, then an
+  explicit confirmed deletion requiring `manage-credentials`; credentials are destroyed
+  (AI through M11-05 revocation, bank revoked at finAPI first), ledger rows and imported
+  transactions stay, and each deletion is audited (`integration.delete`,
+  `ai_connection.delete`, `bank.delete`) with counts only.
 - CSV exports: transactions (a month by default, `?year=YYYY` for a year or `?all=1`
   for every month, plus account/category/type/text/reconciliation filters and a
   `pointe_le` column), budgets (month or a whole-month window), goals and alerts (status

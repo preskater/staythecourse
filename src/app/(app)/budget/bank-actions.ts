@@ -9,6 +9,7 @@ import {
   type ActionResult,
 } from "@/lib/actions";
 import { requireModule } from "@/lib/auth/guard";
+import { recordAuditEventSafely } from "@/modules/audit/repository";
 import { hasPermission } from "@/modules/identity/permissions";
 import {
   disconnectBankConnection,
@@ -28,6 +29,10 @@ import {
   bankAccountMappingSchema,
   isBankOwnerAllowed,
 } from "@/modules/bank/domain";
+import {
+  deleteBankConnectionRecord,
+  getBankDeletionImpact,
+} from "@/modules/bank/repository";
 
 /**
  * Server Actions for the bank connection lifecycle (M20-02).
@@ -257,4 +262,71 @@ export async function syncBankConnectionAction(formData: FormData): Promise<void
 
   revalidatePath(BANK_RETURN_PATH);
   redirect(`${BANK_RETURN_PATH}?bank=${syncNoticeKey(result)}`);
+}
+
+/**
+ * Deletes one bank connection (M18-05): revokes at finAPI when a provider connection
+ * exists, clears the local identity and deletes the row with its links and states.
+ * Imported transactions stay on their internal accounts. Impact is re-computed
+ * server-side; the preview page is not the boundary.
+ */
+export async function deleteBankConnectionAction(formData: FormData): Promise<void> {
+  const user = await requireModule("budget", "write-financial");
+
+  if (!isBankOwnerAllowed(user.workspace) || !hasPermission(user.workspace, "manage-credentials")) {
+    notFound();
+  }
+
+  const connectionId = connectionIdSchema.safeParse(formData.get("connectionId"));
+  if (!connectionId.success) {
+    redirect(`${BANK_RETURN_PATH}?bank=invalid`);
+  }
+
+  const previewPath = `/budget/bank/${encodeURIComponent(connectionId.data)}/delete`;
+  if (formData.get("confirm") !== "yes") {
+    redirect(`${previewPath}?status=unconfirmed`);
+  }
+
+  const impact = await getBankDeletionImpact(user.workspace.id, connectionId.data);
+  if (!impact) {
+    redirect(`${BANK_RETURN_PATH}?bank=not_found`);
+  }
+
+  if (impact.connection.status !== "DISCONNECTED") {
+    const revocation = await disconnectBankConnection({
+      workspaceId: user.workspace.id,
+      userId: user.id,
+      connectionId: connectionId.data,
+    });
+    if (revocation.status === "error") {
+      redirect(`${previewPath}?status=revoke_failed`);
+    }
+  }
+
+  const deleted = await deleteBankConnectionRecord({
+    workspaceId: user.workspace.id,
+    connectionId: connectionId.data,
+  });
+  if (!deleted) {
+    redirect(`${BANK_RETURN_PATH}?bank=not_found`);
+  }
+
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action: "bank.delete",
+    entityType: "BANK_CONNECTION",
+    entityId: connectionId.data,
+    outcome: "SUCCESS",
+    metadata: {
+      bank_status: impact.connection.status,
+      account_links: impact.deleted.accountLinks,
+      authorization_states: impact.deleted.authorizationStates,
+      imported_transactions: impact.kept.importedTransactions,
+      revoked: impact.willRevokeAtProvider,
+    },
+  });
+
+  revalidatePath(BANK_RETURN_PATH);
+  redirect(`${BANK_RETURN_PATH}?bank=deleted`);
 }

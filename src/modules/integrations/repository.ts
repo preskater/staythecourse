@@ -1369,3 +1369,131 @@ export async function pruneDeliveryHistory(input: {
 
   return pullRequests.count + releases.count + deployments.count + timeEntries.count;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Deletion impact and deletion (M18-05)                                      */
+/* -------------------------------------------------------------------------- */
+
+export type IntegrationDeletionImpact = {
+  connection: {
+    id: string;
+    provider: IntegrationProvider;
+    instanceUrl: string;
+    externalOwner: string | null;
+    hasStoredToken: boolean;
+  };
+  deleted: {
+    projects: number;
+    issues: number;
+    milestones: number;
+    pullRequests: number;
+    releases: number;
+    deployments: number;
+    ciRuns: number;
+    ciJobs: number;
+    actionsBilling: number;
+    actionsUsage: number;
+    ciUsage: number;
+    ciMinuteRates: number;
+    timeEntries: number;
+    timeEntrySnapshots: number;
+    cacheEntries: number;
+    syncRuns: number;
+  };
+  deletedTotal: number;
+  agentRunLinksRemoved: number;
+  kept: {
+    costEntries: number;
+    agentRuns: number;
+  };
+};
+
+/** Counts what deleting one provider connection removes and what it keeps. */
+export async function getIntegrationDeletionImpact(
+  workspaceId: string,
+  connectionId: string,
+): Promise<IntegrationDeletionImpact | null> {
+  const prisma = getPrisma();
+  const row = await prisma.integrationConnection.findFirst({
+    where: { id: connectionId, workspaceId },
+    select: {
+      id: true,
+      provider: true,
+      instanceUrl: true,
+      externalOwner: true,
+      credentialsCiphertext: true,
+      _count: {
+        select: {
+          snapshots: true,
+          issues: true,
+          milestones: true,
+          cacheEntries: true,
+          ciRuns: true,
+          ciJobs: true,
+          actionsBilling: true,
+          actionsUsage: true,
+          ciUsage: true,
+          ciMinuteRates: true,
+          timeEntries: true,
+          syncRuns: true,
+          pullRequests: true,
+          releases: true,
+          deployments: true,
+          timeEntrySnapshots: true,
+        },
+      },
+    },
+  });
+
+  if (!row) return null;
+
+  const [agentRunLinksRemoved, costEntries, agentRuns] = await Promise.all([
+    prisma.agentRunPullRequest.count({ where: { pullRequest: { connectionId } } }),
+    prisma.costEntry.count({ where: { workspaceId } }),
+    prisma.agentRun.count({ where: { workspaceId } }),
+  ]);
+
+  const deleted = {
+    projects: row._count.snapshots,
+    issues: row._count.issues,
+    milestones: row._count.milestones,
+    pullRequests: row._count.pullRequests,
+    releases: row._count.releases,
+    deployments: row._count.deployments,
+    ciRuns: row._count.ciRuns,
+    ciJobs: row._count.ciJobs,
+    actionsBilling: row._count.actionsBilling,
+    actionsUsage: row._count.actionsUsage,
+    ciUsage: row._count.ciUsage,
+    ciMinuteRates: row._count.ciMinuteRates,
+    timeEntries: row._count.timeEntries,
+    timeEntrySnapshots: row._count.timeEntrySnapshots,
+    cacheEntries: row._count.cacheEntries,
+    syncRuns: row._count.syncRuns,
+  };
+
+  return {
+    connection: {
+      id: row.id,
+      provider: row.provider as IntegrationProvider,
+      instanceUrl: row.instanceUrl,
+      externalOwner: row.externalOwner,
+      hasStoredToken: row.credentialsCiphertext !== null,
+    },
+    deleted,
+    deletedTotal: Object.values(deleted).reduce((sum, count) => sum + count, 0),
+    agentRunLinksRemoved,
+    kept: { costEntries, agentRuns },
+  };
+}
+
+/** Deletes one provider connection (cascading provider snapshots and caches). */
+export async function deleteIntegrationConnection(input: {
+  workspaceId: string;
+  connectionId: string;
+}): Promise<boolean> {
+  const { count } = await getPrisma().integrationConnection.deleteMany({
+    where: { id: input.connectionId, workspaceId: input.workspaceId },
+  });
+  return count === 1;
+}

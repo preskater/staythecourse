@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Badge, Card, EmptyState, Notice, PageHeader, TableShell, tdClass, thClass } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
 import { requirePermission } from "@/lib/auth/guard";
@@ -36,6 +37,11 @@ const FEEDBACK: Record<string, { tone: "info" | "warning" | "error"; text: strin
   unconfirmed: { tone: "error", text: "Révocation annulée : cochez la confirmation." },
   not_found: { tone: "error", text: "Connexion introuvable." },
   forbidden: { tone: "error", text: "Seuls le propriétaire et les administrateurs de l'espace gèrent les clés." },
+  deleted: {
+    tone: "info",
+    text: "Connexion supprimée : la clé stockée a été détruite et la ligne effacée. Les coûts et usages importés restent enregistrés ; révoquez aussi la clé chez le fournisseur.",
+  },
+  error: { tone: "error", text: "Suppression impossible pour le moment : la connexion a été conservée." },
 };
 
 const STATUS: Record<AiConnectionSummary["status"], { label: string; tone: "positive" | "negative" | "neutral" }> = {
@@ -139,26 +145,34 @@ export default async function AiConnectionsPage({
                           : formatInstant(connection.credentialUpdatedAt)}
                       </td>
                       <td className={tdClass}>
-                        {connection.status !== "REVOKED" && (
-                          <div className="flex flex-col gap-2">
-                            <form action={revalidateAiConnectionAction}>
-                              <input type="hidden" name="connectionId" value={connection.id} />
-                              <button type="submit" className="text-sm underline underline-offset-2">
-                                Tester la clé
-                              </button>
-                            </form>
-                            <form action={revokeAiConnectionAction} className="flex flex-wrap items-center gap-2">
-                              <input type="hidden" name="connectionId" value={connection.id} />
-                              <label className="flex items-center gap-1 text-xs">
-                                <input type="checkbox" name="confirm" value="yes" required />
-                                Je confirme
-                              </label>
-                              <button type="submit" className="text-sm text-rose-700 underline underline-offset-2 dark:text-rose-300">
-                                Révoquer
-                              </button>
-                            </form>
-                          </div>
-                        )}
+                        <div className="flex flex-col gap-2">
+                          {connection.status !== "REVOKED" && (
+                            <>
+                              <form action={revalidateAiConnectionAction}>
+                                <input type="hidden" name="connectionId" value={connection.id} />
+                                <button type="submit" className="text-sm underline underline-offset-2">
+                                  Tester la clé
+                                </button>
+                              </form>
+                              <form action={revokeAiConnectionAction} className="flex flex-wrap items-center gap-2">
+                                <input type="hidden" name="connectionId" value={connection.id} />
+                                <label className="flex items-center gap-1 text-xs">
+                                  <input type="checkbox" name="confirm" value="yes" required />
+                                  Je confirme
+                                </label>
+                                <button type="submit" className="text-sm text-rose-700 underline underline-offset-2 dark:text-rose-300">
+                                  Révoquer
+                                </button>
+                              </form>
+                            </>
+                          )}
+                          <Link
+                            href={`/ai-costs/connections/${connection.id}/delete`}
+                            className="text-sm text-rose-700 underline underline-offset-2 dark:text-rose-300"
+                          >
+                            Supprimer la connexion
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   ))}

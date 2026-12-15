@@ -1,7 +1,7 @@
 import { decodeEncryptionKey, decryptSecret, encryptSecret } from "@/lib/crypto";
 import { getPrisma } from "@/lib/db";
 import { getServerEnv } from "@/lib/env";
-import type { AiConnectionSummary, AiProviderCode } from "./connections";
+import type { AiConnectionStatus, AiConnectionSummary, AiProviderCode } from "./connections";
 
 /**
  * Persistence of AI provider credentials (M11-05).
@@ -162,4 +162,77 @@ export async function readAiCredential(
     // Written with another key or tampered with: unusable, never a crash or a guess.
     return { state: "unreadable", id: row.id, provider };
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Deletion impact and deletion (M18-05)                                      */
+/* -------------------------------------------------------------------------- */
+
+export type AiConnectionDeletionImpact = {
+  connection: {
+    id: string;
+    provider: AiProviderCode;
+    instanceUrl: string;
+    accountLabel: string | null;
+    status: AiConnectionStatus;
+    hasCredential: boolean;
+    revokedAt: Date | null;
+  };
+  deleted: { connection: number };
+  kept: {
+    costLines: number;
+    usageLines: number;
+  };
+};
+
+/** Counts what deleting one AI provider connection removes and keeps. */
+export async function getAiConnectionDeletionImpact(
+  workspaceId: string,
+  connectionId: string,
+): Promise<AiConnectionDeletionImpact | null> {
+  const prisma = getPrisma();
+  const row = await prisma.aiProviderConnection.findFirst({
+    where: { id: connectionId, workspaceId },
+    select: {
+      id: true,
+      provider: true,
+      instanceUrl: true,
+      accountLabel: true,
+      status: true,
+      credentialsCiphertext: true,
+      revokedAt: true,
+    },
+  });
+
+  if (!row) return null;
+
+  const [costLines, usageLines] = await Promise.all([
+    prisma.aiCostLine.count({ where: { workspaceId, connectionKey: connectionId } }),
+    prisma.aiUsageLine.count({ where: { workspaceId, connectionKey: connectionId } }),
+  ]);
+
+  return {
+    connection: {
+      id: row.id,
+      provider: row.provider as AiProviderCode,
+      instanceUrl: row.instanceUrl,
+      accountLabel: row.accountLabel,
+      status: row.status as AiConnectionStatus,
+      hasCredential: row.credentialsCiphertext !== null,
+      revokedAt: row.revokedAt,
+    },
+    deleted: { connection: 1 },
+    kept: { costLines, usageLines },
+  };
+}
+
+/** Deletes one AI provider connection row; imported cost/usage lines stay. */
+export async function deleteAiConnection(
+  workspaceId: string,
+  connectionId: string,
+): Promise<boolean> {
+  const { count } = await getPrisma().aiProviderConnection.deleteMany({
+    where: { id: connectionId, workspaceId },
+  });
+  return count === 1;
 }

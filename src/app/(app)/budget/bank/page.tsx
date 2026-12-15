@@ -12,6 +12,7 @@ import {
   thClass,
 } from "@/components/ui";
 import { requirePermission } from "@/lib/auth/guard";
+import { hasPermission } from "@/modules/identity/permissions";
 import { formatInstant } from "@/lib/dates";
 import { readSearchParam, type SearchParamsInput } from "@/lib/search-params";
 import { hasModule } from "@/modules/catalog/catalog";
@@ -59,6 +60,14 @@ const BANK_NOTICES: Record<
   disconnected: {
     tone: "info",
     text: "Connexion bancaire déconnectée. Les opérations déjà importées restent enregistrées.",
+  },
+  deleted: {
+    tone: "info",
+    text: "Connexion bancaire supprimée : identité et liens effacés, opérations déjà importées conservées sur leurs comptes internes.",
+  },
+  not_found: {
+    tone: "warning",
+    text: "Connexion bancaire introuvable dans cet espace.",
   },
   pending: {
     tone: "warning",
@@ -164,6 +173,7 @@ export default async function BankPage({
 
   const params = await searchParams;
   const notice = BANK_NOTICES[readSearchParam(params, "bank") ?? ""];
+  const canManageCredentials = hasPermission(user.workspace, "manage-credentials");
 
   let configured = true;
   try {
@@ -362,6 +372,14 @@ export default async function BankPage({
                             Déconnecter
                           </button>
                         </form>
+                      ) : null}
+                      {canManageCredentials ? (
+                        <Link
+                          href={`/budget/bank/${connection.id}/delete`}
+                          className="rounded-md border border-rose-300 px-3 py-1.5 text-sm text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-400 dark:hover:bg-rose-950"
+                        >
+                          Supprimer la connexion
+                        </Link>
                       ) : null}
                     </div>
 

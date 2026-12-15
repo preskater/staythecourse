@@ -20,6 +20,13 @@ export const AUDIT_ACTIONS = [
   "export.goals",
   "export.alerts",
   "export.summary",
+  "export.costs",
+  "export.allocations",
+  "export.projects",
+  "export.revenue",
+  "export.agents",
+  "export.recommendations",
+  "export.archive",
   // Authentication and credentials. A refusal is a denial code, never the submitted
   // address or password.
   "auth.sign_in",
@@ -130,6 +137,7 @@ export const AUDIT_ACTIONS = [
   // Provider connections and deferred reads.
   "integration.connect",
   "integration.sync",
+  "integration.delete",
   // Bank connections (M20-02). IDs, statuses and counts only: no IBAN, no label.
   "bank.connect",
   "bank.reauthorize",
@@ -138,11 +146,13 @@ export const AUDIT_ACTIONS = [
   "bank.access_refused",
   "bank.link_account",
   "bank.unlink_account",
+  "bank.delete",
   // AI provider credentials (M11-05): the secret itself is never recorded.
   "ai_connection.connect",
   "ai_connection.rotate",
   "ai_connection.validate",
   "ai_connection.revoke",
+  "ai_connection.delete",
   // Operator procedures, recorded by a server-side job rather than the browser.
   "backup.run",
   "restore.run",
