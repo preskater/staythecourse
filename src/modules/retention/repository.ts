@@ -1,0 +1,188 @@
+import { getPrisma } from "@/lib/db";
+import {
+  isRetentionPolicyKey,
+  retentionDaysError,
+  type RetentionPolicyKey,
+} from "./domain";
+
+/**
+ * Retention policy storage and purge helpers (M18-06).
+ *
+ * Only the workspace owner changes a policy; the actor's membership is re-read in the
+ * transaction. Every purge helper is workspace-scoped, bounded by a cutoff and
+ * idempotent; `dryRun` counts what would be deleted without deleting anything.
+ */
+
+export type RetentionOverrideRecord = {
+  dataClass: string;
+  retentionDays: number | null;
+};
+
+/** Stored overrides of one workspace; an absent class uses the code default. */
+export async function listRetentionOverrides(workspaceId: string): Promise<RetentionOverrideRecord[]> {
+  return getPrisma().retentionPolicy.findMany({
+    where: { workspaceId },
+    orderBy: { dataClass: "asc" },
+    select: { dataClass: true, retentionDays: true },
+  });
+}
+
+export type RetentionPolicyChangeResult = "ok" | "forbidden" | "invalid";
+
+/**
+ * Sets a custom window (`days` number), disables purging (`null`) or resets the class
+ * to its default (`undefined`) — owner only.
+ */
+export async function setRetentionPolicy(input: {
+  workspaceId: string;
+  actorId: string;
+  dataClass: RetentionPolicyKey;
+  retentionDays: number | null | undefined;
+}): Promise<RetentionPolicyChangeResult> {
+  return getPrisma().$transaction(async (tx) => {
+    const actor = await tx.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId: input.workspaceId, userId: input.actorId } },
+      select: { role: true },
+    });
+
+    if (!actor || actor.role !== "OWNER") {
+      return "forbidden" as const;
+    }
+
+    if (!isRetentionPolicyKey(input.dataClass)) {
+      return "invalid" as const;
+    }
+
+    if (input.retentionDays === undefined) {
+      await tx.retentionPolicy.deleteMany({
+        where: { workspaceId: input.workspaceId, dataClass: input.dataClass },
+      });
+      return "ok" as const;
+    }
+
+    if (input.retentionDays !== null && retentionDaysError(input.dataClass, input.retentionDays)) {
+      return "invalid" as const;
+    }
+
+    await tx.retentionPolicy.upsert({
+      where: {
+        workspaceId_dataClass: {
+          workspaceId: input.workspaceId,
+          dataClass: input.dataClass,
+        },
+      },
+      create: {
+        workspaceId: input.workspaceId,
+        dataClass: input.dataClass,
+        retentionDays: input.retentionDays,
+      },
+      update: { retentionDays: input.retentionDays },
+    });
+
+    return "ok" as const;
+  });
+}
+
+/** Raw telemetry: agent runs (and their cascading links/content) older than the cutoff. */
+export async function pruneAgentRuns(input: {
+  workspaceId: string;
+  olderThan: Date;
+  dryRun?: boolean;
+}): Promise<number> {
+  const prisma = getPrisma();
+  const where = { workspaceId: input.workspaceId, createdAt: { lt: input.olderThan } };
+
+  return input.dryRun
+    ? prisma.agentRun.count({ where })
+    : (await prisma.agentRun.deleteMany({ where })).count;
+}
+
+/** Costs: cost ledger entries and AI cost/usage lines whose period ended before the cutoff. */
+export async function pruneCosts(input: {
+  workspaceId: string;
+  olderThan: Date;
+  dryRun?: boolean;
+}): Promise<number> {
+  const prisma = getPrisma();
+  const workspaceId = input.workspaceId;
+  const cutoff = { lt: input.olderThan };
+  const where = { workspaceId, periodEnd: cutoff };
+
+  if (input.dryRun) {
+    const [entries, costLines, usageLines] = await Promise.all([
+      prisma.costEntry.count({ where }),
+      prisma.aiCostLine.count({ where }),
+      prisma.aiUsageLine.count({ where }),
+    ]);
+    return entries + costLines + usageLines;
+  }
+
+  const [entries, costLines, usageLines] = await Promise.all([
+    prisma.costEntry.deleteMany({ where }),
+    prisma.aiCostLine.deleteMany({ where }),
+    prisma.aiUsageLine.deleteMany({ where }),
+  ]);
+  return entries.count + costLines.count + usageLines.count;
+}
+
+/**
+ * Financial records: transactions whose operation date precedes the cutoff and budgets
+ * whose month precedes the cutoff month. Other financial/commercial tables (accounts,
+ * properties, loans, quotes, invoices) stay out of automatic purge on purpose.
+ */
+export async function pruneFinancialRecords(input: {
+  workspaceId: string;
+  olderThan: Date;
+  dryRun?: boolean;
+}): Promise<number> {
+  const prisma = getPrisma();
+  const workspaceId = input.workspaceId;
+  const transactionWhere = {
+    workspaceId,
+    operationDate: { lt: input.olderThan },
+  };
+  const year = input.olderThan.getUTCFullYear();
+  const month = input.olderThan.getUTCMonth() + 1;
+  const budgetWhere = {
+    workspaceId,
+    OR: [{ year: { lt: year } }, { year, month: { lt: month } }],
+  };
+
+  if (input.dryRun) {
+    const [transactions, budgets] = await Promise.all([
+      prisma.transaction.count({ where: transactionWhere }),
+      prisma.budget.count({ where: budgetWhere }),
+    ]);
+    return transactions + budgets;
+  }
+
+  const [transactions, budgets] = await Promise.all([
+    prisma.transaction.deleteMany({ where: transactionWhere }),
+    prisma.budget.deleteMany({ where: budgetWhere }),
+  ]);
+  return transactions.count + budgets.count;
+}
+
+/** Aggregates: daily Copilot seat and usage snapshots older than the cutoff day. */
+export async function pruneAggregates(input: {
+  workspaceId: string;
+  olderThan: Date;
+  dryRun?: boolean;
+}): Promise<number> {
+  const prisma = getPrisma();
+  const where = { workspaceId: input.workspaceId, day: { lt: input.olderThan } };
+
+  if (input.dryRun) {
+    const [seats, usage] = await Promise.all([
+      prisma.copilotSeatSnapshot.count({ where }),
+      prisma.copilotUsageDay.count({ where }),
+    ]);
+    return seats + usage;
+  }
+
+  const [seats, usage] = await Promise.all([
+    prisma.copilotSeatSnapshot.deleteMany({ where }),
+    prisma.copilotUsageDay.deleteMany({ where }),
+  ]);
+  return seats.count + usage.count;
+}

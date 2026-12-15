@@ -187,6 +187,8 @@ describe("AUDIT_ACTIONS", () => {
       "workspace.ownership_transfer",
       "content.consent_change",
       "content.delete",
+      "retention.policy_change",
+      "retention.purge",
       "integration.connect",
       "integration.sync",
       "bank.connect",

@@ -4,9 +4,11 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import type { ActionResult } from "@/lib/actions";
 import type { ConnectionConsentKind } from "@/modules/privacy/domain";
+import type { RetentionPolicyKey } from "@/modules/retention/domain";
 import {
   deleteCapturedContentAction,
   setConnectionContentConsentAction,
+  setRetentionPolicyAction,
   setWorkspaceContentConsentAction,
 } from "./actions";
 
@@ -142,5 +144,86 @@ export function DeleteCapturedContentButton({ count }: { count: number }) {
       </button>
       <Feedback error={error} message={message} />
     </span>
+  );
+}
+
+type RetentionMode = "default" | "custom" | "never";
+
+const RETENTION_MODE_LABELS: Record<RetentionMode, string> = {
+  default: "Par défaut",
+  custom: "Personnalisé",
+  never: "Jamais",
+};
+
+/** Owner-only editor for one retention window (M18-06). */
+export function RetentionPolicyForm({
+  dataClass,
+  defaultDays,
+  override,
+}: {
+  dataClass: RetentionPolicyKey;
+  defaultDays: number | null;
+  /** `undefined` = no override (default); `null` = never; number = custom. */
+  override: number | null | undefined;
+}) {
+  const { error, message, pending, run } = usePrivacyAction();
+  const initialMode: RetentionMode =
+    override === undefined ? "default" : override === null ? "never" : "custom";
+  const [mode, setMode] = useState<RetentionMode>(initialMode);
+  const [days, setDays] = useState(
+    override === undefined || override === null ? String(defaultDays ?? 365) : String(override),
+  );
+
+  return (
+    <form
+      className="flex flex-wrap items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        run(() =>
+          setRetentionPolicyAction({
+            dataClass,
+            mode,
+            days: mode === "custom" ? days : undefined,
+          }),
+        );
+      }}
+    >
+      <select
+        aria-label="Mode de rétention"
+        value={mode}
+        onChange={(event) => setMode(event.target.value as RetentionMode)}
+        className="rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900"
+      >
+        {(["default", "custom", "never"] as RetentionMode[]).map((value) => (
+          <option key={value} value={value}>
+            {value === "default" && defaultDays !== null
+              ? `Par défaut (${defaultDays} j)`
+              : value === "default"
+                ? "Par défaut (jamais)"
+                : RETENTION_MODE_LABELS[value]}
+          </option>
+        ))}
+      </select>
+      {mode === "custom" ? (
+        <input
+          aria-label="Jours de rétention"
+          type="number"
+          min={1}
+          max={36500}
+          required
+          value={days}
+          onChange={(event) => setDays(event.target.value)}
+          className="w-24 rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900"
+        />
+      ) : null}
+      <button
+        type="submit"
+        disabled={pending}
+        className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
+      >
+        {pending ? "…" : "Enregistrer"}
+      </button>
+      <Feedback error={error} message={message} />
+    </form>
   );
 }

@@ -54,6 +54,13 @@ docs/                architecture/overview.md, decisions/
   currency); deleting either leg deletes the group, editing one leg alone is refused.
 - `Transaction.reconciledAt` (DATE?) is the day the line was checked against a bank
   statement; empty = not checked yet (a state, not a missing value).
+- `RetentionPolicy` stores only per-workspace overrides for the retention classes in
+  `src/modules/retention/domain.ts` (absent row = default, `null` = never, positive =
+  custom days). `npm run db:cleanup` runs `runRetention` workspace by workspace (safe to
+  re-run; `--dry-run` counts without deleting or auditing; `--include-financial` is
+  required on top of an owner window for transactions/budgets). Each real purge writes
+  `retention.purge` with per-class counts and a null actor. Financial records are never
+  purged by default; audit retention cannot go below 365 days.
 - `Budget.amount` is `Decimal(18, 2)` and always positive (a planned magnitude);
   one row per `(userId, categoryId, year, month, currency)` unique tuple.
 - `SalarySetting` (one per owner: default hours per day, currency — global options) and

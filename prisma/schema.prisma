@@ -481,6 +481,7 @@ model Workspace {
   alerts                  Alert[]
   alertRules              AlertRule[]
   auditEvents             AuditEvent[]
+  retentionPolicies       RetentionPolicy[]
   exchangeRates           ExchangeRateSnapshot[]
   costEntries             CostEntry[]
   aiBudgets               AiBudget[]
@@ -2590,6 +2591,24 @@ model AuditEvent {
 
   @@index([workspaceId, createdAt])
   @@index([workspaceId, action, createdAt])
+}
+
+/// One per-workspace retention override for a data class (M18-06).
+///
+/// `dataClass` is validated text against `RETENTION_POLICY_KEYS` in code. An absent
+/// row uses the default from `src/modules/retention/domain.ts`; an explicit `null`
+/// `retentionDays` means "never purge" for that class. Only the workspace owner edits
+/// overrides; every change is audited (`retention.policy_change`).
+model RetentionPolicy {
+  workspaceId   String
+  dataClass     String
+  /// `null` = never purge; absent row = code default.
+  retentionDays Int?
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, dataClass])
 }
 
 /// One frozen exchange rate, used to normalise a cost into the workspace's currency

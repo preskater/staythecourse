@@ -4,6 +4,7 @@ const requireUserMock = vi.fn();
 const setWorkspaceContentConsentMock = vi.fn();
 const setConnectionContentConsentMock = vi.fn();
 const deleteWorkspaceCapturedContentMock = vi.fn();
+const setRetentionPolicyMock = vi.fn();
 const recordAuditEventSafelyMock = vi.fn();
 const revalidatePathMock = vi.fn();
 
@@ -13,6 +14,9 @@ vi.mock("@/modules/privacy/repository", () => ({
   setConnectionContentConsent: (...args: unknown[]) => setConnectionContentConsentMock(...args),
   deleteWorkspaceCapturedContent: (...args: unknown[]) =>
     deleteWorkspaceCapturedContentMock(...args),
+}));
+vi.mock("@/modules/retention/repository", () => ({
+  setRetentionPolicy: (...args: unknown[]) => setRetentionPolicyMock(...args),
 }));
 vi.mock("@/modules/audit/repository", () => ({
   recordAuditEventSafely: (...args: unknown[]) => recordAuditEventSafelyMock(...args),
@@ -24,6 +28,7 @@ vi.mock("next/cache", () => ({
 const {
   deleteCapturedContentAction,
   setConnectionContentConsentAction,
+  setRetentionPolicyAction,
   setWorkspaceContentConsentAction,
 } = await import("./actions");
 
@@ -50,6 +55,7 @@ beforeEach(() => {
   setWorkspaceContentConsentMock.mockReset().mockResolvedValue({ status: "ok", deleted: 0 });
   setConnectionContentConsentMock.mockReset().mockResolvedValue("ok");
   deleteWorkspaceCapturedContentMock.mockReset().mockResolvedValue({ status: "ok", deleted: 3 });
+  setRetentionPolicyMock.mockReset().mockResolvedValue("ok");
   recordAuditEventSafelyMock.mockReset();
   revalidatePathMock.mockReset();
 });
@@ -202,6 +208,83 @@ describe("deleteCapturedContentAction", () => {
     requireUserMock.mockResolvedValue(sessionAs("ADMIN"));
     expect((await deleteCapturedContentAction({ confirm: "yes" })).status).toBe("error");
     expect(deleteWorkspaceCapturedContentMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("setRetentionPolicyAction", () => {
+  it("sets a custom window for the owner and audits the class, mode and days", async () => {
+    const result = await setRetentionPolicyAction({
+      dataClass: "prompts",
+      mode: "custom",
+      days: "7",
+    });
+
+    expect(result.status).toBe("ok");
+    expect(setRetentionPolicyMock).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      actorId: "user-1",
+      dataClass: "prompts",
+      retentionDays: 7,
+    });
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "retention.policy_change",
+        entityType: "RETENTION",
+        metadata: { target: "prompts", mode: "custom", days: 7 },
+      }),
+    );
+    expect(revalidatePathMock).toHaveBeenCalledWith("/privacy");
+  });
+
+  it("passes undefined for default and null for never", async () => {
+    await setRetentionPolicyAction({ dataClass: "costs", mode: "default" });
+    expect(setRetentionPolicyMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ retentionDays: undefined }),
+    );
+    expect(recordAuditEventSafelyMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ metadata: { target: "costs", mode: "default", days: 0 } }),
+    );
+
+    await setRetentionPolicyAction({ dataClass: "costs", mode: "never" });
+    expect(setRetentionPolicyMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ retentionDays: null }),
+    );
+    expect(recordAuditEventSafelyMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ metadata: { target: "costs", mode: "never", days: 0 } }),
+    );
+  });
+
+  it("enforces the audit minimum and integer days before any repository call", async () => {
+    expect(
+      (await setRetentionPolicyAction({ dataClass: "audit_events", mode: "custom", days: "100" })).status,
+    ).toBe("invalid");
+    expect(
+      (await setRetentionPolicyAction({ dataClass: "prompts", mode: "custom", days: "abc" })).status,
+    ).toBe("invalid");
+    expect(
+      (await setRetentionPolicyAction({ dataClass: "prompts", mode: "custom" })).status,
+    ).toBe("invalid");
+    expect(setRetentionPolicyMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a non-owner, an unknown class and a forbidden repository result", async () => {
+    expect(
+      (await setRetentionPolicyAction({ dataClass: "unknown", mode: "never" })).status,
+    ).toBe("invalid");
+
+    requireUserMock.mockResolvedValue(sessionAs("ADMIN"));
+    expect(
+      (await setRetentionPolicyAction({ dataClass: "prompts", mode: "never" })).status,
+    ).toBe("error");
+    expect(setRetentionPolicyMock).not.toHaveBeenCalled();
+
+    requireUserMock.mockResolvedValue(sessionAs("OWNER"));
+    setRetentionPolicyMock.mockResolvedValue("forbidden");
+    expect(
+      (await setRetentionPolicyAction({ dataClass: "prompts", mode: "never" })).status,
+    ).toBe("error");
     expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
   });
 });

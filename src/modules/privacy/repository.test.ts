@@ -35,6 +35,7 @@ vi.mock("@/lib/db", () => ({ getPrisma: () => prisma }));
 const {
   deleteWorkspaceCapturedContent,
   isWorkspaceContentConsentGranted,
+  pruneAgentRunContent,
   readConsentState,
   saveAgentRunContent,
   setConnectionContentConsent,
@@ -271,5 +272,21 @@ describe("deleteWorkspaceCapturedContent", () => {
       status: "forbidden",
     });
     expect(contentDeleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("pruneAgentRunContent", () => {
+  it("deletes captured content older than the cutoff, workspace-scoped, and counts on dry-run", async () => {
+    contentCount.mockResolvedValue(4);
+    contentDeleteMany.mockResolvedValue({ count: 3 });
+    const cutoff = new Date("2026-11-15T12:00:00.000Z");
+    const where = { workspaceId: "ws-1", capturedAt: { lt: cutoff } };
+
+    expect(await pruneAgentRunContent({ workspaceId: "ws-1", olderThan: cutoff, dryRun: true })).toBe(4);
+    expect(contentCount).toHaveBeenCalledWith({ where });
+    expect(contentDeleteMany).not.toHaveBeenCalled();
+
+    expect(await pruneAgentRunContent({ workspaceId: "ws-1", olderThan: cutoff })).toBe(3);
+    expect(contentDeleteMany).toHaveBeenCalledWith({ where });
   });
 });
