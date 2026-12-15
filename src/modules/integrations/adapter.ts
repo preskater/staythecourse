@@ -5,12 +5,16 @@ import {
 } from "./cache";
 import type {
   IntegrationProvider,
+  ProviderActionsBilling,
+  ProviderActionsUsage,
+  ProviderCiQuota,
   ProviderCiRun,
   ProviderDeployment,
   ProviderIssue,
   ProviderPullRequest,
   ProviderRelease,
   ProviderMilestone,
+  ProviderTimeEntry,
   ProviderProject,
   SyncOutcome,
 } from "./domain";
@@ -87,6 +91,16 @@ export interface IntegrationAdapter {
   listIssues(request: IssueSyncRequest): Promise<IssueSyncOutcome>;
   listMilestones(request: IssueSyncRequest): Promise<MilestoneSyncOutcome>;
   listCiRuns(request: IssueSyncRequest): Promise<CiSyncOutcome>;
+  /**
+   * CI billing and usage (M14-04). Optional for a provider and optional per
+   * connection: `supported: false` means "not read", not "no usage".
+   */
+  listCiBilling(request: IssueSyncRequest): Promise<CiBillingOutcome>;
+  /**
+   * Provider-reported compute quota (M14-05). Optional like billing: GitLab returns
+   * the namespace usage when the plan and permission expose it.
+   */
+  listCiQuota(request: IssueSyncRequest): Promise<CiQuotaOutcome>;
   /** Delivery history (M14-02): pull requests, releases, deployments. */
   listDelivery(request: IssueSyncRequest): Promise<DeliverySyncOutcome>;
 }
@@ -169,6 +183,24 @@ export type CiSyncOutcome = RepositoryScanSummary & {
 };
 
 /**
+ * CI billing and usage of one connection (M14-04). `NOT_AUTHORISED` is an explicit
+ * state: the connection is valid but the optional billing permission was not granted.
+ */
+export type CiBillingOutcome = {
+  supported: boolean;
+  billing: ProviderActionsBilling | null;
+  usage: ProviderActionsUsage[];
+  fetchedAt: Date;
+};
+
+/** Provider-reported compute quota of one connection (M14-05). */
+export type CiQuotaOutcome = {
+  supported: boolean;
+  quota: ProviderCiQuota | null;
+  fetchedAt: Date;
+};
+
+/**
  * Delivery data of one repository (M14-02). A refusal is kept per repository with its
  * safe code, like CI: a token may lack the pull-request or deployment permission on
  * one repository without the whole synchronisation failing.
@@ -180,6 +212,8 @@ export type DeliveryRepositoryResult =
       pullRequests: ProviderPullRequest[];
       releases: ProviderRelease[];
       deployments: ProviderDeployment[];
+      /** Raw timelogs read with the delivery data (M14-03); empty for GitHub. */
+      timeEntries: ProviderTimeEntry[];
       /** True when more pull requests were updated within the window than the bound. */
       windowTruncated: boolean;
     }

@@ -1,3 +1,4 @@
+import { Prisma } from "@/generated/prisma/client";
 import { getPrisma } from "@/lib/db";
 import { decodeEncryptionKey, decryptSecret, encryptSecret } from "@/lib/crypto";
 import { getServerEnv } from "@/lib/env";
@@ -9,6 +10,9 @@ import {
   type IntegrationProvider,
   type IntegrationStatus,
   type IssueKind,
+  type ProviderActionsBilling,
+  type ProviderActionsUsage,
+  type ProviderCiQuota,
   type ProviderIssue,
   type ProviderMilestone,
   type ProviderProject,
@@ -775,20 +779,54 @@ export async function saveCiRuns(input: {
         status: run.status,
         conclusion: run.conclusion,
         url: run.url,
+        runAttempt: run.runAttempt,
+        event: run.event,
         startedAt: run.startedAt,
         runUpdatedAt: run.updatedAt,
         fetchedAt: input.fetchedAt,
       };
 
-      await prisma.ciRunSnapshot.upsert({
-        where: {
-          connectionId_externalId: {
-            connectionId: input.connectionId,
-            externalId: run.externalId,
+      await prisma.$transaction(async (tx) => {
+        const row = await tx.ciRunSnapshot.upsert({
+          where: {
+            connectionId_externalId: {
+              connectionId: input.connectionId,
+              externalId: run.externalId,
+            },
           },
-        },
-        create: { connectionId: input.connectionId, externalId: run.externalId, ...data },
-        update: data,
+          create: { connectionId: input.connectionId, externalId: run.externalId, ...data },
+          update: data,
+          select: { id: true },
+        });
+
+        // `undefined` means the list was not read: keep the stored jobs. An empty
+        // list means it was read and is empty.
+        if (run.jobs !== undefined) {
+          await tx.ciJobSnapshot.deleteMany({ where: { runId: row.id } });
+          if (run.jobs.length > 0) {
+            await tx.ciJobSnapshot.createMany({
+              data: run.jobs.map((job) => ({
+                connectionId: input.connectionId,
+                runId: row.id,
+                provider: input.provider,
+                externalId: job.externalId,
+                runExternalId: job.runExternalId,
+                repository: job.repository,
+                name: job.name,
+                status: job.status,
+                conclusion: job.conclusion,
+                runnerLabels: [...job.runnerLabels],
+                runnerClass: job.runnerClass,
+                runnerKind: job.runnerKind,
+                runAttempt: job.runAttempt,
+                startedAt: job.startedAt,
+                completedAt: job.completedAt,
+                fetchedAt: input.fetchedAt,
+              })),
+              skipDuplicates: true,
+            });
+          }
+        }
       });
     }
 
@@ -816,6 +854,106 @@ export async function saveCiRuns(input: {
   });
 
   return { created, updated: saved - created };
+}
+
+function minutes(value: number | null): string | null {
+  return value === null ? null : value.toFixed(2);
+}
+
+/**
+ * Stores one period's Actions billing and the optional provider usage report
+ * (M14-04). Upserting by period makes a re-run idempotent; usage rows for the period
+ * are replaced so a provider correction is reflected.
+ */
+export async function saveCiBilling(input: {
+  connectionId: string;
+  provider: IntegrationProvider;
+  billing: ProviderActionsBilling;
+  usage: readonly ProviderActionsUsage[];
+  fetchedAt: Date;
+}): Promise<{ usage: number }> {
+  const prisma = getPrisma();
+  const { connectionId, provider, billing, usage, fetchedAt } = input;
+  const key = {
+    connectionId,
+    periodStart: billing.periodStart,
+    periodEnd: billing.periodEnd,
+  };
+  const data = {
+    provider,
+    state: billing.state as "OK" | "NOT_AUTHORISED" | "ERROR",
+    totalMinutesUsed: minutes(billing.totalMinutesUsed),
+    includedMinutes: minutes(billing.includedMinutes),
+    paidMinutesUsed: minutes(billing.paidMinutesUsed),
+    minutesBreakdown:
+      billing.minutesBreakdown === null
+        ? Prisma.JsonNull
+        : (billing.minutesBreakdown as Prisma.InputJsonValue),
+    spendingLimitMinutes: minutes(billing.spendingLimitMinutes),
+    currency: billing.currency,
+    fetchedAt,
+  };
+
+  await prisma.$transaction(async (tx) => {
+    await tx.actionsBillingSnapshot.upsert({
+      where: { connectionId_periodStart_periodEnd: key },
+      create: { ...key, ...data },
+      update: data,
+    });
+    await tx.actionsUsageSnapshot.deleteMany({ where: key });
+    if (usage.length > 0) {
+      await tx.actionsUsageSnapshot.createMany({
+        data: usage.map((item) => ({
+          ...key,
+          provider,
+          repository: item.repository,
+          os: item.os,
+          minutes: item.minutes.toFixed(2),
+          netAmount: minutes(item.netAmount),
+          currency: item.currency,
+          fetchedAt,
+        })),
+        skipDuplicates: true,
+      });
+    }
+  });
+
+  return { usage: usage.length };
+}
+
+/**
+ * Stores the provider-reported compute quota of one period (M14-05). A
+ * NOT_AUTHORISED/ERROR row is kept explicitly, so a missing permission is never
+ * shown as zero usage.
+ */
+export async function saveCiQuota(input: {
+  connectionId: string;
+  provider: IntegrationProvider;
+  quota: ProviderCiQuota;
+  fetchedAt: Date;
+}): Promise<void> {
+  const { connectionId, provider, quota, fetchedAt } = input;
+  const key = {
+    connectionId,
+    periodStart: quota.periodStart,
+    periodEnd: quota.periodEnd,
+    scope: "NAMESPACE",
+  };
+  const data = {
+    provider,
+    state: quota.state as "OK" | "NOT_AUTHORISED" | "ERROR",
+    minutesUsed: quota.minutesUsed === null ? null : quota.minutesUsed.toFixed(2),
+    purchasedMinutes:
+      quota.purchasedMinutes === null ? null : quota.purchasedMinutes.toFixed(2),
+    currency: quota.currency,
+    fetchedAt,
+  };
+
+  await getPrisma().ciUsageSnapshot.upsert({
+    where: { connectionId_periodStart_periodEnd_scope: key },
+    create: { ...key, ...data },
+    update: data,
+  });
 }
 
 /** CI state of every stored project, as the CI card reads it (DA-03). */
@@ -1051,25 +1189,32 @@ export async function saveDelivery(input: {
   const read = input.results.filter(
     (result): result is Extract<DeliveryRepositoryResult, { read: true }> => result.read,
   );
-  const ids = (key: "pullRequests" | "releases" | "deployments") =>
+  const ids = (key: "pullRequests" | "releases" | "deployments" | "timeEntries") =>
     read.flatMap((result) => result[key].map((item) => item.externalId));
 
-  const [knownPullRequests, knownReleases, knownDeployments] = await Promise.all([
-    prisma.pullRequestSnapshot.findMany({
-      where: { connectionId: input.connectionId, externalId: { in: ids("pullRequests") } },
-      select: { externalId: true },
-    }),
-    prisma.releaseSnapshot.findMany({
-      where: { connectionId: input.connectionId, externalId: { in: ids("releases") } },
-      select: { externalId: true },
-    }),
-    prisma.deploymentSnapshot.findMany({
-      where: { connectionId: input.connectionId, externalId: { in: ids("deployments") } },
-      select: { externalId: true },
-    }),
-  ]);
+  const [knownPullRequests, knownReleases, knownDeployments, knownTimeEntries] =
+    await Promise.all([
+      prisma.pullRequestSnapshot.findMany({
+        where: { connectionId: input.connectionId, externalId: { in: ids("pullRequests") } },
+        select: { externalId: true },
+      }),
+      prisma.releaseSnapshot.findMany({
+        where: { connectionId: input.connectionId, externalId: { in: ids("releases") } },
+        select: { externalId: true },
+      }),
+      prisma.deploymentSnapshot.findMany({
+        where: { connectionId: input.connectionId, externalId: { in: ids("deployments") } },
+        select: { externalId: true },
+      }),
+      prisma.timeEntrySnapshot.findMany({
+        where: { connectionId: input.connectionId, externalId: { in: ids("timeEntries") } },
+        select: { externalId: true },
+      }),
+    ]);
   const known = new Set(
-    [...knownPullRequests, ...knownReleases, ...knownDeployments].map((row) => row.externalId),
+    [...knownPullRequests, ...knownReleases, ...knownDeployments, ...knownTimeEntries].map(
+      (row) => row.externalId,
+    ),
   );
   let created = 0;
   let saved = 0;
@@ -1158,6 +1303,22 @@ export async function saveDelivery(input: {
         update: { ...data, fetchedAt: input.fetchedAt },
       });
     }
+
+    for (const entry of result.timeEntries) {
+      tally(entry.externalId);
+      const { externalId, ...data } = entry;
+      await prisma.timeEntrySnapshot.upsert({
+        where: { connectionId_externalId: { connectionId: input.connectionId, externalId } },
+        create: {
+          connectionId: input.connectionId,
+          externalId,
+          provider: input.provider,
+          ...data,
+          fetchedAt: input.fetchedAt,
+        },
+        update: { provider: input.provider, ...data, fetchedAt: input.fetchedAt },
+      });
+    }
   }
 
   return { created, updated: saved - created };
@@ -1179,11 +1340,12 @@ export async function pruneDeliveryHistory(input: {
 }): Promise<number> {
   const prisma = getPrisma();
   const connection = { workspaceId: input.workspaceId };
-  const [pullRequests, releases, deployments] = await Promise.all([
+  const [pullRequests, releases, deployments, timeEntries] = await Promise.all([
     prisma.pullRequestSnapshot.deleteMany({ where: { connection, providerUpdatedAt: { lt: input.olderThan } } }),
     prisma.releaseSnapshot.deleteMany({ where: { connection, releasedAt: { lt: input.olderThan } } }),
     prisma.deploymentSnapshot.deleteMany({ where: { connection, deployedAt: { lt: input.olderThan } } }),
+    prisma.timeEntrySnapshot.deleteMany({ where: { connection, spentAt: { lt: input.olderThan } } }),
   ]);
 
-  return pullRequests.count + releases.count + deployments.count;
+  return pullRequests.count + releases.count + deployments.count + timeEntries.count;
 }

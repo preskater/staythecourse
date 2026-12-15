@@ -105,6 +105,7 @@ describe("moduleNavLinks", () => {
     expect(moduleNavLinks(["budget", "family", "development"])).toEqual([
       { href: "/budget", label: "Budget" },
       { href: "/integrations", label: "Intégrations" },
+      { href: "/engineering", label: "Coûts d'ingénierie" },
     ]);
   });
 });

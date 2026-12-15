@@ -1557,6 +1557,137 @@ history, not a bypass. Policy and ceiling writes are audited as `agent.policy_wr
 and `agent.ceiling_write`.
 
 There is no per-model budget: the cost ledger has no model column.
+### GitHub Actions usage and cost (M14-04)
+
+Actions billing is **optional**: it needs an organisation and a billing/administration
+read permission broader than the integration's `repo:read`, `actions:read` and
+`deployments:read`. A 403/404 stores an `ActionsBillingSnapshot` with
+`state = NOT_AUTHORISED`, never a zero. A personal connection has no billing row.
+
+Provider totals (`totalMinutesUsed`, `includedMinutes`, `paidMinutesUsed`, the OS
+breakdown and any spending limit) are `OBSERVED` and cover the whole organisation.
+The optional enhanced usage report supplies per-repository minutes when available.
+When it is absent, per-repository usage is derived from jobs: each job is rounded up
+to the minute and multiplied by the OS factor (Linux 1, Windows 2, macOS 10).
+
+Per-repository costs use `CiMinuteRate` (per connection, OS and effective date), never
+hardcoded GitHub prices. Without a rate the usage is stored but no amount is invented.
+Derived entries are `DERIVED`, `DRAFT`, and keyed by a deterministic `importKey`, so a
+re-sync updates the amount instead of duplicating it; finalized entries are never
+overwritten. Only `REPOSITORY` project mappings apply to aggregate usage; unmapped
+usage stays unallocated and visible.
+
+Reconciliation compares the provider's paid minutes with the derived billable minutes
+for the same period. The total covers the whole organisation while jobs cover the
+tracked selection, so a positive gap is expected and reported (`reconciled`, `gap`,
+`not-authorised`, `no-derived`), never forced to zero. Jobs are read for at most five
+completed runs per repository per sync; runs outside that bound have unknown jobs,
+not jobless runs.
+
+### GitLab compute usage (M14-05)
+
+GitLab usage is read from two sources: jobs of the bounded pipeline selection for the
+tracked projects (duration, runner description, shared/self-hosted flag), and the
+optional namespace usage quota. The quota request requires the connection owner (a
+group path); a 403/404 stores an explicit `NOT_AUTHORISED` `CiUsageSnapshot`, never a
+zero. A self-hosted instance without the endpoint simply reports not authorised.
+
+`CiMinuteRate` is now a generic runner-class rate: `runnerClass` is an OS code on
+GitHub or a configured runner description on GitLab, `kind` is `SHARED` or
+`SELF_HOSTED`, and `factor` applies the minute multiplier. The M14-05 migration renames
+the old `os` column and marks existing rows `SHARED` with factor 1, so GitHub Windows
+and macOS factors must be configured explicitly.
+
+Cost actuality follows the runner kind: a shared-runner rate produces `DERIVED`
+entries; a self-hosted rate produces `ESTIMATED` entries, because no invoice exists.
+Without a matching rate the usage is stored but no amount is invented. Only
+`REPOSITORY` mappings attribute aggregate compute usage; unmapped usage stays
+unallocated. Jobs are read for at most five completed pipelines per project, so older
+pipelines are unknown, never jobless.
+
+Reconciliation compares the provider's reported namespace/plan minutes with the
+derived billable minutes; the provider total covers the whole plan while jobs cover
+the tracked selection, so a positive gap is expected and shown.
+
+### Time entries (M14-06)
+
+`TimeEntry` is the canonical, provider-neutral time record: connection, provider,
+source id, repository, optional merge-request number, provider person id, optional
+workspace member id, optional project id, spent date and `durationMinutes`. Durations
+are whole minutes, rounded up from the source seconds; zero-second timelogs are
+skipped. GitLab timelogs are mapped from the raw `TimeEntrySnapshot` rows stored by
+M14-03, never re-fetched.
+
+A person is linked only through an explicit `TimePersonMapping`; without it
+`personUserId` stays NULL. A project is resolved through a `REPOSITORY` mapping only:
+a timelog carries no branch, label or milestone. Unmapped time stays unallocated and
+visible. Re-ingestion upserts by `(connection, external id)`, so a re-sync creates no
+duplicate and a later mapping change refreshes the row.
+
+Person-level reads require the owner-only `read-internal-rates` permission; the module
+enforces nothing itself, like every repository, and the calling page/action must check
+it. Map writes and deletes are audited (`time_person.mapping_write` and
+`time_person.mapping_delete`). Toggl, Clockify and Harvest are not implemented; they
+will call the same `TimeEntryInput` contract.
+
+### Engineering cost dashboard (M14-07)
+
+`/engineering` (module `development`, second navigation entry) shows one calendar
+month, per currency, never converted. Every figure carries a state and the page
+repeats the formulas.
+
+Ledger classification counts each entry once, in this priority order: CI/CD
+(`importKey` starts `ci-usage:` or tag `ci`), AI (`sourceProvider` is a known AI
+provider or tag `ai`), cloud (tag `cloud`), SaaS (tag `saas`), then unclassified. The
+category totals reconcile with the ledger total per currency; a truncated read makes
+the reconciliation partial.
+
+- **Labour**: minutes of `TimeEntry` × the monthly `InternalCostRate` ÷ 60. Without a
+  rate for the month, the minutes stay visible and the amount is unknown. The query is
+  never made without `read-internal-rates`; the page then shows “masqué”.
+- **AI / CI/CD / cloud / SaaS / unclassified**: sums of the classified ledger entries.
+- **Failed/rerun waste**: union of failed/cancelled jobs and jobs with `runAttempt > 1`;
+  billable minutes × configured runner factor × rate. No rate leaves the job counted
+  but its amount unknown.
+- **Rework**: distinct `(kind, url)` REVERT/DEFECT/ROLLBACK signals in the month, plus
+  the cost of each linked run once. The `agents` module must be active.
+- **Cost per accepted task**: linked costs of accepted agent runs ÷ accepted-run count,
+  per currency.
+- **Cost per deployment**: CI/CD ledger cost of the month ÷ deployments in the month,
+  per currency.
+
+No per-developer ranking or productivity scoring exists. The month selector defaults
+to the current UTC month; entries count by `periodStart`, like the AI cost overview.
+
+### GitLab delivery, CI and time (M14-03)
+
+GitLab reads are authorised per connection with the owner and recorded in
+`src/modules/integrations/gitlab.ts`. The token needs `read_api`; self-hosted instance
+URLs are respected; reads cover only the projects returned by the same run's
+`listProjects`, bounded like GitHub. Now enabled: open issues, every milestone,
+merge requests updated in the 90-day delivery window, pipelines and deployments.
+Never read: descriptions, discussions, notes, commit messages, diffs, pipeline logs
+or artifacts.
+
+Merge requests map to the existing `PullRequestSnapshot` and children; pipelines to
+`CiRunSnapshot`; deployments to `DeploymentSnapshot`. Commits keep only SHA and date
+(GitLab exposes a name and an email, not a login, so `authorLogin` stays `null`).
+Approvals map to `PullRequestReview` rows with `state = APPROVED`; GitLab has no
+`CHANGES_REQUESTED` verdict, so review cycles mean approval cycles. Closing-issue
+references are metadata only.
+
+Line and file counts require the diff endpoint, which is out of scope: `additions`,
+`deletions` and `changedFiles` are **nullable** and stay `null` for GitLab, never `0`.
+`changedFiles` uses `changes_count` when present (a `1000+` value is kept as 1000, a
+lower bound). No `PullRequestFile` rows are created.
+
+Timelogs map to raw `TimeEntrySnapshot` rows (M14-03), keyed by the provider timelog
+id so a re-sync updates instead of duplicating. The free-text summary is never stored;
+the provider user id, minutes and spent date are kept for M14-06's canonical model.
+`pruneDeliveryHistory` deletes them by `spentAt` with the same 395-day cutoff.
+
+A refused repository is recorded as unavailable and makes the run partial; a quota or
+a revoked token stops the run.
 
 ## Architecture invariants (UX-04)
 

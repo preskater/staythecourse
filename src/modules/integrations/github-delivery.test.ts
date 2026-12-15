@@ -161,6 +161,7 @@ describe("listGitHubDelivery", () => {
       pullRequests: [],
       releases: [],
       deployments: [],
+      timeEntries: [],
       windowTruncated: false,
     });
   });

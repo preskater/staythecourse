@@ -488,6 +488,9 @@ model Workspace {
   providerInvoices        ProviderInvoice[]
   copilotSeatSnapshots    CopilotSeatSnapshot[]
   copilotUsageDays        CopilotUsageDay[]
+  ciMinuteRates           CiMinuteRate[]
+  timeEntries             TimeEntry[]
+  timePersonMappings      TimePersonMapping[]
 }
 
 /// Activation of one catalog module (`src/modules/catalog`) in one workspace. The key is
@@ -581,6 +584,7 @@ model User {
   auditEvents          AuditEvent[]
   memberships          WorkspaceMember[]
   sessions             Session[]
+  timePersonMappings   TimePersonMapping[]
   sentInvitations      WorkspaceInvitation[]   @relation("InvitationInviter")
   acceptedInvitations  WorkspaceInvitation[]   @relation("InvitationAcceptor")
 }
@@ -1607,10 +1611,17 @@ model IntegrationConnection {
   milestones   MilestoneSnapshot[]
   cacheEntries ProviderCacheEntry[]
   ciRuns       CiRunSnapshot[]
+  ciJobs       CiJobSnapshot[]
+  actionsBilling ActionsBillingSnapshot[]
+  actionsUsage   ActionsUsageSnapshot[]
+  ciUsage        CiUsageSnapshot[]
+  ciMinuteRates  CiMinuteRate[]
+  timeEntries    TimeEntry[]
   syncRuns     SyncRun[]
   pullRequests PullRequestSnapshot[]
   releases     ReleaseSnapshot[]
   deployments  DeploymentSnapshot[]
+  timeEntrySnapshots TimeEntrySnapshot[]
 
   @@unique([workspaceId, provider, instanceUrl])
   @@index([workspaceId])
@@ -1770,6 +1781,10 @@ model CiRunSnapshot {
   /// "success", "failure", "cancelled"...; `null` while the run is not completed.
   conclusion   String?
   url          String
+  /// Which attempt of the run this is (M14-04); 1 for a first attempt.
+  runAttempt   Int                 @default(1)
+  /// Provider event that started the run (`push`, `pull_request`...); `null` unknown.
+  event        String?
   /// Instant the run started at the provider.
   startedAt    DateTime            @db.Timestamptz(3)
   /// Instant of the provider's last update; the end of a completed run.
@@ -1779,9 +1794,171 @@ model CiRunSnapshot {
   updatedAt    DateTime            @updatedAt @db.Timestamptz(3)
 
   connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  jobs       CiJobSnapshot[]
 
   @@unique([connectionId, externalId])
   @@index([connectionId, repository])
+}
+
+/// One job of a CI run (M14-04). Duration and runner labels are raw provider data:
+/// billable minutes and derived costs are computed from them, never guessed here.
+model CiJobSnapshot {
+  id             String              @id @default(cuid())
+  connectionId   String
+  runId          String
+  provider       IntegrationProvider
+  /// Provider job identifier, kept so a re-run updates instead of duplicating.
+  externalId     String
+  runExternalId  String
+  repository     String
+  name           String
+  status         String
+  conclusion     String?
+  /// Runner labels as reported (`ubuntu-latest`, `self-hosted`...).
+  runnerLabels   String[]
+  /// OS code for GitHub, configured runner class for GitLab; `null` unknown.
+  runnerClass    String?
+  /// Shared or self-hosted; `null` when the provider did not say.
+  runnerKind     CiRunnerKind?
+  runAttempt     Int                 @default(1)
+  startedAt      DateTime?           @db.Timestamptz(3)
+  completedAt    DateTime?           @db.Timestamptz(3)
+  fetchedAt      DateTime            @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  run        CiRunSnapshot        @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([connectionId, repository, startedAt])
+}
+
+/// Billing state of one GitHub Actions period (M14-04). `NOT_AUTHORISED` is kept as a
+/// row so the dashboard can say "not authorised", never show a zero. Amounts and
+/// minutes are provider-reported, in USD.
+enum ActionsBillingState {
+  OK
+  NOT_AUTHORISED
+  ERROR
+}
+
+model ActionsBillingSnapshot {
+  id                   String              @id @default(cuid())
+  connectionId         String
+  provider             IntegrationProvider
+  /// First day of the period, inclusive.
+  periodStart          DateTime            @db.Date
+  /// First day of the next period, exclusive.
+  periodEnd            DateTime            @db.Date
+  state                ActionsBillingState
+  totalMinutesUsed     Decimal?            @db.Decimal(18, 2)
+  includedMinutes      Decimal?            @db.Decimal(18, 2)
+  paidMinutesUsed      Decimal?            @db.Decimal(18, 2)
+  /// Provider OS breakdown, `{ "UBUNTU": 120, ... }`; `null` when absent.
+  minutesBreakdown     Json?
+  /// Provider spending limit in minutes, when it reports one.
+  spendingLimitMinutes Decimal?            @db.Decimal(18, 2)
+  currency             String              @default("USD") @db.Char(3)
+  fetchedAt            DateTime            @db.Timestamptz(3)
+  createdAt            DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, periodStart, periodEnd])
+}
+
+/// Provider-reported per-repository Actions usage (M14-04), when the optional usage
+/// report is available. Nothing is stored for a provider that does not report it.
+model ActionsUsageSnapshot {
+  id           String              @id @default(cuid())
+  connectionId String
+  provider     IntegrationProvider
+  periodStart  DateTime            @db.Date
+  periodEnd    DateTime            @db.Date
+  repository   String
+  /// `UBUNTU`, `WINDOWS`, `MACOS` or `UNKNOWN`.
+  os           String
+  minutes      Decimal             @db.Decimal(18, 2)
+  /// Provider net amount when it reports one; `null` when only minutes are known.
+  netAmount    Decimal?            @db.Decimal(18, 2)
+  currency     String              @default("USD") @db.Char(3)
+  fetchedAt    DateTime            @db.Timestamptz(3)
+  createdAt    DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, periodStart, periodEnd, repository, os])
+}
+
+enum CiUsageState {
+  OK
+  NOT_AUTHORISED
+  ERROR
+}
+
+/// Provider-reported compute usage of one namespace/plan (M14-05), the counterpart of
+/// the GitHub-specific ActionsUsageSnapshot. It is never derived and never allocated
+/// across repositories: it is the provider's total for reconciliation.
+model CiUsageSnapshot {
+  id               String              @id @default(cuid())
+  connectionId     String
+  provider         IntegrationProvider
+  /// First day of the period, inclusive.
+  periodStart      DateTime            @db.Date
+  /// First day of the next period, exclusive.
+  periodEnd        DateTime            @db.Date
+  /// `NAMESPACE` today; a code, so a later scope needs no migration.
+  scope            String              @default("NAMESPACE")
+  state            CiUsageState        @default(OK)
+  /// `null` when the state is not OK: not authorised is never zero usage.
+  minutesUsed      Decimal?            @db.Decimal(18, 2)
+  purchasedMinutes Decimal?            @db.Decimal(18, 2)
+  currency         String              @default("USD") @db.Char(3)
+  fetchedAt        DateTime            @db.Timestamptz(3)
+  createdAt        DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, periodStart, periodEnd, scope])
+  @@index([connectionId, periodStart])
+}
+
+/// Shared or self-hosted runner (M14-05). It drives the cost actuality: a shared
+/// runner is DERIVED, a self-hosted runner is ESTIMATED.
+enum CiRunnerKind {
+  SHARED
+  SELF_HOSTED
+}
+
+/// Minute rate used to derive a CI cost from job durations (M14-04, generalised by
+/// M14-05). `runnerClass` is an OS code for GitHub or a configured runner description
+/// for GitLab; `factor` applies the provider's minute multiplier. No price is
+/// hardcoded: without a matching rate the cost stays unknown, never zero.
+model CiMinuteRate {
+  id              String              @id @default(cuid())
+  workspaceId     String
+  connectionId    String
+  provider        IntegrationProvider
+  /// OS code for GitHub, configured runner class for GitLab.
+  runnerClass     String
+  kind            CiRunnerKind        @default(SHARED)
+  amountPerMinute Decimal             @db.Decimal(18, 6)
+  /// Minute multiplier (Linux 1, Windows 2, macOS 10 on GitHub).
+  factor          Decimal             @default(1) @db.Decimal(6, 2)
+  currency        String              @default("USD") @db.Char(3)
+  effectiveFrom   DateTime            @db.Date
+  createdAt       DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime            @updatedAt @db.Timestamptz(3)
+
+  workspace  Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, runnerClass, kind, effectiveFrom])
+  @@index([connectionId, runnerClass, kind, effectiveFrom])
 }
 
 /// One synchronisation attempt, kept so freshness and failures stay observable.
@@ -1821,9 +1998,11 @@ model PullRequestSnapshot {
   isDraft           Boolean
   baseBranch        String
   headBranch        String
-  additions         Int
-  deletions         Int
-  changedFiles      Int
+  /// GitLab reports no line or file counts without reading diffs, which is out of
+  /// scope: `null` means unknown, never zero.
+  additions         Int?
+  deletions         Int?
+  changedFiles      Int?
   commitsCount      Int
   /// Conversation comments, counted only: their text is never read.
   commentsCount     Int
@@ -1957,6 +2136,87 @@ model DeploymentSnapshot {
 
   @@unique([connectionId, externalId])
   @@index([connectionId, repository, deployedAt])
+}
+
+/// One GitLab timelog read for delivery economics (M14-03). Raw provider data: M14-06
+/// maps it to the canonical time-entry model. Metadata only: no timelog summary or
+/// any other free text. Keyed by the provider's timelog id, so a re-sync updates
+/// instead of duplicating; retention follows `pruneDeliveryHistory`.
+model TimeEntrySnapshot {
+  id                 String              @id @default(cuid())
+  connectionId       String
+  provider           IntegrationProvider
+  /// Provider timelog identifier: the dedupe key.
+  externalId         String
+  repository         String
+  /// Merge request iid the timelog is attached to; `null` for another target.
+  mergeRequestNumber Int?
+  /// Provider user id, never a name or an email.
+  userExternalId     String
+  /// Calendar day the work was logged on.
+  spentAt            DateTime            @db.Date
+  seconds            Int
+  fetchedAt          DateTime            @db.Timestamptz(3)
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([connectionId, repository, spentAt])
+}
+
+/// Canonical time entry (M14-06), provider-neutral. GitLab timelogs are mapped from
+/// TimeEntrySnapshot; future adapters write the same shape. Durations are whole
+/// minutes (rounded up per source entry), never floating point. A timelog with no
+/// person mapping keeps `personUserId` NULL, visibly unknown; a repository with no
+/// project mapping keeps `projectId` NULL, visibly unallocated.
+model TimeEntry {
+  id                 String              @id @default(cuid())
+  workspaceId        String
+  connectionId       String
+  provider           IntegrationProvider
+  /// Source timelog identifier; unique per connection.
+  externalId         String
+  repository         String
+  mergeRequestNumber Int?
+  /// Provider user id, never a name or an email.
+  personExternalId   String
+  /// Workspace member id when an explicit mapping exists; `null` means unknown.
+  personUserId       String?
+  /// Project resolved through a REPOSITORY mapping; `null` means unallocated.
+  projectId          String?
+  /// Calendar day the work was logged on.
+  spentOn            DateTime            @db.Date
+  /// Whole minutes, rounded up from the source duration.
+  durationMinutes    Int
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
+
+  workspace  Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, externalId])
+  @@index([workspaceId, spentOn])
+  @@index([workspaceId, projectId])
+}
+
+/// Explicit mapping from a provider user id to a workspace member (M14-06). No
+/// matching is inferred from names or emails: without a row, time stays unknown.
+model TimePersonMapping {
+  id             String              @id @default(cuid())
+  workspaceId    String
+  provider       IntegrationProvider
+  externalUserId String
+  userId         String
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, provider, externalUserId])
+  @@index([workspaceId, userId])
 }
 
 model SyncRun {

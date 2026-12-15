@@ -99,9 +99,51 @@ export type ProviderCiRun = {
   /** `null` while the run is not completed. */
   conclusion: string | null;
   url: string;
+  /** Attempt number (M14-04); 1 for the first attempt. */
+  runAttempt: number;
+  /** Event that started the run (`push`, `pull_request`...); `null` unknown. */
+  event: string | null;
   startedAt: Date;
   /** The provider's last update; the end of a completed run. */
   updatedAt: Date;
+  /**
+   * Jobs read for this run (M14-04). `undefined` means "not read" and MUST stay
+   * distinct from an empty list: a run whose jobs were not fetched is unknown, not
+   * jobless.
+   */
+  jobs?: ProviderCiJob[];
+};
+
+export const CI_RUNNER_KINDS = ["SHARED", "SELF_HOSTED"] as const;
+export type CiRunnerKind = (typeof CI_RUNNER_KINDS)[number];
+
+/** One job of a CI run (M14-04/M14-05): duration and runner metadata only, never logs. */
+export type ProviderCiJob = {
+  externalId: string;
+  runExternalId: string;
+  repository: string;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  /** Runner labels as reported (`ubuntu-latest`, `self-hosted`...). */
+  runnerLabels: string[];
+  /** OS code for GitHub, configured runner description for GitLab; `null` unknown. */
+  runnerClass: string | null;
+  /** Shared or self-hosted; `null` when the provider did not say. */
+  runnerKind: CiRunnerKind | null;
+  runAttempt: number;
+  startedAt: Date | null;
+  completedAt: Date | null;
+};
+
+/** Provider-reported compute usage of one namespace or plan (M14-05). */
+export type ProviderCiQuota = {
+  periodStart: Date;
+  periodEnd: Date;
+  state: "OK" | "NOT_AUTHORISED" | "ERROR";
+  minutesUsed: number | null;
+  purchasedMinutes: number | null;
+  currency: string;
 };
 
 /** A pull request and its delivery metadata (M14-02). Never text beyond the title. */
@@ -116,9 +158,10 @@ export type ProviderPullRequest = {
   isDraft: boolean;
   baseBranch: string;
   headBranch: string;
-  additions: number;
-  deletions: number;
-  changedFiles: number;
+  /** `null` when the provider exposes no line/file counts without reading diffs. */
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
   commitsCount: number;
   commentsCount: number;
   reviewsCount: number;
@@ -146,6 +189,32 @@ export type ProviderRelease = {
   publishedAt: Date | null;
 };
 
+/** Org-level Actions billing for one period (M14-04); provider-reported only. */
+export type ProviderActionsBilling = {
+  /** First day of the period, inclusive. */
+  periodStart: Date;
+  /** First day of the next period, exclusive. */
+  periodEnd: Date;
+  state: "OK" | "NOT_AUTHORISED" | "ERROR";
+  totalMinutesUsed: number | null;
+  includedMinutes: number | null;
+  paidMinutesUsed: number | null;
+  /** Provider OS breakdown, `{ "UBUNTU": 120, ... }`; `null` when absent. */
+  minutesBreakdown: Record<string, number> | null;
+  spendingLimitMinutes: number | null;
+  currency: string;
+};
+
+/** Provider-reported per-repository usage when the optional usage report exists. */
+export type ProviderActionsUsage = {
+  repository: string;
+  /** `UBUNTU`, `WINDOWS`, `MACOS` or `UNKNOWN`. */
+  os: string;
+  minutes: number;
+  netAmount: number | null;
+  currency: string;
+};
+
 export type ProviderDeployment = {
   externalId: string;
   repository: string;
@@ -154,6 +223,21 @@ export type ProviderDeployment = {
   state: string | null;
   deployedAt: Date;
   statusUpdatedAt: Date | null;
+};
+
+/**
+ * One raw timelog (M14-03). Metadata only: the provider's summary text is never read
+ * into this shape. M14-06 maps it to the canonical time-entry model.
+ */
+export type ProviderTimeEntry = {
+  /** Provider timelog id: the dedupe key. */
+  externalId: string;
+  repository: string;
+  mergeRequestNumber: number | null;
+  /** Provider user id, never a name or an email. */
+  userExternalId: string;
+  spentAt: Date;
+  seconds: number;
 };
 
 export type SyncOutcome = {

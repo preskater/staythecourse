@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeliveryRepositoryResult } from "./adapter";
-import type { ProviderPullRequest } from "./domain";
+import type { ProviderPullRequest, ProviderTimeEntry } from "./domain";
 
 type Row = Record<string, unknown>;
 const tables: Record<string, Row[]> = {};
@@ -50,6 +50,7 @@ const prisma: Record<string, unknown> = {
   pullRequestIssueLink: table("pullRequestIssueLink"),
   releaseSnapshot: table("releaseSnapshot"),
   deploymentSnapshot: table("deploymentSnapshot"),
+  timeEntrySnapshot: table("timeEntrySnapshot"),
 };
 prisma.$transaction = vi.fn(async (callback: (tx: unknown) => unknown) => callback(prisma));
 
@@ -104,6 +105,7 @@ function results(pullRequest = pr()): DeliveryRepositoryResult[] {
       read: true,
       windowTruncated: false,
       pullRequests: [pullRequest],
+      timeEntries: [],
       releases: [
         { externalId: "REL_1", repository: "acme/api", tagName: "v1.2.0", name: "1.2.0", url: "https://github.example/r", isPrerelease: false, isDraft: false, releasedAt: FETCHED_AT, publishedAt: FETCHED_AT },
       ],
@@ -158,6 +160,54 @@ describe("saveDelivery", () => {
     await save();
     expect(await save([{ repository: "acme/api", read: false, errorCode: "NOT_FOUND" }])).toEqual({ created: 0, updated: 0 });
     expect(tables.pullRequestSnapshot).toHaveLength(1);
+  });
+});
+
+describe("timelogs (M14-03)", () => {
+  const entry: ProviderTimeEntry = {
+    externalId: "TE_1",
+    repository: "acme/api",
+    mergeRequestNumber: 12,
+    userExternalId: "7",
+    spentAt: new Date("2026-06-19T00:00:00Z"),
+    seconds: 3600,
+  };
+
+  function withTime(timeEntries: ProviderTimeEntry[]): DeliveryRepositoryResult[] {
+    const [first, second] = results();
+    return [{ ...(first as Extract<DeliveryRepositoryResult, { read: true }>), timeEntries }, second];
+  }
+
+  const saveTime = (timeEntries: ProviderTimeEntry[] = [entry]) =>
+    saveDelivery({
+      connectionId: "connection-1",
+      provider: "GITHUB",
+      results: withTime(timeEntries),
+      fetchedAt: FETCHED_AT,
+    });
+
+  it("stores a timelog once and counts it", async () => {
+    expect(await saveTime()).toEqual({ created: 4, updated: 0 });
+    expect(await saveTime()).toEqual({ created: 0, updated: 4 });
+    expect(tables.timeEntrySnapshot).toHaveLength(1);
+    expect(tables.timeEntrySnapshot[0]).toMatchObject({
+      externalId: "TE_1",
+      mergeRequestNumber: 12,
+      userExternalId: "7",
+      seconds: 3600,
+    });
+  });
+
+  it("prunes timelogs by their spent date", async () => {
+    await saveTime();
+
+    const deleted = await pruneDeliveryHistory({
+      workspaceId: "ws-1",
+      olderThan: new Date("2026-07-01T00:00:00Z"),
+    });
+
+    expect(deleted).toBe(4);
+    expect(tables.timeEntrySnapshot).toEqual([]);
   });
 });
 
