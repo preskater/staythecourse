@@ -4,13 +4,16 @@ const workspaceFindFirst = vi.fn();
 const workspaceUpdate = vi.fn();
 const memberFindUnique = vi.fn();
 const integrationFindMany = vi.fn();
+const integrationFindFirst = vi.fn();
 const integrationUpdateMany = vi.fn();
 const aiFindMany = vi.fn();
+const aiFindFirst = vi.fn();
 const aiUpdateMany = vi.fn();
 const contentCount = vi.fn();
 const contentAggregate = vi.fn();
 const contentDeleteMany = vi.fn();
 const contentUpsert = vi.fn();
+const queryRaw = vi.fn();
 const transaction = vi.fn();
 
 const prisma = {
@@ -18,15 +21,21 @@ const prisma = {
   workspaceMember: { findUnique: memberFindUnique },
   integrationConnection: {
     findMany: integrationFindMany,
+    findFirst: integrationFindFirst,
     updateMany: integrationUpdateMany,
   },
-  aiProviderConnection: { findMany: aiFindMany, updateMany: aiUpdateMany },
+  aiProviderConnection: {
+    findMany: aiFindMany,
+    findFirst: aiFindFirst,
+    updateMany: aiUpdateMany,
+  },
   agentRunContent: {
     count: contentCount,
     aggregate: contentAggregate,
     deleteMany: contentDeleteMany,
     upsert: contentUpsert,
   },
+  $queryRaw: queryRaw,
   $transaction: transaction,
 };
 
@@ -34,7 +43,9 @@ vi.mock("@/lib/db", () => ({ getPrisma: () => prisma }));
 
 const {
   deleteWorkspaceCapturedContent,
+  isConnectionContentConsentGranted,
   isWorkspaceContentConsentGranted,
+  lockWorkspaceContentConsent,
   pruneAgentRunContent,
   readConsentState,
   saveAgentRunContent,
@@ -119,6 +130,61 @@ describe("isWorkspaceContentConsentGranted", () => {
   });
 });
 
+describe("isConnectionContentConsentGranted", () => {
+  it("reads the workspace-scoped connection flag for each connection kind", async () => {
+    integrationFindFirst.mockResolvedValue({ contentCaptureConsent: true });
+    expect(
+      await isConnectionContentConsentGranted(prisma as never, {
+        workspaceId: "ws-1",
+        kind: "INTEGRATION",
+        connectionId: "int-1",
+      }),
+    ).toBe(true);
+    expect(integrationFindFirst).toHaveBeenCalledWith({
+      where: { id: "int-1", workspaceId: "ws-1" },
+      select: { contentCaptureConsent: true },
+    });
+
+    aiFindFirst.mockResolvedValue({ contentCaptureConsent: false });
+    expect(
+      await isConnectionContentConsentGranted(prisma as never, {
+        workspaceId: "ws-1",
+        kind: "AI_CONNECTION",
+        connectionId: "ai-1",
+      }),
+    ).toBe(false);
+    expect(aiFindFirst).toHaveBeenCalledWith({
+      where: { id: "ai-1", workspaceId: "ws-1" },
+      select: { contentCaptureConsent: true },
+    });
+  });
+
+  it("reads a missing or foreign connection as no consent", async () => {
+    integrationFindFirst.mockResolvedValue(null);
+    expect(
+      await isConnectionContentConsentGranted(prisma as never, {
+        workspaceId: "ws-1",
+        kind: "INTEGRATION",
+        connectionId: "foreign",
+      }),
+    ).toBe(false);
+    expect(
+      await isConnectionContentConsentGranted(prisma as never, {
+        workspaceId: "ws-1",
+        kind: "BANK" as never,
+        connectionId: "x",
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("lockWorkspaceContentConsent", () => {
+  it("issues a parameterised workspace row lock", async () => {
+    await lockWorkspaceContentConsent(prisma as never, "ws-1");
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("saveAgentRunContent", () => {
   it("writes provided fields only, leaving an omitted field untouched on update", async () => {
     await saveAgentRunContent(prisma as never, {
@@ -165,6 +231,19 @@ describe("setWorkspaceContentConsent", () => {
     expect(contentDeleteMany).toHaveBeenCalledWith({ where: { workspaceId: "ws-1" } });
   });
 
+  it("locks the workspace row before toggling or deleting content", async () => {
+    memberFindUnique.mockResolvedValue({ role: "OWNER" });
+    contentDeleteMany.mockResolvedValue({ count: 0 });
+    queryRaw.mockClear();
+
+    await setWorkspaceContentConsent({ workspaceId: "ws-1", actorId: "owner-1", enabled: false });
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(workspaceUpdate.mock.invocationCallOrder[0]).toBeGreaterThan(
+      queryRaw.mock.invocationCallOrder[0],
+    );
+  });
+
   it("refuses non-owners without writing", async () => {
     memberFindUnique.mockResolvedValue({ role: "ADMIN" });
 
@@ -173,6 +252,7 @@ describe("setWorkspaceContentConsent", () => {
     ).toEqual({ status: "forbidden" });
     expect(workspaceUpdate).not.toHaveBeenCalled();
     expect(contentDeleteMany).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
   });
 
   it("rejects a non-boolean flag before any query", async () => {
@@ -205,6 +285,7 @@ describe("setConnectionContentConsent", () => {
       where: { id: "int-1", workspaceId: "ws-1" },
       data: { contentCaptureConsent: true },
     });
+    expect(queryRaw).toHaveBeenCalledTimes(1);
   });
 
   it("updates an AI connection and reports a foreign id as not found", async () => {

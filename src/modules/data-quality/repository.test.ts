@@ -3,17 +3,31 @@ import type { SessionUser } from "@/lib/auth/guard";
 
 const transactionFindMany = vi.fn();
 const bankFindMany = vi.fn();
+const aiConnectionFindMany = vi.fn();
+const auditFindMany = vi.fn();
 const getPrismaMock = vi.fn();
 
 vi.mock("@/lib/db", () => ({
   getPrisma: () => getPrismaMock(),
+}));
+vi.mock("@/modules/ai-costs/invoice.repository", () => ({
+  readReconciliationMonth: vi.fn(async () => ({ estimated: [], reported: [], invoices: [] })),
+}));
+vi.mock("@/modules/ai-costs/repository", () => ({
+  listInboxEntries: vi.fn(async () => ({ entries: [], truncated: false })),
 }));
 
 const { readDataQualityReport } = await import("./repository");
 
 const NOW = new Date("2026-12-15T12:00:00.000Z");
 
-function session(overrides: { permissionOverrides?: { permission: string; effect: string }[]; modules?: string[] } = {}): SessionUser {
+function session(
+  overrides: {
+    permissionOverrides?: { permission: string; effect: string }[];
+    modules?: string[];
+    kind?: "PERSONAL" | "COMPANY";
+  } = {},
+): SessionUser {
   return {
     id: "user-1",
     email: "member@example.test",
@@ -22,7 +36,7 @@ function session(overrides: { permissionOverrides?: { permission: string; effect
     workspace: {
       id: "ws-1",
       name: "Personnel",
-      kind: "PERSONAL",
+      kind: overrides.kind ?? "PERSONAL",
       role: "MEMBER",
       permissionOverrides: overrides.permissionOverrides ?? [],
       modules: (overrides.modules ?? ["budget"]) as never,
@@ -35,9 +49,13 @@ beforeEach(() => {
   getPrismaMock.mockReset().mockReturnValue({
     transaction: { findMany: transactionFindMany },
     bankConnection: { findMany: bankFindMany },
+    aiProviderConnection: { findMany: aiConnectionFindMany },
+    auditEvent: { findMany: auditFindMany },
   });
   transactionFindMany.mockReset().mockResolvedValue([]);
   bankFindMany.mockReset().mockResolvedValue([]);
+  aiConnectionFindMany.mockReset().mockResolvedValue([]);
+  auditFindMany.mockReset().mockResolvedValue([]);
 });
 
 describe("readDataQualityReport", () => {
@@ -130,6 +148,7 @@ describe("readDataQualityReport", () => {
       session({
         permissionOverrides: [{ permission: "read-developer", effect: "DENY" }],
         modules: ["budget"],
+        kind: "COMPANY",
       }),
       NOW,
     );
@@ -141,5 +160,62 @@ describe("readDataQualityReport", () => {
       report.sections.find((section) => section.category === "stale_sources")?.state,
     ).toBe("ok");
     consoleError.mockRestore();
+  });
+
+  it("does not read bank connections in a personal workspace without personal-scope access", async () => {
+    const report = await readDataQualityReport(session({ modules: ["budget"] }), NOW);
+
+    expect(bankFindMany).not.toHaveBeenCalled();
+    expect(report.sections.find((section) => section.category === "stale_sources")).toMatchObject({
+      state: "forbidden",
+      findings: [],
+    });
+    expect(
+      report.sections.find((section) => section.category === "incomplete_periods"),
+    ).toMatchObject({ state: "forbidden", findings: [] });
+  });
+
+  it("reads bank connections when an owner override grants personal-scope access", async () => {
+    const report = await readDataQualityReport(
+      session({
+        modules: ["budget"],
+        permissionOverrides: [
+          { permission: "access-personal-scope", effect: "ALLOW" },
+          { permission: "read-developer", effect: "DENY" },
+        ],
+      }),
+      NOW,
+    );
+
+    expect(bankFindMany).toHaveBeenCalled();
+    expect(report.sections.find((section) => section.category === "stale_sources")?.state).toBe("ok");
+  });
+
+  it("reports failed AI provider imports from their audit outcome", async () => {
+    auditFindMany.mockResolvedValue([
+      {
+        id: "audit-1",
+        entityId: "ai-1",
+        outcome: "FAILED",
+        metadata: { provider: "OPENAI", kind: "ai_costs", error: "UNAUTHORIZED" },
+      },
+    ]);
+
+    const report = await readDataQualityReport(
+      session({ modules: ["ai-costs"], kind: "COMPANY" }),
+      NOW,
+    );
+
+    const query = auditFindMany.mock.calls[0][0];
+    expect(query.select).toMatchObject({ outcome: true });
+    const incomplete = report.sections.find((section) => section.category === "incomplete_periods")!;
+    expect(incomplete.state).toBe("ok");
+    expect(incomplete.findings).toEqual([
+      expect.objectContaining({
+        id: "incomplete:ai:audit-1",
+        severity: "error",
+        detail: expect.stringContaining("UNAUTHORIZED"),
+      }),
+    ]);
   });
 });

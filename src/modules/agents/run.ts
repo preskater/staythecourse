@@ -1,8 +1,10 @@
 import { looksLikeSecret } from "@/modules/ai-costs/source";
 import {
+  CONNECTION_CONSENT_KINDS,
   InvalidCapturedContentError,
   validateCapturedContent,
   type CapturedContent,
+  type ConnectionConsentKind,
 } from "@/modules/privacy/domain";
 import { validateOutcome, validateTaskType, type AgentRunOutcome, type AgentTaskType } from "./taxonomy";
 
@@ -11,7 +13,8 @@ import { validateOutcome, validateTaskType, type AgentRunOutcome, type AgentTask
  *
  * Metadata only by default. `prompt` and `completion` are recognised by the contract
  * but the repository refuses them unless the workspace content consent is active;
- * any other field is refused as unknown.
+ * naming `sourceConnectionKind`/`sourceConnectionId` also requires that connection's
+ * consent. Any other field is refused as unknown.
  *
  * Unknown is not zero: an absent or `null` field stays unknown. On re-ingestion it
  * leaves the stored value untouched, so a later, thinner report never erases data.
@@ -62,6 +65,8 @@ const ALLOWED_KEYS = new Set<string>([
   "signals",
   "prompt",
   "completion",
+  "sourceConnectionKind",
+  "sourceConnectionId",
   ...RUN_TRACKED_FIELDS,
 ]);
 
@@ -101,6 +106,12 @@ export type AgentRunWrite = {
   readonly costEntryIds: readonly string[];
   /** Present only when the payload carried prompt/completion content. */
   readonly content?: CapturedContent;
+  /**
+   * Optional source connection of the payload. When content is supplied with one, the
+   * connection must belong to the workspace and have its own content consent enabled
+   * (in addition to the workspace consent).
+   */
+  readonly sourceConnection?: { kind: ConnectionConsentKind; id: string };
 };
 
 function absent(value: unknown): boolean {
@@ -228,6 +239,11 @@ export function validateAgentRun(input: AgentRunInput): AgentRunWrite {
     throw error;
   }
 
+  const sourceConnection = parseSourceConnection(
+    input.sourceConnectionKind,
+    input.sourceConnectionId,
+  );
+
   return {
     externalRef: reference(input.externalRef, "externalRef"),
     agentVersionId: reference(input.agentVersionId, "agentVersionId"),
@@ -255,6 +271,38 @@ export function validateAgentRun(input: AgentRunInput): AgentRunWrite {
       reference(value, `costEntryIds[${index}]`),
     ),
     content,
+    sourceConnection,
+  };
+}
+
+function parseSourceConnection(
+  kindValue: unknown,
+  idValue: unknown,
+): AgentRunWrite["sourceConnection"] {
+  const kindAbsent = absent(kindValue);
+  const idAbsent = absent(idValue);
+  if (kindAbsent && idAbsent) return undefined;
+
+  if (kindAbsent !== idAbsent) {
+    throw new InvalidAgentRunError(
+      kindAbsent ? "sourceConnectionKind" : "sourceConnectionId",
+      "sourceConnectionKind and sourceConnectionId must be provided together",
+    );
+  }
+
+  if (
+    typeof kindValue !== "string" ||
+    !(CONNECTION_CONSENT_KINDS as readonly string[]).includes(kindValue)
+  ) {
+    throw new InvalidAgentRunError(
+      "sourceConnectionKind",
+      `expected one of ${CONNECTION_CONSENT_KINDS.join(", ")}`,
+    );
+  }
+
+  return {
+    kind: kindValue as ConnectionConsentKind,
+    id: reference(idValue, "sourceConnectionId"),
   };
 }
 

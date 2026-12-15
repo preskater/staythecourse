@@ -46,6 +46,12 @@ const EXPORT_ACTIONS: Record<ExportEntity, AuditAction> = {
   budgets: "export.budgets",
   goals: "export.goals",
   alerts: "export.alerts",
+  costs: "export.costs",
+  allocations: "export.allocations",
+  projects: "export.projects",
+  revenue: "export.revenue",
+  agents: "export.agents",
+  recommendations: "export.recommendations",
 };
 
 /** Read permission each entity requires in addition to `export` (M18-01). */
@@ -55,6 +61,12 @@ const EXPORT_READ_PERMISSIONS: Record<ExportEntity, Permission> = {
   budgets: "read-financial",
   goals: "read-financial",
   alerts: "read",
+  costs: "read-developer",
+  allocations: "read-developer",
+  projects: "read-financial",
+  revenue: "read-financial",
+  agents: "read-developer",
+  recommendations: "read-financial",
 };
 
 /** 400 for a filter the caller can fix, instead of a silently different file. */

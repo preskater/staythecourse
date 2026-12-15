@@ -111,6 +111,21 @@ Working today:
   writes to the ledger automatically. Missing data is never treated as an anomaly: an
   account with no operation, a never-synced connection or a partially-read month keeps
   the rule quiet.
+- Normalized exports (M18-05): six additional CSV entities through the same
+  `/api/export/<entity>` and `/api/export?entity=` routes — `costs`, `allocations`,
+  `projects`, `revenue` (invoices and credit notes), `agents`, `recommendations` —
+  requiring `export` plus the entity's read permission and active module; and one
+  authenticated JSON archive `/api/export/archive` with normalized collections
+  (including revenue movements, agent versions and run metadata, never captured
+  prompts/completions or credentials), each bounded at 5,000 rows with `truncated`,
+  permission-filtered collections listed in `omitted`, audited as `export.archive` and
+  linked from the dashboard export menu. Formula-neutralised CSV conventions apply.
+- Connector deletion (M18-05): integrations, AI provider connections and bank
+  connections have a two-step preview page showing what is deleted vs kept, then an
+  explicit confirmed deletion requiring `manage-credentials`; credentials are destroyed
+  (AI through M11-05 revocation, bank revoked at finAPI first), ledger rows and imported
+  transactions stay, and each deletion is audited (`integration.delete`,
+  `ai_connection.delete`, `bank.delete`) with counts only.
 - CSV exports: transactions (a month by default, `?year=YYYY` for a year or `?all=1`
   for every month, plus account/category/type/text/reconciliation filters and a
   `pointe_le` column), budgets (month or a whole-month window), goals and alerts (status
@@ -157,17 +172,18 @@ Working today:
   goes through one server helper; nothing exposes an update or a delete, and the only
   pruning path is the documented 365-day operator job (`npm run db:cleanup`).
 - Telemetry privacy (`/privacy`): metadata-only by default; prompt/completion content
-  requires explicit workspace consent, stored in an isolated table never rendered, and
-  deleted immediately when the owner revokes consent or deletes it. Consent state is
-  visible per workspace and per connection, changes are audited (`content.consent_change`,
-  `content.delete`), and captured content is kept 30 days by default through the
+  requires explicit workspace consent (and, when the run names a source connection, that
+  connection's consent too), is stored in an isolated table never rendered, and is
+  deleted immediately when the owner revokes workspace consent or deletes it. Consent
+  state changes are serialized with ingestion and audited (`content.consent_change`,
+  `content.delete`); captured content is kept 30 days by default through the
   retention job (M18-06). The same page shows and (for the owner) edits every retention
   window (`RetentionPolicy`): raw telemetry (sync runs 90 days, delivery history 395 days,
   agent-run metadata 365 days), prompts 30 days, costs 3650 days, audit events 365 days
   (minimum 365), Copilot aggregates 365 days, and financial records (transactions,
   budgets) never purged unless the owner opts in and the cleanup runs with
-  `--include-financial`. Purges write one `retention.purge` audit entry per workspace
-  with per-class counts; a dry run deletes nothing and writes no audit entry.
+  `--include-financial`. Each workspace purge and its `retention.purge` audit entry
+  commit in one transaction; a dry run deletes nothing and writes no audit entry.
 - Data-quality center (`/data-quality`): read-only deterministic detectors for stale
   sources, missing cost dimensions and mapping gaps, transaction duplicate candidates
   (viewer-scoped, last 12 months), invoice variances (last 12 months) and incomplete
@@ -545,6 +561,7 @@ secret must never be added to that block.
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run test` | Unit tests (Vitest) |
 | `npm run test:watch` | Unit tests in watch mode |
+| `npm run test:db` | PostgreSQL-backed destructive-maintenance tests (`RUN_DATABASE_TESTS=1`; requires migrated database) |
 | `npm run db:generate` | Generate the Prisma client into `src/generated/prisma` (required before typecheck, tests or build) |
 | `npm run db:migrate` | Create and apply a migration (development) |
 | `npm run db:deploy` | Apply pending migrations (deployment) |
@@ -631,7 +648,10 @@ successful run of each connection, delivery history for 395 days, agent-run meta
 for 365 days, captured prompts/completions for 30 days, AI cost lines and cost entries
 for 3650 days, Copilot aggregates for 365 days, and audit events for 365 days
 (`AUDIT_RETENTION_DAYS`, never below 365). Financial records (transactions, budgets)
-are never purged by default. Windows can be overridden per workspace by the owner on
+are never purged by default; transactions linked to a property cashflow are kept, and
+purged bank imports leave a `BankIgnoredTransaction` tombstone so the next sync does not
+re-import them. A purged subscription cost entry keeps its `AiSubscriptionRenewal` marker
+(with a null link) so the renewal is not booked again. Windows can be overridden per workspace by the owner on
 `/privacy`. `npm run db:cleanup` applies every policy (workspace by workspace,
 idempotent, audited as `retention.purge`); nothing schedules it. Use
 `npm run db:cleanup -- --dry-run` to preview counts without deleting or auditing, and
@@ -642,9 +662,12 @@ issues leave the list, so they are not subject to this retention.
 ## Tests and CI
 
 `npm run test` runs the unit tests once (Vitest); `npm run test:watch` keeps them
-running. No test connects to a database or performs a real network call: business
+running. No unit test connects to a database or performs a real network call: business
 rules are called directly, provider adapters receive an injected fake `fetch`, and
-the action-level tests mock their modules. They cover what is expensive to get
+the action-level tests mock their modules. `npm run test:db` runs the guarded
+real-PostgreSQL suite after migrations (`RUN_DATABASE_TESTS=1`) to verify retention
+purges, tombstones, subscription renewal markers and connector deletion cascades. They
+cover what is expensive to get
 wrong: money and date handling, monthly totals (transfers counted by sign, refunds,
 currencies), CSV escaping and formula neutralisation, the export routes and the umbrella
 selector (filters and their boundaries, invalid windows, empty files, bounded reads,
@@ -656,8 +679,9 @@ milestones.
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request:
 install, generate the Prisma client, lint, type check, unit tests, apply the
-migrations on a fresh PostgreSQL service container, then build. The secrets it uses
-are fictitious values that only let the build run.
+migrations on a fresh PostgreSQL service container, run the destructive-maintenance
+database tests, seed, then build. The secrets it uses are fictitious values that only
+let the build run.
 
 ## Operations
 

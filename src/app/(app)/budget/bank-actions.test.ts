@@ -8,6 +8,9 @@ const searchBanksMock = vi.fn();
 const mapBankAccountMock = vi.fn();
 const unmapBankAccountMock = vi.fn();
 const synchroniseBankConnectionMock = vi.fn();
+const getBankDeletionImpactMock = vi.fn();
+const deleteBankConnectionRecordMock = vi.fn();
+const recordAuditEventSafelyMock = vi.fn();
 const redirectMock = vi.fn();
 const revalidatePathMock = vi.fn();
 
@@ -30,6 +33,14 @@ vi.mock("@/modules/bank/sync", () => ({
   synchroniseBankConnection: (...args: unknown[]) =>
     synchroniseBankConnectionMock(...args),
 }));
+vi.mock("@/modules/bank/repository", () => ({
+  getBankDeletionImpact: (...args: unknown[]) => getBankDeletionImpactMock(...args),
+  deleteBankConnectionRecord: (...args: unknown[]) =>
+    deleteBankConnectionRecordMock(...args),
+}));
+vi.mock("@/modules/audit/repository", () => ({
+  recordAuditEventSafely: (...args: unknown[]) => recordAuditEventSafelyMock(...args),
+}));
 
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
@@ -46,6 +57,7 @@ vi.mock("next/cache", () => ({
 }));
 
 const {
+  deleteBankConnectionAction,
   disconnectBankConnectionAction,
   mapBankAccountAction,
   reauthorizeBankConnectionAction,
@@ -98,6 +110,9 @@ beforeEach(() => {
   });
   redirectMock.mockReset();
   revalidatePathMock.mockReset();
+  getBankDeletionImpactMock.mockReset();
+  deleteBankConnectionRecordMock.mockReset().mockResolvedValue(true);
+  recordAuditEventSafelyMock.mockReset().mockResolvedValue(undefined);
 });
 
 describe("startBankConnectionAction", () => {
@@ -409,5 +424,112 @@ describe("bank action authorisation", () => {
       }),
     ).rejects.toThrow("not-found");
     expect(mapBankAccountMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("deleteBankConnectionAction (M18-05)", () => {
+  const connectedImpact = {
+    connection: {
+      id: "bank-1",
+      bankName: "Banque Fictive",
+      status: "CONNECTED" as const,
+      hasIdentity: true,
+      lastSyncedAt: new Date("2026-12-15T08:00:00Z"),
+    },
+    deleted: { connection: 1, accountLinks: 2, authorizationStates: 1, identity: 1 },
+    kept: { linkedAccounts: 2, importedTransactions: 5 },
+    willRevokeAtProvider: true,
+  };
+
+  it("refuses a member without manage-credentials or outside the personal scope", async () => {
+    requireModuleMock.mockResolvedValue({
+      ...user,
+      workspace: { ...user.workspace, kind: "FAMILY", role: "MEMBER" },
+    });
+
+    await expect(
+      deleteBankConnectionAction(form({ connectionId: "bank-1", confirm: "yes" })),
+    ).rejects.toThrow("not-found");
+    expect(getBankDeletionImpactMock).not.toHaveBeenCalled();
+    expect(deleteBankConnectionRecordMock).not.toHaveBeenCalled();
+  });
+
+  it("requires confirmation and redirects to the preview page", async () => {
+    await expect(
+      deleteBankConnectionAction(form({ connectionId: "bank-1" })),
+    ).rejects.toThrow("redirect:/budget/bank/bank-1/delete?status=unconfirmed");
+    expect(getBankDeletionImpactMock).not.toHaveBeenCalled();
+    expect(disconnectBankConnectionMock).not.toHaveBeenCalled();
+    expect(deleteBankConnectionRecordMock).not.toHaveBeenCalled();
+  });
+
+  it("reports a foreign connection without revoking or deleting", async () => {
+    getBankDeletionImpactMock.mockResolvedValue(null);
+
+    await expect(
+      deleteBankConnectionAction(form({ connectionId: "foreign", confirm: "yes" })),
+    ).rejects.toThrow("redirect:/budget/bank?bank=not_found");
+    expect(disconnectBankConnectionMock).not.toHaveBeenCalled();
+    expect(deleteBankConnectionRecordMock).not.toHaveBeenCalled();
+  });
+
+  it("revokes at finAPI, deletes the row and audits counts only", async () => {
+    getBankDeletionImpactMock.mockResolvedValue(connectedImpact);
+    disconnectBankConnectionMock.mockResolvedValue({ status: "ok" });
+
+    await expect(
+      deleteBankConnectionAction(form({ connectionId: "bank-1", confirm: "yes" })),
+    ).rejects.toThrow("redirect:/budget/bank?bank=deleted");
+
+    expect(disconnectBankConnectionMock).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      userId: "user-1",
+      connectionId: "bank-1",
+    });
+    expect(deleteBankConnectionRecordMock).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      connectionId: "bank-1",
+    });
+    const [audit] = recordAuditEventSafelyMock.mock.calls[0] as [Record<string, unknown>];
+    expect(audit).toMatchObject({
+      action: "bank.delete",
+      entityType: "BANK_CONNECTION",
+      entityId: "bank-1",
+      metadata: {
+        bank_status: "CONNECTED",
+        account_links: 2,
+        authorization_states: 1,
+        imported_transactions: 5,
+        revoked: true,
+      },
+    });
+    expect(JSON.stringify(audit)).not.toMatch(/iban|token|identity/i);
+  });
+
+  it("stops before deletion when revocation fails", async () => {
+    getBankDeletionImpactMock.mockResolvedValue(connectedImpact);
+    disconnectBankConnectionMock.mockResolvedValue({ status: "error", message: "failed" });
+
+    await expect(
+      deleteBankConnectionAction(form({ connectionId: "bank-1", confirm: "yes" })),
+    ).rejects.toThrow("redirect:/budget/bank/bank-1/delete?status=revoke_failed");
+    expect(deleteBankConnectionRecordMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("skips provider revocation for an already disconnected connection", async () => {
+    getBankDeletionImpactMock.mockResolvedValue({
+      ...connectedImpact,
+      connection: { ...connectedImpact.connection, status: "DISCONNECTED", hasIdentity: false },
+      deleted: { connection: 1, accountLinks: 0, authorizationStates: 0, identity: 0 },
+      willRevokeAtProvider: false,
+    });
+
+    await expect(
+      deleteBankConnectionAction(form({ connectionId: "bank-1", confirm: "yes" })),
+    ).rejects.toThrow("redirect:/budget/bank?bank=deleted");
+
+    expect(disconnectBankConnectionMock).not.toHaveBeenCalled();
+    expect(deleteBankConnectionRecordMock).toHaveBeenCalled();
   });
 });

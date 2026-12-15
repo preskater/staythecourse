@@ -1029,6 +1029,37 @@ kind (`AlertRule`); a missing row means defaults, amounts always name their curr
 so nothing is converted, and the settings form spells out each rule's semantics
 beside its fields.
 
+### Connector deletion (M18-05)
+
+Connectors are deleted through a dedicated two-step preview page linked from their
+existing page (`/integrations/[id]/delete`, `/ai-costs/connections/[id]/delete`,
+`/budget/bank/[id]/delete`). Each page requires the same permissions as the action
+(`manage-credentials`, the module active; bank also keeps `isBankOwnerAllowed` and the
+budget module), shows the counted impact computed for the session workspace — what is
+deleted vs what is kept — and requires an explicit confirmation checkbox. The Server
+Action re-computes the impact server-side, refuses a foreign or missing identifier and
+writes one audit entry (`integration.delete`, `ai_connection.delete`, `bank.delete`)
+with provider/status and counts only, never a token, ciphertext or IBAN.
+
+- **Integration connections**: deleting removes the connection row, its stored token
+  ciphertext, provider snapshots (projects, issues, milestones, pull requests and
+  children, releases, deployments, CI runs/jobs, Actions/CI usage and billing, CI minute
+  rates), canonical time entries, provider timelogs, cache entries and sync runs. Cost
+  entries and agent-run metadata stay; the agent-run ↔ pull-request associations
+  cascade with the pull requests. The token must be revoked at GitHub/GitLab by the
+  owner: the app holds read-only access and cannot revoke it.
+- **AI provider connections**: the stored credential is revoked through the M11-05
+  `revokeAiConnection` path (clears the ciphertext, status `REVOKED`, audited
+  `ai_connection.revoke`) before the connection row is deleted; imported `AiCostLine`
+  and `AiUsageLine` rows and the ledger stay. The owner still revokes the key in the
+  provider console.
+- **Bank connections**: an active connection is revoked at finAPI through the existing
+  `disconnectBankConnection` path (a failure stops before deletion); the connection row,
+  identity, authorization states and account links are then deleted. Imported
+  transactions and the internal accounts are kept.
+
+Deletion is irreversible by design and never removes financial ledger rows.
+
 ## Security model
 
 - Accounts are created by the seed script or by accepting an invitation (M8-01), never
@@ -1163,10 +1194,11 @@ Rules, in one place:
 
 ## Exports
 
-Five CSV exports leave the application, plus one global Markdown summary (see below).
-Each CSV entity keeps its own Route Handler, and the
-umbrella `/api/export?entity=...` selects the same builder, so both entry points share
-the guards, the columns, the row bound and the audit entry:
+Eleven CSV exports leave the application, plus one global Markdown summary, one
+normalized JSON archive (see below) and the quote JSON backup. Each CSV entity keeps
+its own Route Handler, and the umbrella `/api/export?entity=...` selects the same
+builder, so both entry points share the guards, the columns, the row bound and the
+audit entry:
 
 | Route | Module | Filters |
 | --- | --- | --- |
@@ -1175,6 +1207,12 @@ the guards, the columns, the row bound and the audit entry:
 | `/api/export/budgets` | `budget` | `from`/`to` (whole months) or `month` (default) |
 | `/api/export/goals` | `budget` | `status`, `from`/`to` on the target date |
 | `/api/export/alerts` | none (module-filtered) | `status`, `from`/`to` on the trigger instant |
+| `/api/export/costs` | `ai-costs` (`read-developer`) | none — full workspace ledger, `scope: all` |
+| `/api/export/allocations` | `ai-costs` (`read-developer`) | none — every allocation with its entry currency |
+| `/api/export/projects` | `micro-business` (`read-financial`) | none — every client project |
+| `/api/export/revenue` | `micro-business` (`read-financial`) | none — invoices and credit notes (documents) |
+| `/api/export/agents` | `agents` (`read-developer`) | none — declared agents |
+| `/api/export/recommendations` | `budget` (`read-financial`) | none — budget recommendation decisions |
 
 They share the same guards: `requireApiUser()` first (401 JSON, no read), the owner
 coming from the session and never from the query string, `Cache-Control: no-store`, and
@@ -1223,6 +1261,26 @@ one in-memory string, a few megabytes at this cap. Past it the right answer woul
 cursor and a chunked response; the header is what makes the cut visible until then. The
 single-month budget export is bounded by its own shape (one row per category and
 currency).
+
+### Normalized JSON archive (M18-05)
+
+`/api/export/archive` delivers one `application/json` attachment (no-store) with the
+normalized records across the six areas: `costs`, `allocations`, `projects`,
+`revenueDocuments`, `revenuePayments`, `revenueRefunds`, `revenueWriteOffs`, `agents`,
+`agentVersions`, `agentRuns` and `recommendations`. Every record keeps its stable
+identifier and foreign keys, amounts are exact decimal strings, calendar days are
+`YYYY-MM-DD` and instants are ISO 8601 UTC; `formatVersion` is `1`. `agentRuns` carries
+metadata only: captured prompts/completions (`AgentRunContent`) and every credential,
+token or ciphertext are deliberately absent.
+
+The route requires `requireApiAccess("export")` (401/403 before any read), writes one
+`export.archive` audit entry before the response (a failed write withholds the file)
+and bounds each collection to `ARCHIVE_COLLECTION_LIMIT` (5,000) rows — cut collections
+are named in `truncated`. Collections are filtered by the member's M18-01 read
+permissions and active modules: an omitted collection is listed in `omitted` with
+`permission` or `module_inactive`, never silently exported as an empty array. The
+dashboard export menu links the archive when the member holds `export`, along with the
+new CSV entities their permissions and modules allow.
 
 ### Situation summary (Markdown)
 
@@ -1345,16 +1403,24 @@ consent.
 - **Consent.** `Workspace.contentCaptureConsent`, `IntegrationConnection.contentCaptureConsent`
   and `AiProviderConnection.contentCaptureConsent` are all `false` by default. The
   effective consent of a connection is the workspace flag **and** the connection flag;
-  agent-run content requires the workspace flag. The `/privacy` page (guarded by
+  agent-run content without a connection requires the workspace flag, while content
+  carrying `sourceConnectionKind`/`sourceConnectionId` requires both. The `/privacy` page (guarded by
   `read-developer`, linked in the utility navigation) shows the state per workspace and
   per connection, plus the captured entry count and latest capture instant — never the
   text. Only the workspace owner toggles consent or deletes content; the Server Actions
-  and the repository re-check ownership inside the transaction.
+  and the repository re-check ownership inside the transaction. Revoking a connection
+  flag stops future connection-tagged captures; existing content is removed by the
+  workspace opt-out or the explicit delete action.
 - **Ingestion gate.** `validateAgentRun` recognises optional top-level `prompt` and
-  `completion` fields (non-empty text, at most 200,000 characters, no NUL). Inside the
-  ingestion transaction, `ingestAgentRuns` reads the workspace consent before any write:
-  if any run in the batch carries content without active consent, the whole batch is
-  refused with `ContentConsentRequiredError` and nothing is stored. With consent, the
+  `completion` fields (non-empty text, at most 200,000 characters, no NUL) plus an
+  optional paired source connection (`sourceConnectionKind` `INTEGRATION` or
+  `AI_CONNECTION`, `sourceConnectionId`). Inside the ingestion transaction,
+  `ingestAgentRuns` locks the workspace row, reads the workspace consent and, when a
+  connection is named, reads that workspace-scoped connection's flag before any write:
+  if any run in the batch carries content without the required consent, the whole batch
+  is refused with `ContentConsentRequiredError` and nothing is stored. The row lock
+  serializes ingestion with consent changes, so a concurrent opt-out cannot miss a
+  just-written content row. With consent, the
   metadata run and its `AgentRunContent` row are written in the same transaction; a
   metadata-only re-ingestion leaves stored content untouched, and unknown fields are
   still refused by the closed contract.
@@ -1384,8 +1450,8 @@ default). Only the workspace owner edits windows, on `/privacy`; the change is a
 | Télémétrie brute — `delivery_history` | 395 days | pull requests by `providerUpdatedAt` (children cascade), releases, deployments, GitLab timelogs |
 | Télémétrie brute — `agent_runs` | 365 days | `AgentRun` by `createdAt`, cascading costs links, pull-request links, signals and captured content |
 | Prompts — `prompts` | 30 days | `AgentRunContent` by `capturedAt`; run metadata stays |
-| Coûts — `costs` | 3650 days | `CostEntry`, `AiCostLine`, `AiUsageLine` by `periodEnd` (allocations and links cascade) |
-| Écritures financières — `financial_records` | never | `Transaction` by `operationDate` and `Budget` by year/month; opt-in only |
+| Coûts — `costs` | 3650 days | `CostEntry`, `AiCostLine`, `AiUsageLine` by `periodEnd` (allocations and links cascade; the subscription renewal marker stays with a null link so the renewal is never booked again) |
+| Écritures financières — `financial_records` | never | `Transaction` by `operationDate` (excluding transactions linked to a property cashflow, which are kept) and `Budget` by year/month; a purged bank import leaves its `BankIgnoredTransaction` tombstone; opt-in only |
 | Journal d'audit — `audit_events` | 365 days | `AuditEvent` by `createdAt`; minimum 365 days when enabled |
 | Agrégats — `aggregates` | 365 days | `CopilotSeatSnapshot` and `CopilotUsageDay` by `day` |
 
@@ -1393,10 +1459,14 @@ default). Only the workspace owner edits windows, on `/privacy`; the change is a
   requires both an owner-set custom window and the operator flag `--include-financial`;
   accounts, properties, loans, quotes and invoices stay outside automatic purge on
   purpose (their lifetime is not a retention concern and their cascades are broader).
+  Transactions linked to a property cashflow are kept because deleting them would leave
+  an unresolvable cashflow; purged finAPI imports are tombstoned in the same transaction
+  so the next bank sync does not re-import them.
   Audit retention cannot be configured below 365 days. Every purge runs workspace by
-  workspace and writes one `retention.purge` audit entry (`actorId: null`, entity
-  `RETENTION`) with per-class counts when rows were deleted; the entry is written after
-  deletions so the audit cleanup cannot remove it.
+  workspace in one transaction: all class deletions and one `retention.purge` audit
+  entry (`actorId: null`, entity `RETENTION`) with per-class counts commit together
+  when rows were deleted, so a failure leaves the workspace untouched and unaudited;
+  the entry is written after deletions so the audit cleanup cannot remove it.
 - **Operator job.** `npm run db:cleanup` runs `runRetention()` in `src/jobs/retention.ts`
   — bounded, workspace-scoped, idempotent and never scheduled from the web process
   (wire a cron/systemd timer externally if desired). `npm run db:cleanup -- --dry-run`
@@ -1442,18 +1512,21 @@ Detectors are deterministic and documented in `src/modules/data-quality/domain.t
   produce no finding.
 - **Incomplete periods** (`incomplete_periods`): the latest integration `SyncRun` per
   connection in `PARTIAL`, `FAILED` or `RUNNING` older than the abandoned-run window;
-  the latest AI cost/usage import audit (`integration.sync` metadata, last
-  `AI_IMPORT_AUDIT_LIMIT` = 200 events) with reconciliation `INCOMPLETE`/`MISMATCH`,
-  a stopped-early page or an incomplete Copilot seat list; bank connections in
+  the latest AI cost/usage import audit (`integration.sync` outcome and metadata, last
+  `AI_IMPORT_AUDIT_LIMIT` = 200 events) failed, with reconciliation
+  `INCOMPLETE`/`MISMATCH`, a stopped-early page or an incomplete Copilot seat list;
+  bank connections in
   `CONNECTED` with a last sync error, failed rows or a truncated duplicate scan. Links:
   `/integrations`, `/budget/bank`, `/ai-costs/import`.
 
 Each detector is capped at `MAX_FINDINGS_PER_DETECTOR` (50) and says when the list or
 the scan was truncated. Every section is permission-gated to its domain — developer
 detectors require `read-developer`, financial detectors require `read-financial` — and
-runs only when its module is active; otherwise the page shows « non accessible » or
-« module inactif », never an empty list. A failed read shows an error state for that
-card only, never a misleading zero.
+runs only when its module is active; bank sources additionally follow
+`isBankOwnerAllowed` (`access-personal-scope` in a personal workspace), so no bank
+metadata is read for a member who cannot open `/budget/bank`. Otherwise the page shows
+« non accessible » or « module inactif », never an empty list. A failed read shows an
+error state for that card only, never a misleading zero.
 
 ## Synchronisation
 

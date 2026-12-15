@@ -47,6 +47,33 @@ describe("validateAgentRun", () => {
     expect(validateAgentRun({ ...base, prompt: "Hello" }).content).toEqual({ prompt: "Hello" });
   });
 
+  it("parses an optional paired source connection and refuses partial or unknown values", () => {
+    expect(
+      validateAgentRun({
+        ...base,
+        sourceConnectionKind: "INTEGRATION",
+        sourceConnectionId: " int-1 ",
+      }).sourceConnection,
+    ).toEqual({ kind: "INTEGRATION", id: "int-1" });
+    expect(
+      validateAgentRun({ ...base, sourceConnectionKind: "AI_CONNECTION", sourceConnectionId: "ai-1" })
+        .sourceConnection,
+    ).toEqual({ kind: "AI_CONNECTION", id: "ai-1" });
+    expect(validateAgentRun(base).sourceConnection).toBeUndefined();
+
+    expect(() => validateAgentRun({ ...base, sourceConnectionId: "int-1" })).toThrow(/together/);
+    expect(() =>
+      validateAgentRun({ ...base, sourceConnectionKind: "INTEGRATION" }),
+    ).toThrow(/together/);
+    expect(() =>
+      validateAgentRun({
+        ...base,
+        sourceConnectionKind: "BANK",
+        sourceConnectionId: "int-1",
+      }),
+    ).toThrow(/expected one of/);
+  });
+
   it("still refuses fields outside the closed run contract", () => {
     expect(() => validateAgentRun({ ...base, body: "Hello" })).toThrow(/not part of the run metadata/);
     expect(() => validateAgentRun({ ...base, extra: "World" })).toThrow(InvalidAgentRunError);

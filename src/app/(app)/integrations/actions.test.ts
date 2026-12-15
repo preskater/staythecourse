@@ -8,6 +8,8 @@ const touchSessionMock = vi.fn();
 const findOwnerByIdMock = vi.fn();
 const listMembershipsMock = vi.fn();
 const upsertConnectionMock = vi.fn();
+const getIntegrationDeletionImpactMock = vi.fn();
+const deleteIntegrationConnectionMock = vi.fn();
 const synchroniseConnectionMock = vi.fn();
 const redirectMock = vi.fn();
 const revalidatePathMock = vi.fn();
@@ -24,6 +26,10 @@ vi.mock("@/modules/identity/repository", () => ({
 }));
 vi.mock("@/modules/integrations/repository", () => ({
   upsertConnection: (...args: unknown[]) => upsertConnectionMock(...args),
+  getIntegrationDeletionImpact: (...args: unknown[]) =>
+    getIntegrationDeletionImpactMock(...args),
+  deleteIntegrationConnection: (...args: unknown[]) =>
+    deleteIntegrationConnectionMock(...args),
 }));
 vi.mock("@/jobs/sync", () => ({
   synchroniseConnection: (...args: unknown[]) => synchroniseConnectionMock(...args),
@@ -44,7 +50,9 @@ vi.mock("@/modules/audit/repository", () => ({
   recordAuditEventSafely: (...args: unknown[]) => recordAuditEventSafelyMock(...args),
 }));
 
-const { connectProviderAction, syncConnectionAction } = await import("./actions");
+const { connectProviderAction, deleteConnectionAction, syncConnectionAction } = await import(
+  "./actions"
+);
 
 /**
  * Forged direct calls to a write Server Action, through the real guard.
@@ -98,6 +106,8 @@ beforeEach(() => {
   listMembershipsMock.mockReset().mockResolvedValue([membership("OWNER")]);
   // The action uses the stored connection's identifier in the audit entry.
   upsertConnectionMock.mockReset().mockResolvedValue({ id: "connection-1" });
+  getIntegrationDeletionImpactMock.mockReset();
+  deleteIntegrationConnectionMock.mockReset().mockResolvedValue(true);
   synchroniseConnectionMock.mockReset().mockResolvedValue({ status: "SYNCHRONISED" });
   redirectMock.mockReset();
   revalidatePathMock.mockReset();
@@ -161,5 +171,113 @@ describe("forged Server Action calls", () => {
         outcome: "SUCCESS",
       }),
     );
+  });
+});
+
+describe("deleteConnectionAction (M18-05)", () => {
+  const impact = {
+    connection: {
+      id: "connection-1",
+      provider: "GITHUB" as const,
+      instanceUrl: "",
+      externalOwner: "acme",
+      hasStoredToken: true,
+    },
+    deleted: {
+      projects: 2,
+      issues: 1,
+      milestones: 1,
+      pullRequests: 3,
+      releases: 0,
+      deployments: 0,
+      ciRuns: 1,
+      ciJobs: 2,
+      actionsBilling: 0,
+      actionsUsage: 0,
+      ciUsage: 0,
+      ciMinuteRates: 0,
+      timeEntries: 1,
+      timeEntrySnapshots: 0,
+      cacheEntries: 4,
+      syncRuns: 5,
+    },
+    deletedTotal: 20,
+    agentRunLinksRemoved: 2,
+    kept: { costEntries: 10, agentRuns: 3 },
+  };
+
+  function deleteForm(values: Record<string, string>): FormData {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(values)) form.set(key, value);
+    return form;
+  }
+
+  it("refuses a viewer or a member before any repository call", async () => {
+    for (const role of ["VIEWER", "MEMBER"] as WorkspaceRole[]) {
+      listMembershipsMock.mockResolvedValue([membership(role)]);
+      await expect(
+        deleteConnectionAction(deleteForm({ connectionId: "connection-1", confirm: "yes" })),
+      ).rejects.toThrow("not-found");
+    }
+    expect(getIntegrationDeletionImpactMock).not.toHaveBeenCalled();
+    expect(deleteIntegrationConnectionMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("requires the explicit confirmation before computing impact or deleting", async () => {
+    getIntegrationDeletionImpactMock.mockResolvedValue(impact);
+
+    await expect(
+      deleteConnectionAction(deleteForm({ connectionId: "connection-1" })),
+    ).rejects.toThrow("redirect:/integrations/connection-1/delete?status=unconfirmed");
+
+    expect(getIntegrationDeletionImpactMock).not.toHaveBeenCalled();
+    expect(deleteIntegrationConnectionMock).not.toHaveBeenCalled();
+  });
+
+  it("reports a foreign or missing connection without deleting", async () => {
+    getIntegrationDeletionImpactMock.mockResolvedValue(null);
+
+    await expect(
+      deleteConnectionAction(deleteForm({ connectionId: "foreign", confirm: "yes" })),
+    ).rejects.toThrow("redirect:/integrations?status=not_found");
+    expect(deleteIntegrationConnectionMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("deletes for an admin and audits counts only, never the token", async () => {
+    listMembershipsMock.mockResolvedValue([membership("ADMIN")]);
+    getIntegrationDeletionImpactMock.mockResolvedValue(impact);
+
+    await expect(
+      deleteConnectionAction(deleteForm({ connectionId: "connection-1", confirm: "yes" })),
+    ).rejects.toThrow("redirect:/integrations?status=deleted");
+
+    expect(deleteIntegrationConnectionMock).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      connectionId: "connection-1",
+    });
+    const [audit] = recordAuditEventSafelyMock.mock.calls[0] as [Record<string, unknown>];
+    expect(audit).toMatchObject({
+      workspaceId: "ws-1",
+      actorId: owner.id,
+      action: "integration.delete",
+      entityType: "INTEGRATION",
+      entityId: "connection-1",
+      outcome: "SUCCESS",
+      metadata: {
+        provider: "GITHUB",
+        with_auth: true,
+        projects: 2,
+        issues: 1,
+        pull_requests: 3,
+        sync_runs: 5,
+        time_entries: 1,
+        cache_entries: 4,
+        agent_links: 2,
+        deleted: 20,
+      },
+    });
+    expect(JSON.stringify(audit)).not.toMatch(/fictitious-read-only-token|ciphertext/);
   });
 });

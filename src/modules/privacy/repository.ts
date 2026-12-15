@@ -79,7 +79,20 @@ export async function readConsentState(workspaceId: string): Promise<ConsentStat
   };
 }
 
-/** Server-side gate used by ingestion inside its own transaction. */
+/**
+ * Serializes consent changes with content ingestion on the workspace row. Both
+ * transactions take this row lock before reading or writing the flag, so a concurrent
+ * opt-out either commits before the ingestion check (which then refuses) or after the
+ * ingestion commit (and then deletes what it wrote).
+ */
+export async function lockWorkspaceContentConsent(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "Workspace" WHERE "id" = ${workspaceId} FOR UPDATE`;
+}
+
+/** Server-side gate used by ingestion inside its own transaction (after the lock). */
 export async function isWorkspaceContentConsentGranted(
   tx: Prisma.TransactionClient,
   workspaceId: string,
@@ -93,9 +106,38 @@ export async function isWorkspaceContentConsentGranted(
 }
 
 /**
+ * Whether a connection-scoped ingestion has both gates: the workspace flag is checked
+ * separately, this one reads the named connection in the same workspace. A missing or
+ * foreign connection reads as no consent.
+ */
+export async function isConnectionContentConsentGranted(
+  tx: Prisma.TransactionClient,
+  input: { workspaceId: string; kind: ConnectionConsentKind; connectionId: string },
+): Promise<boolean> {
+  if (input.kind === "INTEGRATION") {
+    const row = await tx.integrationConnection.findFirst({
+      where: { id: input.connectionId, workspaceId: input.workspaceId },
+      select: { contentCaptureConsent: true },
+    });
+    return row?.contentCaptureConsent === true;
+  }
+
+  if (input.kind === "AI_CONNECTION") {
+    const row = await tx.aiProviderConnection.findFirst({
+      where: { id: input.connectionId, workspaceId: input.workspaceId },
+      select: { contentCaptureConsent: true },
+    });
+    return row?.contentCaptureConsent === true;
+  }
+
+  return false;
+}
+
+/**
  * Upserts captured content for one run. Known fields only update: an omitted prompt
  * or completion leaves the stored value untouched, so a thinner re-ingestion never
- * erases content. Callers must have checked workspace consent first.
+ * erases content. Callers must have checked workspace consent first, plus the source
+ * connection's consent when the run names one.
  */
 export async function saveAgentRunContent(
   tx: Prisma.TransactionClient,
@@ -158,6 +200,8 @@ export async function setWorkspaceContentConsent(input: {
       return { status: "forbidden" as const };
     }
 
+    await lockWorkspaceContentConsent(tx, input.workspaceId);
+
     let deleted = 0;
     await tx.workspace.update({
       where: { id: input.workspaceId },
@@ -197,6 +241,8 @@ export async function setConnectionContentConsent(input: {
     if (!(await actorOwnsWorkspace(tx, input.workspaceId, input.actorId))) {
       return "forbidden" as const;
     }
+
+    await lockWorkspaceContentConsent(tx, input.workspaceId);
 
     if (input.kind === "INTEGRATION") {
       const updated = await tx.integrationConnection.updateMany({
@@ -244,12 +290,15 @@ export async function deleteWorkspaceCapturedContent(input: {
  * Deletes captured content older than the cutoff (M18-03 retention, wired by M18-06).
  * Workspace-scoped and safe to re-run; `dryRun` counts without deleting.
  */
-export async function pruneAgentRunContent(input: {
-  workspaceId: string;
-  olderThan: Date;
-  dryRun?: boolean;
-}): Promise<number> {
-  const prisma = getPrisma();
+export async function pruneAgentRunContent(
+  input: {
+    workspaceId: string;
+    olderThan: Date;
+    dryRun?: boolean;
+  },
+  client?: Prisma.TransactionClient,
+): Promise<number> {
+  const prisma = client ?? getPrisma();
   const where = { workspaceId: input.workspaceId, capturedAt: { lt: input.olderThan } };
 
   if (input.dryRun) {

@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { getPrisma } from "@/lib/db";
 import type { Viewer } from "@/modules/identity/scope";
 import {
@@ -57,8 +58,12 @@ function safeEntityId(value: string | null | undefined): string | null {
  * `recordAuditEventSafely` instead, so a trail outage never disguises a committed
  * change as a failure.
  */
-export async function recordAuditEvent(input: AuditEntryInput): Promise<void> {
-  await getPrisma().auditEvent.create({
+export async function recordAuditEvent(
+  input: AuditEntryInput,
+  options: { client?: Prisma.TransactionClient } = {},
+): Promise<void> {
+  const client = options.client ?? getPrisma();
+  await client.auditEvent.create({
     data: {
       workspaceId: input.workspaceId,
       actorId: input.actorId,

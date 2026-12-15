@@ -22,10 +22,12 @@ export type CapturedContent = {
   readonly completion?: string;
 };
 
-/** Refused when content arrives without an active workspace consent. */
+/** Refused when content arrives without the required workspace or connection consent. */
 export class ContentConsentRequiredError extends Error {
-  constructor() {
-    super("Content capture requires explicit workspace consent.");
+  constructor(
+    message = "Content capture requires explicit workspace consent.",
+  ) {
+    super(message);
     this.name = "ContentConsentRequiredError";
   }
 }

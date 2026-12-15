@@ -426,6 +426,8 @@ export type AiImportPeriodDto = {
   id: string;
   provider: string;
   kind: "ai_costs" | "ai_usage";
+  failed: boolean;
+  error: string | null;
   reconciliation: string | null;
   stoppedBy: string | null;
   usageStoppedBy: string | null;
@@ -508,6 +510,21 @@ export function detectIncompletePeriods(
 
   for (const entry of input.aiImports) {
     const stopped = (value: string | null) => value !== null && value !== "none";
+    if (entry.failed) {
+      findings.push({
+        id: `incomplete:ai:${entry.id}`,
+        category: "incomplete_periods",
+        severity: "error",
+        title:
+          entry.kind === "ai_costs"
+            ? "Import de coûts fournisseur en échec"
+            : "Import d'usage IA en échec",
+        detail: `${entry.provider} · import en échec${entry.error ? ` · code ${entry.error}` : ""}.`,
+        href: "/ai-costs/import",
+        hrefLabel: "Ouvrir l'import des coûts",
+      });
+      continue;
+    }
     if (entry.kind === "ai_costs") {
       const mismatch = entry.reconciliation === "MISMATCH";
       const incomplete = entry.reconciliation === "INCOMPLETE";

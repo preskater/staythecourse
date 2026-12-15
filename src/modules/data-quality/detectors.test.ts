@@ -311,7 +311,14 @@ describe("detectIncompletePeriods", () => {
   });
 
   it("flags incomplete AI cost and usage imports from audit metadata", () => {
-    const base = { reconciliation: null, stoppedBy: "none", usageStoppedBy: "none", seats: null };
+    const base = {
+      failed: false,
+      error: null,
+      reconciliation: null,
+      stoppedBy: "none",
+      usageStoppedBy: "none",
+      seats: null,
+    };
     const findings = detectIncompletePeriods(
       {
         syncRuns: [],
@@ -339,5 +346,41 @@ describe("detectIncompletePeriods", () => {
     expect(findings[2].title).toContain("arrêté");
     expect(findings[3].title).toBe("Import d'usage IA incomplet");
     expect(findings.every((finding) => finding.href === "/ai-costs/import")).toBe(true);
+  });
+
+  it("flags failed AI cost and usage imports instead of skipping them", () => {
+    const base = {
+      failed: true,
+      error: "UNAUTHORIZED",
+      reconciliation: null,
+      stoppedBy: null,
+      usageStoppedBy: null,
+      seats: null,
+    };
+    const findings = detectIncompletePeriods(
+      {
+        syncRuns: [],
+        bankConnections: [],
+        aiImports: [
+          { ...base, id: "costs-failed", provider: "OPENAI", kind: "ai_costs" },
+          { ...base, id: "usage-failed", provider: "GITHUB_COPILOT", kind: "ai_usage", error: null },
+        ],
+      },
+      NOW,
+    );
+
+    expect(findings.map((finding) => finding.id)).toEqual([
+      "incomplete:ai:costs-failed",
+      "incomplete:ai:usage-failed",
+    ]);
+    expect(findings[0]).toMatchObject({
+      severity: "error",
+      title: "Import de coûts fournisseur en échec",
+      detail: expect.stringContaining("UNAUTHORIZED"),
+    });
+    expect(findings[1]).toMatchObject({
+      severity: "error",
+      title: "Import d'usage IA en échec",
+    });
   });
 });

@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { getPrisma } from "@/lib/db";
 import { recordAuditEvent } from "@/modules/audit/repository";
 import { pruneDeliveryHistory, pruneSyncRuns } from "@/modules/integrations/repository";
@@ -73,8 +74,9 @@ async function pruneAuditEventsForWorkspace(
   workspaceId: string,
   olderThan: Date,
   dryRun: boolean,
+  client?: Prisma.TransactionClient,
 ): Promise<number> {
-  const prisma = getPrisma();
+  const prisma = client ?? getPrisma();
   const where = { workspaceId, createdAt: { lt: olderThan } };
 
   if (dryRun) {
@@ -90,24 +92,33 @@ async function pruneClass(
   workspaceId: string,
   olderThan: Date,
   dryRun: boolean,
+  client?: Prisma.TransactionClient,
 ): Promise<number> {
+  const input = { workspaceId, olderThan, dryRun };
+  const run = (
+    fn: (
+      value: { workspaceId: string; olderThan: Date; dryRun: boolean },
+      tx?: Prisma.TransactionClient,
+    ) => Promise<number>,
+  ) => (client ? fn(input, client) : fn(input));
+
   switch (key) {
     case "sync_runs":
-      return pruneSyncRuns({ workspaceId, olderThan, dryRun });
+      return run(pruneSyncRuns);
     case "delivery_history":
-      return pruneDeliveryHistory({ workspaceId, olderThan, dryRun });
+      return run(pruneDeliveryHistory);
     case "agent_runs":
-      return pruneAgentRuns({ workspaceId, olderThan, dryRun });
+      return run(pruneAgentRuns);
     case "prompts":
-      return pruneAgentRunContent({ workspaceId, olderThan, dryRun });
+      return run(pruneAgentRunContent);
     case "costs":
-      return pruneCosts({ workspaceId, olderThan, dryRun });
+      return run(pruneCosts);
     case "financial_records":
-      return pruneFinancialRecords({ workspaceId, olderThan, dryRun });
+      return run(pruneFinancialRecords);
     case "audit_events":
-      return pruneAuditEventsForWorkspace(workspaceId, olderThan, dryRun);
+      return pruneAuditEventsForWorkspace(workspaceId, olderThan, dryRun, client);
     case "aggregates":
-      return pruneAggregates({ workspaceId, olderThan, dryRun });
+      return run(pruneAggregates);
   }
 }
 
@@ -154,35 +165,52 @@ export async function runRetention(
     );
     const deleted = emptyCounts();
 
-    for (const key of RETENTION_POLICY_KEYS) {
-      const days = effectiveRetentionDays(key, overrides);
-      if (days === null) continue;
+    const pruneWorkspace = async (client?: Prisma.TransactionClient): Promise<number> => {
+      for (const key of RETENTION_POLICY_KEYS) {
+        const days = effectiveRetentionDays(key, overrides);
+        if (days === null) continue;
 
-      if (key === "financial_records" && !includeFinancial) {
-        financialSkippedWorkspaces += 1;
-        continue;
+        if (key === "financial_records" && !includeFinancial) {
+          financialSkippedWorkspaces += 1;
+          continue;
+        }
+
+        deleted[key] = await pruneClass(
+          key,
+          workspace.id,
+          retentionCutoff(now, days),
+          dryRun,
+          client,
+        );
       }
 
-      deleted[key] = await pruneClass(key, workspace.id, retentionCutoff(now, days), dryRun);
-    }
+      const total = RETENTION_POLICY_KEYS.reduce((sum, key) => sum + deleted[key], 0);
+      if (!dryRun && total > 0) {
+        // Same transaction as the deletions: a purge cannot commit without its entry.
+        await recordAuditEvent(
+          {
+            workspaceId: workspace.id,
+            actorId: null,
+            action: "retention.purge",
+            entityType: "RETENTION",
+            outcome: "SUCCESS",
+            metadata: { ...deleted },
+          },
+          { client },
+        );
+      }
+      return total;
+    };
 
-    const total = RETENTION_POLICY_KEYS.reduce((sum, key) => sum + deleted[key], 0);
+    const total = dryRun
+      ? await pruneWorkspace()
+      : await prisma.$transaction((tx) => pruneWorkspace(tx));
+
     results.push({ workspaceId: workspace.id, deleted, total });
     for (const key of RETENTION_POLICY_KEYS) {
       totals[key] += deleted[key];
     }
     totalDeleted += total;
-
-    if (!dryRun && total > 0) {
-      await recordAuditEvent({
-        workspaceId: workspace.id,
-        actorId: null,
-        action: "retention.purge",
-        entityType: "RETENTION",
-        outcome: "SUCCESS",
-        metadata: { ...deleted },
-      });
-    }
   }
 
   return {

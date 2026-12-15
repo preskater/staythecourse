@@ -3,9 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireModule } from "@/lib/auth/guard";
+import { z } from "zod";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
 import { connectionInputSchema } from "@/modules/integrations/domain";
-import { upsertConnection } from "@/modules/integrations/repository";
+import {
+  deleteIntegrationConnection,
+  getIntegrationDeletionImpact,
+  upsertConnection,
+} from "@/modules/integrations/repository";
 import { synchroniseConnection } from "@/jobs/sync";
 
 /**
@@ -90,4 +95,62 @@ export async function syncConnectionAction(formData: FormData): Promise<void> {
     redirect(`/integrations?sync=error&code=${encodeURIComponent(result.code)}`);
   }
   redirect(`/integrations?sync=skipped&reason=${encodeURIComponent(result.reason)}`);
+}
+
+const connectionIdSchema = z.string().trim().min(1).max(128);
+
+/**
+ * Deletes one provider connection after re-computing its impact server-side.
+ * The preview page is only a display: a forged POST still needs the confirmation,
+ * the manage-credentials permission and a connection of the session's workspace.
+ */
+export async function deleteConnectionAction(formData: FormData): Promise<void> {
+  const user = await requireModule("development", "manage-credentials");
+
+  const connectionId = connectionIdSchema.safeParse(formData.get("connectionId"));
+  if (!connectionId.success) {
+    redirect("/integrations?status=not_found");
+  }
+
+  const previewPath = `/integrations/${encodeURIComponent(connectionId.data)}/delete`;
+  if (formData.get("confirm") !== "yes") {
+    redirect(`${previewPath}?status=unconfirmed`);
+  }
+
+  const impact = await getIntegrationDeletionImpact(user.workspace.id, connectionId.data);
+  if (!impact) {
+    redirect("/integrations?status=not_found");
+  }
+
+  const deleted = await deleteIntegrationConnection({
+    workspaceId: user.workspace.id,
+    connectionId: connectionId.data,
+  });
+  if (!deleted) {
+    redirect("/integrations?status=not_found");
+  }
+
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action: "integration.delete",
+    entityType: "INTEGRATION",
+    entityId: connectionId.data,
+    outcome: "SUCCESS",
+    metadata: {
+      provider: impact.connection.provider,
+      with_auth: impact.connection.hasStoredToken,
+      projects: impact.deleted.projects,
+      issues: impact.deleted.issues,
+      pull_requests: impact.deleted.pullRequests,
+      sync_runs: impact.deleted.syncRuns,
+      time_entries: impact.deleted.timeEntries,
+      cache_entries: impact.deleted.cacheEntries,
+      agent_links: impact.agentRunLinksRemoved,
+      deleted: impact.deletedTotal,
+    },
+  });
+
+  revalidatePath("/integrations");
+  redirect("/integrations?status=deleted");
 }

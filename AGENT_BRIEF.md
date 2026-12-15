@@ -58,9 +58,13 @@ docs/                architecture/overview.md, decisions/
   `src/modules/retention/domain.ts` (absent row = default, `null` = never, positive =
   custom days). `npm run db:cleanup` runs `runRetention` workspace by workspace (safe to
   re-run; `--dry-run` counts without deleting or auditing; `--include-financial` is
-  required on top of an owner window for transactions/budgets). Each real purge writes
-  `retention.purge` with per-class counts and a null actor. Financial records are never
-  purged by default; audit retention cannot go below 365 days.
+  required on top of an owner window for transactions/budgets). Each real purge runs in
+  one transaction per workspace and writes `retention.purge` with per-class counts and
+  a null actor in that same transaction. Financial records are never
+  purged by default; property-linked transactions are kept, purged finAPI imports get a
+  `BankIgnoredTransaction` tombstone, and `AiSubscriptionRenewal.costEntryId` becomes
+  null (`ON DELETE SET NULL`) so a purged renewal is never booked again. Audit retention
+  cannot go below 365 days.
 - `Budget.amount` is `Decimal(18, 2)` and always positive (a planned magnitude);
   one row per `(userId, categoryId, year, month, currency)` unique tuple.
 - `SalarySetting` (one per owner: default hours per day, currency — global options) and
@@ -147,6 +151,7 @@ docs/                architecture/overview.md, decisions/
 | `npm run lint` | ESLint 9. |
 | `npm run typecheck` | `tsc --noEmit`. |
 | `npm test` | Vitest, one run (`npm run test:watch` to keep it running). No database, no network: adapters get an injected fake `fetch`. |
+| `npm run test:db` | Guarded real-PostgreSQL destructive-maintenance tests (`RUN_DATABASE_TESTS=1`, after `db:deploy`); CI runs it on the disposable service. |
 | `npm run build` | Production build. It type-checks test files too. |
 | `npm run db:migrate` / `npm run db:deploy` | Create + apply a migration (dev) / apply pending migrations (deploy, CI). |
 | `npm run db:seed` | Creates the single owner, their personal workspace and initial modules from `SEED_*`; idempotent. Seeds quotes from `reference/devis.local.json` when present, or the fictitious demo with `SEED_QUOTE_DEMO=true`. |
@@ -334,7 +339,7 @@ http://dashboard.localhost:8888 (the proxy belongs to the `full` profile).
   exists), indicators from stored snapshots; distinguishes "no data" /
   "not connected" / "synchronisation failed" — never shows a misleading 0.
 - Backups (`infra/backups/`) and CI (lint, typecheck, tests, `db:deploy` on a fresh
-  PostgreSQL service, build).
+  PostgreSQL service, real-PostgreSQL destructive-maintenance tests, build).
 
 - Data-quality center (`/data-quality`, read-only): deterministic detectors in
   `src/modules/data-quality/` for stale sources (24 h threshold), missing dimensions
@@ -343,7 +348,20 @@ http://dashboard.localhost:8888 (the proxy belongs to the `full` profile).
   existing `reconcileInvoice`/`summarizePeriod`) and incomplete periods (sync runs,
   AI import audit, bank counters). Findings link to resolution workflows and never
   contain raw labels, issue titles or payloads; each detector is capped at 50 findings
-  and gated by `read-developer`/`read-financial` and the active modules.
+  and gated by `read-developer`/`read-financial` and the active modules; bank sources
+  also require `isBankOwnerAllowed` (owner-only in a personal workspace). Incomplete
+  periods include failed AI provider imports (audit `outcome`), not only partial ones.
+
+- Exports and deletion (M18-05): six normalized CSV entities (`costs`, `allocations`,
+  `projects`, `revenue`, `agents`, `recommendations`) through the existing
+  `/api/export` framework (export + read permission + module, bounded, formula
+  neutralised, audited) and `/api/export/archive` (normalized JSON collections,
+  permission-filtered, 5,000-row collection cap with `truncated`; never captured
+  content or credentials). Connector deletion previews live at
+  `/integrations/[id]/delete`, `/ai-costs/connections/[id]/delete` and
+  `/budget/bank/[id]/delete`; require `manage-credentials` (bank also owner scope),
+  revoke credentials (AI via M11-05, bank at finAPI), keep ledger rows and imported
+  transactions, and audit `integration.delete` / `ai_connection.delete` / `bank.delete`.
 
 ## Not implemented (do not assume they exist)
 

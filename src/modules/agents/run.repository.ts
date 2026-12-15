@@ -1,7 +1,9 @@
 import { getPrisma } from "@/lib/db";
 import { ContentConsentRequiredError } from "@/modules/privacy/domain";
 import {
+  isConnectionContentConsentGranted,
   isWorkspaceContentConsentGranted,
+  lockWorkspaceContentConsent,
   saveAgentRunContent,
 } from "@/modules/privacy/repository";
 import {
@@ -34,8 +36,11 @@ import {
  * classification (`classifyAgentRun`, MANUAL) is never overwritten by re-ingestion.
  *
  * Content (M18-03): prompt/completion is written only to the isolated
- * `AgentRunContent` table and only while workspace consent is active; otherwise the
- * whole batch is refused before any write. Metadata reads never select content.
+ * `AgentRunContent` table and only while workspace consent is active; a run naming a
+ * source connection also needs that connection's consent. Otherwise the whole batch
+ * is refused before any write. Workspace opt-out and ingestion serialize on the
+ * workspace row so a concurrent opt-out cannot miss a just-written content row.
+ * Metadata reads never select content.
  *
  * Authorization is the caller's job: reach these functions only after a server-side
  * permission check.
@@ -154,9 +159,25 @@ export async function ingestAgentRuns(
   const costIds = [...new Set(runs.flatMap((run) => run.costEntryIds))];
 
   return getPrisma().$transaction(async (tx) => {
-    if (runs.some((run) => run.content !== undefined)) {
+    const contentRuns = runs.filter((run) => run.content !== undefined);
+    if (contentRuns.length > 0) {
+      await lockWorkspaceContentConsent(tx, workspaceId);
       const granted = await isWorkspaceContentConsentGranted(tx, workspaceId);
       if (!granted) throw new ContentConsentRequiredError();
+
+      for (const run of contentRuns) {
+        if (!run.sourceConnection) continue;
+        const connectionGranted = await isConnectionContentConsentGranted(tx, {
+          workspaceId,
+          kind: run.sourceConnection.kind,
+          connectionId: run.sourceConnection.id,
+        });
+        if (!connectionGranted) {
+          throw new ContentConsentRequiredError(
+            "Content capture requires explicit consent for the source connection.",
+          );
+        }
+      }
     }
 
     const versions = await tx.agentVersion.findMany({

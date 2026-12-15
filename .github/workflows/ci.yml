@@ -67,6 +67,11 @@ jobs:
       - name: Apply migrations on a fresh database
         run: npm run db:deploy
 
+      # Real-PostgreSQL checks for retention purges and connector deletion cascades.
+      # Unit tests mock Prisma; this step runs after migrations on the disposable service.
+      - name: Destructive maintenance database tests
+        run: npm run test:db
+
       # M7-06: the seed runs on every `up`. A second run must add nothing, and the
       # check proves one owner, one personal workspace with an OWNER membership and the
       # selected module rows.

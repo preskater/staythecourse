@@ -172,6 +172,8 @@ export async function bookDueRenewals(workspaceId: string, today: Date): Promise
     const due = dueRenewals(subscription, today);
     if (due.length === 0) continue;
 
+    // Reads renewal markers whatever their cost entry: a marker whose entry was purged
+    // by retention (`costEntryId` null) still proves the renewal was booked.
     const existing = await prisma.aiSubscriptionRenewal.findMany({
       where: { subscriptionId: subscription.id, subscription: { workspaceId } },
       select: { renewalDate: true },

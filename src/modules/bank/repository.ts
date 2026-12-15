@@ -812,3 +812,99 @@ export async function createImportedTransactions(
 
   return result.count;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Deletion impact and record deletion (M18-05)                               */
+/* -------------------------------------------------------------------------- */
+
+export type BankDeletionImpact = {
+  connection: {
+    id: string;
+    bankName: string;
+    status: BankConnectionStatus;
+    hasIdentity: boolean;
+    lastSyncedAt: Date | null;
+  };
+  deleted: {
+    connection: number;
+    accountLinks: number;
+    authorizationStates: number;
+    identity: number;
+  };
+  kept: {
+    linkedAccounts: number;
+    importedTransactions: number;
+  };
+  willRevokeAtProvider: boolean;
+};
+
+/** Counts what deleting one bank connection removes and keeps (no credential read). */
+export async function getBankDeletionImpact(
+  workspaceId: string,
+  connectionId: string,
+): Promise<BankDeletionImpact | null> {
+  const prisma = getPrisma();
+  const row = await prisma.bankConnection.findFirst({
+    where: { id: connectionId, workspaceId },
+    select: {
+      id: true,
+      bankName: true,
+      status: true,
+      externalConnectionId: true,
+      lastSyncedAt: true,
+      identity: { select: { connectionId: true } },
+      accountLinks: { select: { accountId: true } },
+      _count: { select: { states: true, accountLinks: true } },
+    },
+  });
+
+  if (!row) return null;
+
+  const accountIds = [...new Set(row.accountLinks.map((link) => link.accountId))];
+  const importedTransactions = accountIds.length
+    ? await prisma.transaction.count({
+        where: {
+          workspaceId,
+          accountId: { in: accountIds },
+          externalRef: { startsWith: "finapi:" },
+        },
+      })
+    : 0;
+
+  const hasIdentity = row.identity !== null;
+  return {
+    connection: {
+      id: row.id,
+      bankName: row.bankName,
+      status: row.status as BankConnectionStatus,
+      hasIdentity,
+      lastSyncedAt: row.lastSyncedAt,
+    },
+    deleted: {
+      connection: 1,
+      accountLinks: row._count.accountLinks,
+      authorizationStates: row._count.states,
+      identity: hasIdentity ? 1 : 0,
+    },
+    kept: {
+      linkedAccounts: accountIds.length,
+      importedTransactions,
+    },
+    willRevokeAtProvider:
+      row.status !== "DISCONNECTED" && hasIdentity && row.externalConnectionId !== null,
+  };
+}
+
+/**
+ * Deletes one bank connection row, cascading its identity, authorization states and
+ * account links. Imported transactions stay on their internal accounts.
+ */
+export async function deleteBankConnectionRecord(input: {
+  workspaceId: string;
+  connectionId: string;
+}): Promise<boolean> {
+  const { count } = await getPrisma().bankConnection.deleteMany({
+    where: { id: input.connectionId, workspaceId: input.workspaceId },
+  });
+  return count === 1;
+}

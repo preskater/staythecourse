@@ -1,4 +1,5 @@
 import { EXPORT_ROW_LIMIT, toCsv, type CsvColumn } from "@/lib/csv";
+import { getPrisma } from "@/lib/db";
 import {
   currentMonthKey,
   isValidMonthKey,
@@ -54,6 +55,12 @@ export const EXPORT_ENTITIES = [
   "budgets",
   "goals",
   "alerts",
+  "costs",
+  "allocations",
+  "projects",
+  "revenue",
+  "agents",
+  "recommendations",
 ] as const;
 
 export type ExportEntity = (typeof EXPORT_ENTITIES)[number];
@@ -70,6 +77,12 @@ export const EXPORT_MODULES: Record<ExportEntity, ModuleKey | null> = {
   budgets: "budget",
   goals: "budget",
   alerts: null,
+  costs: "ai-costs",
+  allocations: "ai-costs",
+  projects: "micro-business",
+  revenue: "micro-business",
+  agents: "agents",
+  recommendations: "budget",
 };
 
 /** One delivered file, plus the facts the audit entry records. */
@@ -742,6 +755,423 @@ export async function exportAlerts(
   };
 }
 
+
+/* -------------------------------------------------------------------------- */
+/* Normalized records (M18-05)                                                */
+/* -------------------------------------------------------------------------- */
+
+const iso = (value: Date | null | undefined): string => (value ? value.toISOString() : "");
+const day = (value: Date | null | undefined): string => (value ? toDateOnlyString(value) : "");
+const fixed = (value: { toFixed(digits: number): string } | null | undefined): string =>
+  value === null || value === undefined ? "" : value.toFixed(2);
+const tagsCell = (tags: readonly string[]): string => tags.join("|");
+
+type CostExportRow = {
+  id: string;
+  periodStart: string;
+  periodEnd: string;
+  amount: string;
+  currency: string;
+  actuality: string;
+  status: string;
+  sourceKind: string;
+  sourceProvider: string;
+  sourceExternalId: string;
+  sourceImportId: string;
+  sourceRowNumber: string;
+  sourceEnteredBy: string;
+  sourceCapturedAt: string;
+  notes: string;
+  projectId: string;
+  clientId: string;
+  repository: string;
+  developerId: string;
+  agentId: string;
+  issueId: string;
+  pullRequestId: string;
+  environment: string;
+  tags: string;
+  finalizedAt: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+const COST_COLUMNS: CsvColumn<CostExportRow>[] = [
+  { key: "id", header: "id" },
+  { key: "periodStart", header: "periode_debut" },
+  { key: "periodEnd", header: "periode_fin" },
+  { key: "amount", header: "montant" },
+  { key: "currency", header: "devise" },
+  { key: "actuality", header: "actualite" },
+  { key: "status", header: "statut" },
+  { key: "sourceKind", header: "source_type" },
+  { key: "sourceProvider", header: "source_fournisseur" },
+  { key: "sourceExternalId", header: "source_reference" },
+  { key: "sourceImportId", header: "source_import" },
+  { key: "sourceRowNumber", header: "source_ligne" },
+  { key: "sourceEnteredBy", header: "source_saisi_par" },
+  { key: "sourceCapturedAt", header: "source_capture_le" },
+  { key: "notes", header: "notes" },
+  { key: "projectId", header: "projet_id" },
+  { key: "clientId", header: "client_id" },
+  { key: "repository", header: "depot" },
+  { key: "developerId", header: "developpeur_id" },
+  { key: "agentId", header: "agent_id" },
+  { key: "issueId", header: "ticket_id" },
+  { key: "pullRequestId", header: "demande_tiree_id" },
+  { key: "environment", header: "environnement" },
+  { key: "tags", header: "etiquettes" },
+  { key: "finalizedAt", header: "valide_le" },
+  { key: "createdAt", header: "cree_le" },
+  { key: "updatedAt", header: "modifie_le" },
+];
+
+export async function exportCosts(user: SessionUser): Promise<ExportFile> {
+  const rows = await getPrisma().costEntry.findMany({
+    where: { workspaceId: user.workspace.id },
+    orderBy: [{ periodStart: "desc" }, { createdAt: "desc" }, { id: "asc" }],
+    take: READ_LIMIT,
+    select: {
+      id: true, periodStart: true, periodEnd: true, amount: true, currency: true,
+      actuality: true, status: true, sourceKind: true, sourceProvider: true,
+      sourceExternalId: true, sourceImportId: true, sourceRowNumber: true,
+      sourceEnteredBy: true, sourceCapturedAt: true, notes: true,
+      projectId: true, clientId: true, repository: true, developerId: true,
+      agentId: true, issueId: true, pullRequestId: true, environment: true,
+      tags: true, finalizedAt: true, createdAt: true, updatedAt: true,
+    },
+  });
+  const truncated = rows.length > EXPORT_ROW_LIMIT;
+  const mapped = rows.slice(0, EXPORT_ROW_LIMIT).map<CostExportRow>((row) => ({
+    id: row.id,
+    periodStart: day(row.periodStart),
+    periodEnd: day(row.periodEnd),
+    amount: fixed(row.amount),
+    currency: row.currency,
+    actuality: row.actuality,
+    status: row.status,
+    sourceKind: row.sourceKind,
+    sourceProvider: row.sourceProvider ?? "",
+    sourceExternalId: row.sourceExternalId ?? "",
+    sourceImportId: row.sourceImportId ?? "",
+    sourceRowNumber: row.sourceRowNumber === null ? "" : String(row.sourceRowNumber),
+    sourceEnteredBy: row.sourceEnteredBy ?? "",
+    sourceCapturedAt: iso(row.sourceCapturedAt),
+    notes: row.notes ?? "",
+    projectId: row.projectId ?? "",
+    clientId: row.clientId ?? "",
+    repository: row.repository ?? "",
+    developerId: row.developerId ?? "",
+    agentId: row.agentId ?? "",
+    issueId: row.issueId ?? "",
+    pullRequestId: row.pullRequestId ?? "",
+    environment: row.environment ?? "",
+    tags: tagsCell(row.tags),
+    finalizedAt: iso(row.finalizedAt),
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }));
+  return {
+    entity: "costs",
+    csv: toCsv(mapped, COST_COLUMNS),
+    fileName: "couts.csv",
+    rowCount: mapped.length,
+    truncated,
+    scope: "all",
+  };
+}
+
+type AllocationExportRow = {
+  id: string; entryId: string; amount: string; currency: string;
+  projectId: string; clientId: string; repository: string; developerId: string;
+  agentId: string; issueId: string; pullRequestId: string; environment: string;
+  tags: string; policyVersionId: string; policyMeasure: string;
+  createdAt: string; updatedAt: string;
+};
+
+const ALLOCATION_COLUMNS: CsvColumn<AllocationExportRow>[] = [
+  { key: "id", header: "id" },
+  { key: "entryId", header: "cout_id" },
+  { key: "amount", header: "montant" },
+  { key: "currency", header: "devise" },
+  { key: "projectId", header: "projet_id" },
+  { key: "clientId", header: "client_id" },
+  { key: "repository", header: "depot" },
+  { key: "developerId", header: "developpeur_id" },
+  { key: "agentId", header: "agent_id" },
+  { key: "issueId", header: "ticket_id" },
+  { key: "pullRequestId", header: "demande_tiree_id" },
+  { key: "environment", header: "environnement" },
+  { key: "tags", header: "etiquettes" },
+  { key: "policyVersionId", header: "politique_version_id" },
+  { key: "policyMeasure", header: "politique_mesure" },
+  { key: "createdAt", header: "cree_le" },
+  { key: "updatedAt", header: "modifie_le" },
+];
+
+export async function exportAllocations(user: SessionUser): Promise<ExportFile> {
+  const rows = await getPrisma().costAllocation.findMany({
+    where: { entry: { workspaceId: user.workspace.id } },
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    take: READ_LIMIT,
+    select: {
+      id: true, entryId: true, amount: true, projectId: true, clientId: true,
+      repository: true, developerId: true, agentId: true, issueId: true,
+      pullRequestId: true, environment: true, tags: true, policyVersionId: true,
+      policyMeasure: true, createdAt: true, updatedAt: true,
+      entry: { select: { currency: true } },
+    },
+  });
+  const truncated = rows.length > EXPORT_ROW_LIMIT;
+  const mapped = rows.slice(0, EXPORT_ROW_LIMIT).map<AllocationExportRow>((row) => ({
+    id: row.id,
+    entryId: row.entryId,
+    amount: fixed(row.amount),
+    currency: row.entry.currency,
+    projectId: row.projectId ?? "",
+    clientId: row.clientId ?? "",
+    repository: row.repository ?? "",
+    developerId: row.developerId ?? "",
+    agentId: row.agentId ?? "",
+    issueId: row.issueId ?? "",
+    pullRequestId: row.pullRequestId ?? "",
+    environment: row.environment ?? "",
+    tags: tagsCell(row.tags),
+    policyVersionId: row.policyVersionId ?? "",
+    policyMeasure: row.policyMeasure ? row.policyMeasure.toString() : "",
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }));
+  return {
+    entity: "allocations",
+    csv: toCsv(mapped, ALLOCATION_COLUMNS),
+    fileName: "allocations.csv",
+    rowCount: mapped.length,
+    truncated,
+    scope: "all",
+  };
+}
+
+type ProjectExportRow = {
+  id: string; clientId: string; name: string; billingModel: string;
+  status: string; currency: string; startDate: string; endDate: string;
+  notes: string; archivedAt: string; createdAt: string; updatedAt: string;
+};
+
+const PROJECT_COLUMNS: CsvColumn<ProjectExportRow>[] = [
+  { key: "id", header: "id" },
+  { key: "clientId", header: "client_id" },
+  { key: "name", header: "nom" },
+  { key: "billingModel", header: "mode_facturation" },
+  { key: "status", header: "statut" },
+  { key: "currency", header: "devise" },
+  { key: "startDate", header: "debut" },
+  { key: "endDate", header: "fin" },
+  { key: "notes", header: "notes" },
+  { key: "archivedAt", header: "archive_le" },
+  { key: "createdAt", header: "cree_le" },
+  { key: "updatedAt", header: "modifie_le" },
+];
+
+export async function exportProjects(user: SessionUser): Promise<ExportFile> {
+  const rows = await getPrisma().project.findMany({
+    where: { workspaceId: user.workspace.id },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+    take: READ_LIMIT,
+    select: {
+      id: true, clientId: true, name: true, billingModel: true, status: true,
+      currency: true, startDate: true, endDate: true, notes: true,
+      archivedAt: true, createdAt: true, updatedAt: true,
+    },
+  });
+  const truncated = rows.length > EXPORT_ROW_LIMIT;
+  const mapped = rows.slice(0, EXPORT_ROW_LIMIT).map<ProjectExportRow>((row) => ({
+    id: row.id,
+    clientId: row.clientId ?? "",
+    name: row.name,
+    billingModel: row.billingModel,
+    status: row.status,
+    currency: row.currency,
+    startDate: day(row.startDate),
+    endDate: day(row.endDate),
+    notes: row.notes ?? "",
+    archivedAt: iso(row.archivedAt),
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }));
+  return {
+    entity: "projects",
+    csv: toCsv(mapped, PROJECT_COLUMNS),
+    fileName: "projets.csv",
+    rowCount: mapped.length,
+    truncated,
+    scope: "all",
+  };
+}
+
+type RevenueExportRow = {
+  id: string; projectId: string; clientId: string; creditNoteForId: string;
+  kind: string; currency: string; amount: string; issuedOn: string;
+  dueOn: string; recognizedOn: string; recognizedAmount: string;
+  notes: string; createdAt: string; updatedAt: string;
+};
+
+const REVENUE_COLUMNS: CsvColumn<RevenueExportRow>[] = [
+  { key: "id", header: "id" },
+  { key: "projectId", header: "projet_id" },
+  { key: "clientId", header: "client_id" },
+  { key: "creditNoteForId", header: "avoir_pour_id" },
+  { key: "kind", header: "type" },
+  { key: "currency", header: "devise" },
+  { key: "amount", header: "montant" },
+  { key: "issuedOn", header: "emis_le" },
+  { key: "dueOn", header: "echeance" },
+  { key: "recognizedOn", header: "reconnu_le" },
+  { key: "recognizedAmount", header: "montant_reconnu" },
+  { key: "notes", header: "notes" },
+  { key: "createdAt", header: "cree_le" },
+  { key: "updatedAt", header: "modifie_le" },
+];
+
+export async function exportRevenue(user: SessionUser): Promise<ExportFile> {
+  const rows = await getPrisma().revenueDocument.findMany({
+    where: { workspaceId: user.workspace.id },
+    orderBy: [{ issuedOn: "desc" }, { id: "asc" }],
+    take: READ_LIMIT,
+    select: {
+      id: true, projectId: true, clientId: true, creditNoteForId: true,
+      kind: true, currency: true, amount: true, issuedOn: true, dueOn: true,
+      recognizedOn: true, recognizedAmount: true, notes: true,
+      createdAt: true, updatedAt: true,
+    },
+  });
+  const truncated = rows.length > EXPORT_ROW_LIMIT;
+  const mapped = rows.slice(0, EXPORT_ROW_LIMIT).map<RevenueExportRow>((row) => ({
+    id: row.id,
+    projectId: row.projectId,
+    clientId: row.clientId ?? "",
+    creditNoteForId: row.creditNoteForId ?? "",
+    kind: row.kind,
+    currency: row.currency,
+    amount: fixed(row.amount),
+    issuedOn: day(row.issuedOn),
+    dueOn: day(row.dueOn),
+    recognizedOn: day(row.recognizedOn),
+    recognizedAmount: fixed(row.recognizedAmount),
+    notes: row.notes ?? "",
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }));
+  return {
+    entity: "revenue",
+    csv: toCsv(mapped, REVENUE_COLUMNS),
+    fileName: "revenus.csv",
+    rowCount: mapped.length,
+    truncated,
+    scope: "all",
+  };
+}
+
+type AgentExportRow = {
+  id: string; name: string; status: string; createdAt: string; updatedAt: string;
+};
+
+const AGENT_COLUMNS: CsvColumn<AgentExportRow>[] = [
+  { key: "id", header: "id" },
+  { key: "name", header: "nom" },
+  { key: "status", header: "statut" },
+  { key: "createdAt", header: "cree_le" },
+  { key: "updatedAt", header: "modifie_le" },
+];
+
+export async function exportAgents(user: SessionUser): Promise<ExportFile> {
+  const rows = await getPrisma().agent.findMany({
+    where: { workspaceId: user.workspace.id },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+    take: READ_LIMIT,
+    select: { id: true, name: true, status: true, createdAt: true, updatedAt: true },
+  });
+  const truncated = rows.length > EXPORT_ROW_LIMIT;
+  const mapped = rows.slice(0, EXPORT_ROW_LIMIT).map<AgentExportRow>((row) => ({
+    id: row.id,
+    name: row.name,
+    status: row.status,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }));
+  return {
+    entity: "agents",
+    csv: toCsv(mapped, AGENT_COLUMNS),
+    fileName: "agents.csv",
+    rowCount: mapped.length,
+    truncated,
+    scope: "all",
+  };
+}
+
+type RecommendationExportRow = {
+  id: string; userId: string; categoryId: string; currency: string;
+  targetYear: string; targetMonth: string; formulaVersion: string;
+  proposedAmount: string; previousAmount: string; status: string;
+  evidence: string; budgetId: string; createdAt: string; decidedAt: string;
+};
+
+const RECOMMENDATION_COLUMNS: CsvColumn<RecommendationExportRow>[] = [
+  { key: "id", header: "id" },
+  { key: "userId", header: "membre_id" },
+  { key: "categoryId", header: "categorie_id" },
+  { key: "currency", header: "devise" },
+  { key: "targetYear", header: "annee_cible" },
+  { key: "targetMonth", header: "mois_cible" },
+  { key: "formulaVersion", header: "version_formule" },
+  { key: "proposedAmount", header: "montant_propose" },
+  { key: "previousAmount", header: "montant_precedent" },
+  { key: "status", header: "statut" },
+  { key: "evidence", header: "preuves" },
+  { key: "budgetId", header: "budget_id" },
+  { key: "createdAt", header: "cree_le" },
+  { key: "decidedAt", header: "decide_le" },
+];
+
+export async function exportRecommendations(user: SessionUser): Promise<ExportFile> {
+  const rows = await getPrisma().budgetRecommendation.findMany({
+    where: { workspaceId: user.workspace.id },
+    orderBy: [{ decidedAt: "desc" }, { id: "asc" }],
+    take: READ_LIMIT,
+    select: {
+      id: true, userId: true, categoryId: true, currency: true, targetYear: true,
+      targetMonth: true, formulaVersion: true, proposedAmount: true,
+      previousAmount: true, status: true, evidence: true, budgetId: true,
+      createdAt: true, decidedAt: true,
+    },
+  });
+  const truncated = rows.length > EXPORT_ROW_LIMIT;
+  const mapped = rows.slice(0, EXPORT_ROW_LIMIT).map<RecommendationExportRow>((row) => ({
+    id: row.id,
+    userId: row.userId ?? "",
+    categoryId: row.categoryId,
+    currency: row.currency,
+    targetYear: String(row.targetYear),
+    targetMonth: String(row.targetMonth),
+    formulaVersion: String(row.formulaVersion),
+    proposedAmount: fixed(row.proposedAmount),
+    previousAmount: fixed(row.previousAmount),
+    status: row.status,
+    evidence: JSON.stringify(row.evidence),
+    budgetId: row.budgetId ?? "",
+    createdAt: iso(row.createdAt),
+    decidedAt: iso(row.decidedAt),
+  }));
+  return {
+    entity: "recommendations",
+    csv: toCsv(mapped, RECOMMENDATION_COLUMNS),
+    fileName: "recommandations.csv",
+    rowCount: mapped.length,
+    truncated,
+    scope: "all",
+  };
+}
+
 /* -------------------------------------------------------------------------- */
 /* Dispatch                                                                   */
 /* -------------------------------------------------------------------------- */
@@ -762,5 +1192,17 @@ export async function buildExport(
       return exportGoals(user, params);
     case "alerts":
       return exportAlerts(user, params);
+    case "costs":
+      return exportCosts(user);
+    case "allocations":
+      return exportAllocations(user);
+    case "projects":
+      return exportProjects(user);
+    case "revenue":
+      return exportRevenue(user);
+    case "agents":
+      return exportAgents(user);
+    case "recommendations":
+      return exportRecommendations(user);
   }
 }

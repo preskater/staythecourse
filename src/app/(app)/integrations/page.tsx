@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   Badge,
   Card,
@@ -11,6 +12,7 @@ import {
 import { requirePermission } from "@/lib/auth/guard";
 import { ModuleDisabled } from "@/components/module-disabled";
 import { hasModule } from "@/modules/catalog/catalog";
+import { hasPermission } from "@/modules/identity/permissions";
 import { formatInstant } from "@/lib/dates";
 import { readSearchParam } from "@/lib/search-params";
 import { readTableSort } from "@/lib/table-sort";
@@ -73,6 +75,14 @@ const STATUS_MESSAGES: Record<string, { tone: "info" | "warning" | "error"; text
     tone: "error",
     text: "Connexion refusée : vérifiez le fournisseur, l'URL d'instance et le jeton.",
   },
+  deleted: {
+    tone: "info",
+    text: "Connexion supprimée : jeton local détruit, données fournisseur effacées. Pensez à révoquer le jeton chez le fournisseur si ce n'est pas déjà fait.",
+  },
+  not_found: {
+    tone: "warning",
+    text: "Connexion introuvable dans cet espace.",
+  },
 };
 
 /** Read-only scopes, displayed so the requested permissions stay explicit. */
@@ -95,6 +105,7 @@ export default async function IntegrationsPage({
     return <ModuleDisabled moduleKey="development" workspace={user.workspace} />;
   }
   const params = await searchParams;
+  const canManageCredentials = hasPermission(user.workspace, "manage-credentials");
   const [connections, issues, milestones, runs, projects, cacheEntries, ciRepositories] =
     await Promise.all([
       listConnections(user.workspace.id),
@@ -342,21 +353,31 @@ export default async function IntegrationsPage({
                     )}
                   </td>
                   <td className={tdClass}>
-                    <form action={syncConnectionAction}>
-                      <input type="hidden" name="connectionId" value={connection.id} />
-                      {/* A synchronisation must not lose the repository being read. */}
-                      <input
-                        type="hidden"
-                        name="repository"
-                        value={selectedRepository ?? ""}
-                      />
-                      <button
-                        type="submit"
-                        className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                      >
-                        Synchroniser
-                      </button>
-                    </form>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <form action={syncConnectionAction}>
+                        <input type="hidden" name="connectionId" value={connection.id} />
+                        {/* A synchronisation must not lose the repository being read. */}
+                        <input
+                          type="hidden"
+                          name="repository"
+                          value={selectedRepository ?? ""}
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                        >
+                          Synchroniser
+                        </button>
+                      </form>
+                      {canManageCredentials ? (
+                        <Link
+                          href={`/integrations/${connection.id}/delete`}
+                          className="rounded-md border border-rose-300 px-3 py-1.5 text-sm text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-400 dark:hover:bg-rose-950"
+                        >
+                          Supprimer
+                        </Link>
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}
