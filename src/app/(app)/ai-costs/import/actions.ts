@@ -55,9 +55,9 @@ function entryInput(row: CostImportRowSubmission, importId: string, capturedAt: 
 }
 
 export async function importCostsAction(values: unknown): Promise<CostImportActionResult> {
-  const user = await requireModule("ai-costs", "write");
+  const user = await requireModule("ai-costs", "write-developer");
 
-  if (!canManageBusinessRecords(user.workspace.role)) {
+  if (!canManageBusinessRecords(user.workspace)) {
     return { status: "error", message: COST_IMPORT_MANAGER_MESSAGE };
   }
 

@@ -106,13 +106,27 @@ describe("startBankConnectionAction", () => {
       startBankConnectionAction(form({ bankId: "280001" })),
     ).rejects.toThrow("redirect:https://webform-sandbox.finapi.test/wf/1");
 
-    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write");
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write-financial");
     expect(startConnectionAuthorizationMock).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       userId: "user-1",
       sessionId: "session-1",
       bankId: "280001",
     });
+  });
+
+  it("refuses connecting without the manage-credentials permission", async () => {
+    requireModuleMock.mockResolvedValue({
+      ...user,
+      workspace: { ...user.workspace, kind: "FAMILY", role: "MEMBER" },
+    });
+
+    await expect(
+      startBankConnectionAction(form({ bankId: "280001" })),
+    ).rejects.toThrow("not-found");
+
+    expect(startConnectionAuthorizationMock).not.toHaveBeenCalled();
+    expect(redirectMock).not.toHaveBeenCalled();
   });
 
   it("refuses a missing bank identifier before any provider call", async () => {
@@ -199,7 +213,7 @@ describe("searchBanksAction", () => {
   it("requires the budget read permission and returns safe bank options", async () => {
     const result = await searchBanksAction("Banque");
 
-    expect(requireModuleMock).toHaveBeenCalledWith("budget", "read");
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "read-financial");
     expect(searchBanksMock).toHaveBeenCalledWith("Banque");
     expect(result).toEqual({
       status: "ok",
@@ -233,7 +247,7 @@ describe("mapBankAccountAction", () => {
 
     const result = await mapBankAccountAction(values);
 
-    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write");
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write-financial");
     expect(mapBankAccountMock).toHaveBeenCalledWith({
       ...values,
       workspaceId: "ws-1",

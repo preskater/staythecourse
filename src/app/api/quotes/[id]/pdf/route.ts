@@ -1,4 +1,5 @@
-import { requireApiAccess } from "@/lib/auth/guard";
+import { forbiddenResponse, requireApiAccess } from "@/lib/auth/guard";
+import { hasPermission } from "@/modules/identity/permissions";
 import { recordAuditEvent, recordAuditEventSafely } from "@/modules/audit/repository";
 import { toQuoteDocumentData } from "@/modules/micro-business/quotes";
 import { renderQuotePdf } from "@/modules/micro-business/quote-pdf";
@@ -24,6 +25,9 @@ export async function GET(
   const user = await requireApiAccess("export", "micro-business");
   if (user instanceof Response) {
     return user;
+  }
+  if (!hasPermission(user.workspace, "read-financial")) {
+    return forbiddenResponse();
   }
 
   const { id } = await context.params;

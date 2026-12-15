@@ -15,6 +15,8 @@ const auditSafeMock = vi.fn();
 
 vi.mock("@/lib/auth/guard", () => ({
   requireApiAccess: (...args: unknown[]) => requireApiAccessMock(...args),
+  forbiddenResponse: () =>
+    Response.json({ error: "forbidden" }, { status: 403, headers: { "Cache-Control": "no-store" } }),
 }));
 vi.mock("@/modules/identity/workspace", () => ({
   canManageBusinessRecords: (...args: unknown[]) => canManageMock(...args),
@@ -93,6 +95,23 @@ beforeEach(() => {
 });
 
 describe("GET /api/quotes/data", () => {
+  it("refuses the backup when read-financial is denied, before any read", async () => {
+    requireApiAccessMock.mockResolvedValue({
+      ...user,
+      workspace: {
+        ...user.workspace,
+        role: "MEMBER",
+        permissionOverrides: [{ permission: "read-financial", effect: "DENY" }],
+      },
+    });
+
+    const response = await GET();
+
+    expect(response.status).toBe(403);
+    expect(getSellerSettingMock).not.toHaveBeenCalled();
+    expect(auditMock).not.toHaveBeenCalled();
+  });
+
   it("returns the guard's response untouched", async () => {
     const refused = Response.json({ error: "forbidden" }, { status: 403 });
     requireApiAccessMock.mockResolvedValue(refused);

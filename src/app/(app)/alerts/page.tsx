@@ -1,6 +1,7 @@
 import { Badge, Card, EmptyState, PageHeader } from "@/components/ui";
 import { requireUser } from "@/lib/auth/guard";
 import { formatInstant } from "@/lib/dates";
+import { readableModules } from "@/modules/identity/permissions";
 import { viewerOf } from "@/modules/identity/scope";
 import {
   ALERT_STATUS_LABELS,
@@ -41,8 +42,10 @@ export default async function AlertsPage() {
   await refreshAlerts(viewerOf(user), { now });
 
   const [allAlerts, ruleRows] = await Promise.all([listAlerts(viewerOf(user)), listAlertRules(user.workspace.id)]);
-  // An inactive module's alerts stay stored, untouched, and come back with the module.
-  const alerts = allAlerts.filter((alert) => isAlertVisible(alert.kind, user.workspace.modules));
+  // An inactive or unreadable module's alerts stay stored, untouched, and come back
+  // when the module is active and readable again.
+  const readable = readableModules(user.workspace, user.workspace.modules);
+  const alerts = allAlerts.filter((alert) => isAlertVisible(alert.kind, readable));
 
   const active = alerts.filter((alert) => alert.status === "ACTIVE");
   const history = alerts.filter((alert) => alert.status !== "ACTIVE");

@@ -12,7 +12,7 @@ import {
   thClass,
 } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { currentMonthKey, formatMonthLabel, isValidMonthKey, parseMonthKey } from "@/lib/dates";
 import type { SearchParamsInput } from "@/lib/search-params";
 import { hasModule } from "@/modules/catalog/catalog";
@@ -63,7 +63,7 @@ export default async function EngineeringPage({
   searchParams: Promise<SearchParamsInput>;
 }) {
   const params = await searchParams;
-  const user = await requireUser();
+  const user = await requirePermission("read-developer");
 
   if (!hasModule(user.workspace, "development")) {
     return <ModuleDisabled moduleKey="development" workspace={user.workspace} />;
@@ -72,7 +72,7 @@ export default async function EngineeringPage({
   const requested = typeof params.month === "string" ? params.month : null;
   const monthKey = isValidMonthKey(requested) ? requested : currentMonthKey();
   const { year, month } = parseMonthKey(monthKey);
-  const canReadLabour = hasPermission(user.workspace.role, "read-internal-rates");
+  const canReadLabour = hasPermission(user.workspace, "read-internal-rates");
   const agentsEnabled = hasModule(user.workspace, "agents");
 
   const report = await readEngineeringReport(user.workspace.id, monthKey, {

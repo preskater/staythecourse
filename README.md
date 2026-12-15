@@ -199,7 +199,7 @@ Working today:
   recent entry at or before the month wins, and a month before the first entry has no
   rate rather than a guessed default. Saving the same month corrects it; rates are never
   deleted and no stored amount is recomputed. Internal rates require the
-  `read-internal-rates` permission (owner only until M18-01): without it the page never
+  `read-internal-rates` permission (owner preset, adjustable by owner override in M18-01): without it the page never
   queries or renders them.
 - Recurring business expenses (`/micro-business/expenses`): software renewals,
   contractors, insurance and planning reserves, with monthly, quarterly or yearly

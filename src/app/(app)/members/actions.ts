@@ -18,12 +18,18 @@ import {
   invitationExpiry,
   inviteMemberSchema,
 } from "@/modules/identity/invitations";
-import { canGrantRole, hasPermission } from "@/modules/identity/permissions";
+import {
+  PERMISSIONS,
+  PERMISSION_EFFECTS,
+  canGrantRole,
+  hasPermission,
+} from "@/modules/identity/permissions";
 import {
   changeWorkspaceMemberRole,
   createWorkspaceInvitation,
   removeWorkspaceMember,
   revokeWorkspaceInvitation,
+  setWorkspaceMemberPermission,
   transferWorkspaceOwnership,
 } from "@/modules/identity/repository";
 import type { WorkspaceRole } from "@/modules/identity/workspace";
@@ -75,7 +81,7 @@ export async function inviteMemberAction(
 ): Promise<InviteMemberActionResult> {
   const user = await requireUser();
 
-  if (!hasPermission(user.workspace.role, "manage-members")) {
+  if (!hasPermission(user.workspace, "manage-members")) {
     return { status: "error", message: MANAGE_MESSAGE };
   }
 
@@ -84,7 +90,7 @@ export async function inviteMemberAction(
     return invalidResult(parsed.error);
   }
 
-  if (!canGrantRole(user.workspace.role, parsed.data.role)) {
+  if (!canGrantRole(user.workspace, parsed.data.role)) {
     return rejectedResult("role", "Vous ne pouvez pas attribuer ce rôle.");
   }
 
@@ -142,7 +148,7 @@ const invitationIdInput = z.object({ invitationId: z.string().trim().min(1) });
 export async function revokeInvitationAction(values: unknown): Promise<ActionResult> {
   const user = await requireUser();
 
-  if (!hasPermission(user.workspace.role, "manage-members")) {
+  if (!hasPermission(user.workspace, "manage-members")) {
     return { status: "error", message: MANAGE_MESSAGE };
   }
 
@@ -189,7 +195,7 @@ const memberIdInput = z.object({ userId: z.string().trim().min(1) });
 export async function removeMemberAction(values: unknown): Promise<ActionResult> {
   const user = await requireUser();
 
-  if (!hasPermission(user.workspace.role, "manage-members")) {
+  if (!hasPermission(user.workspace, "manage-members")) {
     return { status: "error", message: MANAGE_MESSAGE };
   }
 
@@ -241,7 +247,7 @@ const memberRoleInput = z.object({
 export async function changeMemberRoleAction(values: unknown): Promise<ActionResult> {
   const user = await requireUser();
 
-  if (!hasPermission(user.workspace.role, "manage-members")) {
+  if (!hasPermission(user.workspace, "manage-members")) {
     return { status: "error", message: MANAGE_MESSAGE };
   }
 
@@ -251,7 +257,7 @@ export async function changeMemberRoleAction(values: unknown): Promise<ActionRes
   }
 
   const nextRole: WorkspaceRole = parsed.data.role;
-  if (!canGrantRole(user.workspace.role, nextRole)) {
+  if (!canGrantRole(user.workspace, nextRole)) {
     // A quick refusal before the repository reads the target: the real check happens
     // there against the target's current role.
     return rejectedResult("role", "Vous ne pouvez pas attribuer ce rôle.");
@@ -343,5 +349,77 @@ export async function transferOwnershipAction(values: unknown): Promise<ActionRe
   return {
     status: "ok",
     message: "Propriété transférée. Vous êtes désormais administrateur de l'espace.",
+  };
+}
+
+const memberPermissionInput = z.object({
+  userId: z.string().trim().min(1),
+  permission: z.enum(PERMISSIONS),
+  effect: z.enum(PERMISSION_EFFECTS).nullable(),
+});
+
+/**
+ * Adjusts one fine-grained permission on a member (M18-01). Only the owner may edit
+ * overrides; the repository re-reads both memberships, and the change is audited with
+ * codes only.
+ */
+export async function setMemberPermissionAction(values: unknown): Promise<ActionResult> {
+  const user = await requireUser();
+
+  if (user.workspace.role !== "OWNER") {
+    return {
+      status: "error",
+      message: "Seul le propriétaire de l'espace peut ajuster les permissions.",
+    };
+  }
+
+  const parsed = memberPermissionInput.safeParse(values);
+  if (!parsed.success) {
+    return invalidResult(parsed.error);
+  }
+
+  let result;
+  try {
+    result = await setWorkspaceMemberPermission({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      targetUserId: parsed.data.userId,
+      permission: parsed.data.permission,
+      effect: parsed.data.effect,
+    });
+  } catch (error) {
+    return unexpectedResult("setWorkspaceMemberPermission", error);
+  }
+
+  if (result === "forbidden") {
+    return rejectedResult(
+      "permission",
+      "Permission refusée : le propriétaire conserve tous les droits.",
+    );
+  }
+  if (result === "not_found") {
+    return rejectedResult("userId", "Membre introuvable.");
+  }
+  if (result === "invalid") {
+    return rejectedResult("permission", "Permission inconnue.");
+  }
+
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action: "workspace.member_permission_change",
+    entityType: "USER",
+    entityId: parsed.data.userId,
+    outcome: "SUCCESS",
+    metadata: {
+      permission: parsed.data.permission,
+      effect: parsed.data.effect ?? "INHERIT",
+    },
+  });
+
+  revalidatePath("/members");
+  return {
+    status: "ok",
+    message: parsed.data.effect === null ? "Permission réinitialisée." : "Permission mise à jour.",
   };
 }

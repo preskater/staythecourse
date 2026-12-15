@@ -10,7 +10,7 @@ import {
   thClass,
 } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { hasModule } from "@/modules/catalog/catalog";
 import {
   buildAgentPerformance,
@@ -101,7 +101,7 @@ function UnknownCell({ unknown }: { unknown: AgentGroupMetrics["unknown"] }) {
  * or one run.
  */
 export default async function AgentsPage() {
-  const user = await requireUser();
+  const user = await requirePermission("read-developer");
 
   if (!hasModule(user.workspace, "agents")) {
     return <ModuleDisabled moduleKey="agents" workspace={user.workspace} />;

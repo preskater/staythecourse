@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Card, PageHeader, inputClass, submitClass } from "@/components/ui";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { ModuleDisabled } from "@/components/module-disabled";
 import { hasModule } from "@/modules/catalog/catalog";
 import {
@@ -115,7 +115,7 @@ export default async function PropertyCalendarPage({
       ? (requestedStatusValue as CalendarStatus)
       : "";
 
-  const user = await requireUser();
+  const user = await requirePermission("read-financial");
   // A direct link explains the state instead of a 404, and reads nothing of the module.
   if (!hasModule(user.workspace, "real-estate")) {
     return <ModuleDisabled moduleKey="real-estate" workspace={user.workspace} />;

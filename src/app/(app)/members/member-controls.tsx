@@ -4,11 +4,19 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import type { ActionResult } from "@/lib/actions";
 import type { InvitableRole } from "@/modules/identity/invitations";
+import {
+  PERMISSIONS,
+  PERMISSION_LABELS,
+  type Permission,
+  type PermissionEffect,
+  type PermissionOverride,
+} from "@/modules/identity/permissions";
 import type { WorkspaceRole } from "@/modules/identity/workspace";
 import {
   changeMemberRoleAction,
   removeMemberAction,
   revokeInvitationAction,
+  setMemberPermissionAction,
   transferOwnershipAction,
 } from "./actions";
 
@@ -199,5 +207,84 @@ export function RevokeInvitationButton({ invitationId }: { invitationId: string 
       </button>
       <Feedback error={error} message={message} />
     </span>
+  );
+}
+
+type EffectChoice = "INHERIT" | PermissionEffect;
+
+const EFFECT_LABELS: Record<EffectChoice, string> = {
+  INHERIT: "Hériter du rôle",
+  ALLOW: "Autoriser",
+  DENY: "Refuser",
+};
+
+/** Owner-only editor for one fine-grained override (M18-01). */
+export function MemberPermissionForm({
+  userId,
+  overrides,
+}: {
+  userId: string;
+  overrides: readonly PermissionOverride[];
+}) {
+  const { error, message, pending, run } = useMemberAction();
+  const [permission, setPermission] = useState<Permission>(PERMISSIONS[0]);
+  const [effect, setEffect] = useState<EffectChoice>(
+    () => (overrides.find((override) => override.permission === PERMISSIONS[0])?.effect as EffectChoice | undefined) ?? "INHERIT",
+  );
+
+  return (
+    <form
+      className="flex flex-wrap items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        run(() =>
+          setMemberPermissionAction({
+            userId,
+            permission,
+            effect: effect === "INHERIT" ? null : effect,
+          }),
+        );
+      }}
+    >
+      <select
+        aria-label="Permission à ajuster"
+        value={permission}
+        onChange={(event) => {
+          const next = event.target.value as Permission;
+          setPermission(next);
+          setEffect(
+            (overrides.find((override) => override.permission === next)?.effect as EffectChoice | undefined) ??
+              "INHERIT",
+          );
+        }}
+        className="rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+      >
+        {PERMISSIONS.map((value) => (
+          <option key={value} value={value}>
+            {PERMISSION_LABELS[value]}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="Effet de l'ajustement"
+        value={effect}
+        onChange={(event) => setEffect(event.target.value as EffectChoice)}
+        className="rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+      >
+        {(["INHERIT", "ALLOW", "DENY"] as EffectChoice[]).map((value) => (
+          <option key={value} value={value}>
+            {EFFECT_LABELS[value]}
+          </option>
+        ))}
+      </select>
+      <button
+        type="submit"
+        disabled={pending}
+        className="rounded-md border border-zinc-300 px-2 py-1 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
+      >
+        {pending ? "…" : "Enregistrer"}
+      </button>
+      <Feedback error={error} message={message} />
+    </form>
   );
 }

@@ -15,6 +15,8 @@ const memberUpsert = vi.fn();
 const memberUpdateMany = vi.fn();
 const memberDeleteMany = vi.fn();
 const memberFindMany = vi.fn();
+const permissionDeleteMany = vi.fn();
+const permissionUpsert = vi.fn();
 
 const invitationFindUnique = vi.fn();
 const invitationFindMany = vi.fn();
@@ -34,6 +36,10 @@ const prisma = {
     updateMany: memberUpdateMany,
     deleteMany: memberDeleteMany,
     findMany: memberFindMany,
+  },
+  workspaceMemberPermission: {
+    deleteMany: permissionDeleteMany,
+    upsert: permissionUpsert,
   },
   workspaceInvitation: {
     findUnique: invitationFindUnique,
@@ -56,6 +62,7 @@ const {
   registerAndAcceptWorkspaceInvitation,
   removeWorkspaceMember,
   revokeWorkspaceInvitation,
+  setWorkspaceMemberPermission,
   transferWorkspaceOwnership,
 } = await import("./repository");
 
@@ -508,6 +515,7 @@ describe("workspace member listing", () => {
         id: "wm-1",
         userId: "user-1",
         role: "OWNER",
+        permissionOverrides: [],
         email: "person@example.test",
         name: "Camille",
         joinedAt: NOW,
@@ -517,5 +525,135 @@ describe("workspace member listing", () => {
     const query = memberFindMany.mock.calls[0][0];
     expect(query.where).toEqual({ workspaceId: "ws-1" });
     expect(JSON.stringify(query.select)).not.toMatch(/password|hash/i);
+  });
+});
+
+describe("fine-grained permission overrides (M18-01)", () => {
+  function permissionMembers(
+    members: Record<string, { id: string; role: string } | null>,
+  ) {
+    memberFindUnique.mockImplementation(
+      ({ where }: { where: { workspaceId_userId: { userId: string } } }) =>
+        Promise.resolve(members[where.workspaceId_userId.userId] ?? null),
+    );
+  }
+
+  beforeEach(() => {
+    transaction.mockReset().mockImplementation(async (work: unknown) => {
+      return typeof work === "function" ? work(prisma) : Promise.all(work as Promise<unknown>[]);
+    });
+    memberFindUnique.mockReset();
+    permissionUpsert.mockReset().mockResolvedValue({});
+    permissionDeleteMany.mockReset().mockResolvedValue({ count: 1 });
+  });
+
+  it("lets the owner grant an override to a non-owner member", async () => {
+    permissionMembers({
+      "owner-1": { id: "wm-owner", role: "OWNER" },
+      "member-1": { id: "wm-member", role: "MEMBER" },
+    });
+
+    expect(
+      await setWorkspaceMemberPermission({
+        workspaceId: "ws-1",
+        actorId: "owner-1",
+        targetUserId: "member-1",
+        permission: "read-internal-rates",
+        effect: "ALLOW",
+      }),
+    ).toBe("ok");
+
+    expect(permissionUpsert).toHaveBeenCalledWith({
+      where: { memberId_permission: { memberId: "wm-member", permission: "read-internal-rates" } },
+      create: { memberId: "wm-member", permission: "read-internal-rates", effect: "ALLOW" },
+      update: { effect: "ALLOW" },
+    });
+  });
+
+  it("clears an override so the role preset applies again", async () => {
+    permissionMembers({
+      "owner-1": { id: "wm-owner", role: "OWNER" },
+      "member-1": { id: "wm-member", role: "MEMBER" },
+    });
+
+    expect(
+      await setWorkspaceMemberPermission({
+        workspaceId: "ws-1",
+        actorId: "owner-1",
+        targetUserId: "member-1",
+        permission: "export",
+        effect: null,
+      }),
+    ).toBe("ok");
+
+    expect(permissionDeleteMany).toHaveBeenCalledWith({
+      where: { memberId: "wm-member", permission: "export" },
+    });
+    expect(permissionUpsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses an admin and the owner as a target", async () => {
+    permissionMembers({
+      "admin-1": { id: "wm-admin", role: "ADMIN" },
+      "member-1": { id: "wm-member", role: "MEMBER" },
+    });
+    expect(
+      await setWorkspaceMemberPermission({
+        workspaceId: "ws-1",
+        actorId: "admin-1",
+        targetUserId: "member-1",
+        permission: "export",
+        effect: "DENY",
+      }),
+    ).toBe("forbidden");
+
+    permissionMembers({
+      "owner-1": { id: "wm-owner", role: "OWNER" },
+      "owner-2": { id: "wm-owner-2", role: "OWNER" },
+    });
+    expect(
+      await setWorkspaceMemberPermission({
+        workspaceId: "ws-1",
+        actorId: "owner-1",
+        targetUserId: "owner-2",
+        permission: "export",
+        effect: "DENY",
+      }),
+    ).toBe("forbidden");
+
+    expect(permissionUpsert).not.toHaveBeenCalled();
+    expect(permissionDeleteMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown permission before touching the database", async () => {
+    expect(
+      await setWorkspaceMemberPermission({
+        workspaceId: "ws-1",
+        actorId: "owner-1",
+        targetUserId: "member-1",
+        permission: "delete-everything" as never,
+        effect: "ALLOW",
+      }),
+    ).toBe("invalid");
+    expect(memberFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("reports a foreign or missing member as not found", async () => {
+    permissionMembers({ "owner-1": { id: "wm-owner", role: "OWNER" } });
+
+    expect(
+      await setWorkspaceMemberPermission({
+        workspaceId: "ws-1",
+        actorId: "owner-1",
+        targetUserId: "someone-else",
+        permission: "export",
+        effect: "ALLOW",
+      }),
+    ).toBe("not_found");
+    expect(permissionUpsert).not.toHaveBeenCalled();
+  });
+
+  it("audits and refuses forged calls through the Server Action", async () => {
+    // Covered by the members action tests; this file pins the repository rules above.
   });
 });

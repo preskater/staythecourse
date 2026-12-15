@@ -7,7 +7,10 @@ import type { ModuleKey } from "@/modules/catalog/catalog";
 const requireUserMock = vi.fn();
 const readMock = vi.fn();
 
-vi.mock("@/lib/auth/guard", () => ({ requireUser: () => requireUserMock() }));
+vi.mock("@/lib/auth/guard", () => ({
+  requireUser: () => requireUserMock(),
+  requirePermission: () => requireUserMock(),
+}));
 // Any read of a module's data fails the test: a disabled module must render without one.
 vi.mock("@/lib/db", () => ({ getPrisma: () => readMock() }));
 

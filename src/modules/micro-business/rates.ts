@@ -3,8 +3,7 @@ import { z } from "zod";
 import { formatMonthLabel, isValidMonthKey } from "@/lib/dates";
 import type { Currency } from "@/lib/money";
 import { amount, currencyCode } from "@/lib/validation";
-import { hasPermission } from "@/modules/identity/permissions";
-import type { WorkspaceRole } from "@/modules/identity/workspace";
+import { hasPermission, type PermissionAccess } from "@/modules/identity/permissions";
 
 /**
  * Rate cards and loaded labour costs (M10-03).
@@ -81,13 +80,13 @@ export function resolveEffectiveRate<T extends RateChangePoint>(
 }
 
 /**
- * Whether the role may see the confidential internal cost rates.
+ * Whether the membership may see the confidential internal cost rates.
  *
  * One check for the page, the actions and the DTO path: without it, the rows are never
  * queried, so no field can leak through a component or a log.
  */
-export function canReadInternalRates(role: WorkspaceRole): boolean {
-  return hasPermission(role, "read-internal-rates");
+export function canReadInternalRates(access: PermissionAccess): boolean {
+  return hasPermission(access, "read-internal-rates");
 }
 
 const MONTH_MESSAGE = "Mois attendu au format AAAA-MM.";

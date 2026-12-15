@@ -9,6 +9,7 @@ import {
   type ActionResult,
 } from "@/lib/actions";
 import { requireModule } from "@/lib/auth/guard";
+import { hasPermission } from "@/modules/identity/permissions";
 import {
   disconnectBankConnection,
   mapBankAccount,
@@ -31,9 +32,11 @@ import {
 /**
  * Server Actions for the bank connection lifecycle (M20-02).
  *
- * Each action starts from `requireModule("budget", "write")`: the session, the active
- * workspace and the budget entitlement are checked server-side, and the connection is
- * re-read with the workspace scope inside the service. The browser cannot name another
+ * Each action starts from `requireModule("budget", …-financial)`: the session, the
+ * active workspace and the financial permission are checked server-side. The connection
+ * lifecycle (start, reauthorize, disconnect) also requires `manage-credentials`; the
+ * personal-workspace scope is checked by `isBankOwnerAllowed`. The connection is re-read
+ * with the workspace scope inside the service: the browser cannot name another
  * workspace or connection.
  */
 
@@ -47,7 +50,7 @@ const bankSearchQuerySchema = z
   .max(80);
 
 export async function searchBanksAction(query: unknown): Promise<BankSearchResult> {
-  const user = await requireModule("budget", "read");
+  const user = await requireModule("budget", "read-financial");
 
   if (!isBankOwnerAllowed(user.workspace)) {
     notFound();
@@ -65,9 +68,9 @@ export async function searchBanksAction(query: unknown): Promise<BankSearchResul
 }
 
 export async function startBankConnectionAction(formData: FormData): Promise<void> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
-  if (!isBankOwnerAllowed(user.workspace)) {
+  if (!isBankOwnerAllowed(user.workspace) || !hasPermission(user.workspace, "manage-credentials")) {
     notFound();
   }
   const bankId = bankIdSchema.safeParse(formData.get("bankId"));
@@ -94,9 +97,9 @@ export async function startBankConnectionAction(formData: FormData): Promise<voi
 export async function reauthorizeBankConnectionAction(
   formData: FormData,
 ): Promise<void> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
-  if (!isBankOwnerAllowed(user.workspace)) {
+  if (!isBankOwnerAllowed(user.workspace) || !hasPermission(user.workspace, "manage-credentials")) {
     notFound();
   }
   const connectionId = connectionIdSchema.safeParse(formData.get("connectionId"));
@@ -122,9 +125,9 @@ export async function reauthorizeBankConnectionAction(
 export async function disconnectBankConnectionAction(
   formData: FormData,
 ): Promise<void> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
-  if (!isBankOwnerAllowed(user.workspace)) {
+  if (!isBankOwnerAllowed(user.workspace) || !hasPermission(user.workspace, "manage-credentials")) {
     notFound();
   }
   const connectionId = connectionIdSchema.safeParse(formData.get("connectionId"));
@@ -150,7 +153,7 @@ export async function disconnectBankConnectionAction(
 
 /** Links one external account to an existing or newly created internal account. */
 export async function mapBankAccountAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   if (!isBankOwnerAllowed(user.workspace)) {
     notFound();
@@ -176,7 +179,7 @@ export async function mapBankAccountAction(values: unknown): Promise<ActionResul
 
 /** Removes the mapping only; imported transactions stay on the internal account. */
 export async function unmapBankAccountAction(linkId: unknown): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   if (!isBankOwnerAllowed(user.workspace)) {
     notFound();
@@ -235,7 +238,7 @@ function syncNoticeKey(result: BankSyncResult): string {
 
 /** Manual refresh. The service applies the cooldown and the daily provider cap. */
 export async function syncBankConnectionAction(formData: FormData): Promise<void> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   if (!isBankOwnerAllowed(user.workspace)) {
     notFound();

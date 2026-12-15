@@ -9,7 +9,7 @@ import {
   thClass,
 } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { todayDateOnly } from "@/lib/dates";
 import { publicEnv } from "@/lib/env";
 import type { SearchParamsInput } from "@/lib/search-params";
@@ -68,7 +68,7 @@ export default async function AiCostsPage({
   searchParams: Promise<SearchParamsInput>;
 }) {
   const params = await searchParams;
-  const user = await requireUser();
+  const user = await requirePermission("read-developer");
 
   if (!hasModule(user.workspace, "ai-costs")) {
     return <ModuleDisabled moduleKey="ai-costs" workspace={user.workspace} />;
@@ -90,7 +90,7 @@ export default async function AiCostsPage({
         <AiCostsTabs current="subscriptions" />
         <SubscriptionsSection
           workspaceId={user.workspace.id}
-          canWrite={hasPermission(user.workspace.role, "write")}
+          canWrite={hasPermission(user.workspace, "write-developer")}
           cycle={cycle}
         />
       </>
@@ -127,7 +127,7 @@ export default async function AiCostsPage({
         <AiCostsTabs current="budgets" />
         <BudgetsSection
           workspaceId={user.workspace.id}
-          canWrite={hasPermission(user.workspace.role, "write")}
+          canWrite={hasPermission(user.workspace, "write-developer")}
           cycle={cycle}
         />
       </>

@@ -27,7 +27,7 @@ const CONSEQUENCES: Partial<Record<ModuleKey, string>> = {
 export default async function ModulesPage() {
   const user = await requireUser();
   const { workspace } = user;
-  const canManage = hasPermission(workspace.role, "manage-modules");
+  const canManage = hasPermission(workspace, "manage-modules");
   const modules = MODULE_KEYS.filter((key) => MODULE_CATALOG[key].nav);
 
   return (

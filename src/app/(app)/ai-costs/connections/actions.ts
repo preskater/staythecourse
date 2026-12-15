@@ -10,21 +10,20 @@ import {
   revalidateAiConnection,
   revokeAiConnection,
 } from "@/modules/ai-costs/connections";
-import { canManageBusinessRecords } from "@/modules/identity/workspace";
 
 /**
  * Server Actions of the AI provider connections (M11-05).
  *
- * Each action re-checks the session, the module and the role on the server, and only
- * looks connections up inside the signed-in workspace. The secret travels once, in
- * the form body; it is never put in a redirect URL, a return value or a log.
+ * Each action re-checks the session, the module and the credential permission on the
+ * server (M18-01), and only looks connections up inside the signed-in workspace. The
+ * secret travels once, in the form body; it is never put in a redirect URL, a return
+ * value or a log.
  */
 
 const PAGE = "/ai-costs/connections";
 
 async function guard() {
-  const user = await requireModule("ai-costs", "write");
-  if (!canManageBusinessRecords(user.workspace.role)) redirect(`${PAGE}?status=forbidden`);
+  const user = await requireModule("ai-costs", "manage-credentials");
   return { workspaceId: user.workspace.id, actorId: user.id };
 }
 

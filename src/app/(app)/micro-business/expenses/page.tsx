@@ -9,7 +9,7 @@ import {
   thClass,
 } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { formatDateOnly, toDateOnlyString, todayDateOnly } from "@/lib/dates";
 import { publicEnv } from "@/lib/env";
 import { formatMoney } from "@/lib/money";
@@ -48,13 +48,13 @@ function periodLabel(expense: BusinessExpenseRecord): string {
  * payment is made.
  */
 export default async function ExpensesPage() {
-  const user = await requireUser();
+  const user = await requirePermission("read-financial");
 
   if (!hasModule(user.workspace, "micro-business")) {
     return <ModuleDisabled moduleKey="micro-business" workspace={user.workspace} />;
   }
 
-  const canManage = canManageBusinessRecords(user.workspace.role);
+  const canManage = canManageBusinessRecords(user.workspace);
   const expenses = await listBusinessExpenses(user.workspace.id);
 
   const asOf = todayDateOnly(publicEnv.NEXT_PUBLIC_DEFAULT_TIME_ZONE);

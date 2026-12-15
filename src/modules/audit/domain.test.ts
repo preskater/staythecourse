@@ -183,6 +183,7 @@ describe("AUDIT_ACTIONS", () => {
       "workspace.invitation_accept",
       "workspace.member_remove",
       "workspace.member_role_change",
+      "workspace.member_permission_change",
       "workspace.ownership_transfer",
       "integration.connect",
       "integration.sync",

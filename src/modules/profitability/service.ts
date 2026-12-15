@@ -10,7 +10,7 @@ import {
 /**
  * The one entry point every profitability view uses (M15-01): read the workspace's
  * inputs, then run the pure calculation. Margins expose internal costs, so they follow
- * the confidential-rates permission (owner only until M18-01 refines it).
+ * the confidential-rates permission (owner preset, adjustable by owner override).
  */
 
 export class ProfitabilityForbiddenError extends Error {
@@ -21,7 +21,7 @@ export class ProfitabilityForbiddenError extends Error {
 }
 
 export function canReadProfitability(user: Pick<SessionUser, "workspace">): boolean {
-  return hasPermission(user.workspace.role, "read-internal-rates");
+  return hasPermission(user.workspace, "read-internal-rates");
 }
 
 export async function getProjectProfitability(

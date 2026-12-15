@@ -59,10 +59,25 @@ describe("resolveEffectiveRate", () => {
 
 describe("canReadInternalRates", () => {
   it("grants the confidential rates to the owner only", () => {
-    expect(canReadInternalRates("OWNER")).toBe(true);
-    expect(canReadInternalRates("ADMIN")).toBe(false);
-    expect(canReadInternalRates("MEMBER")).toBe(false);
-    expect(canReadInternalRates("VIEWER")).toBe(false);
+    expect(canReadInternalRates({ role: "OWNER" })).toBe(true);
+    expect(canReadInternalRates({ role: "ADMIN" })).toBe(false);
+    expect(canReadInternalRates({ role: "MEMBER" })).toBe(false);
+    expect(canReadInternalRates({ role: "VIEWER" })).toBe(false);
+  });
+
+  it("grants the rates when the owner overrides the role preset", () => {
+    expect(
+      canReadInternalRates({
+        role: "ADMIN",
+        permissionOverrides: [{ permission: "read-internal-rates", effect: "ALLOW" }],
+      }),
+    ).toBe(true);
+    expect(
+      canReadInternalRates({
+        role: "ADMIN",
+        permissionOverrides: [{ permission: "read-internal-rates", effect: "DENY" }],
+      }),
+    ).toBe(false);
   });
 });
 

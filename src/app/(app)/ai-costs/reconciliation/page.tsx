@@ -1,7 +1,7 @@
 import Decimal from "decimal.js";
 import { Badge, Card, EmptyState, Notice, PageHeader, TableShell, inputClass, tdClass, thClass } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { currentMonthKey, formatMonthLabel, isValidMonthKey, monthRange, parseMonthKey } from "@/lib/dates";
 import { assertCurrency, formatMoney } from "@/lib/money";
 import type { SearchParamsInput } from "@/lib/search-params";
@@ -62,7 +62,7 @@ const list = (rows: { currency: string; amount: string }[]) =>
  */
 export default async function ReconciliationPage({ searchParams }: { searchParams: Promise<SearchParamsInput> }) {
   const params = await searchParams;
-  const user = await requireUser();
+  const user = await requirePermission("read-developer");
 
   if (!hasModule(user.workspace, "ai-costs")) {
     return <ModuleDisabled moduleKey="ai-costs" workspace={user.workspace} />;
@@ -73,7 +73,7 @@ export default async function ReconciliationPage({ searchParams }: { searchParam
   const { year, month: monthNumber } = parseMonthKey(monthKey);
   const range = monthRange(year, monthNumber);
   const workspaceId = user.workspace.id;
-  const canManage = canManageBusinessRecords(user.workspace.role);
+  const canManage = canManageBusinessRecords(user.workspace);
 
   let month: ReconciliationMonth | null = null;
   let rates: InvoiceRateOption[] = [];

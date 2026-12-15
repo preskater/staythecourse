@@ -13,6 +13,7 @@ import { requireUser } from "@/lib/auth/guard";
 import { formatInstant } from "@/lib/dates";
 import { readSearchParam, type SearchParamsInput } from "@/lib/search-params";
 import { hasModule } from "@/modules/catalog/catalog";
+import { canReadModule } from "@/modules/identity/permissions";
 import { viewerOf } from "@/modules/identity/scope";
 import { STALE_AFTER_HOURS } from "@/modules/integrations/domain";
 import {
@@ -47,10 +48,12 @@ export default async function SearchPage({
 
   const rawQuery = readSearchParam(params, "q");
   const query = normalizeSearchQuery(rawQuery);
-  const development = hasModule(user.workspace, "development");
+  const canRead = (key: "budget" | "real-estate" | "development") =>
+    hasModule(user.workspace, key) && canReadModule(user.workspace, key);
+  const development = canRead("development");
   const kinds = searchableKinds({
-    budget: hasModule(user.workspace, "budget"),
-    realEstate: hasModule(user.workspace, "real-estate"),
+    budget: canRead("budget"),
+    realEstate: canRead("real-estate"),
     development,
   });
 

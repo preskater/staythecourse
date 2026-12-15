@@ -77,6 +77,7 @@ import {
   type IntegrationProvider,
 } from "@/modules/integrations/domain";
 import { listConnections } from "@/modules/integrations/repository";
+import { canReadModule, readableModules } from "@/modules/identity/permissions";
 import type { Viewer } from "@/modules/identity/scope";
 import type { ActiveWorkspace, WorkspaceKind } from "@/modules/identity/workspace";
 import type { BillingModel, ProjectStatus } from "@/modules/micro-business/domain";
@@ -1055,7 +1056,9 @@ export async function readSituationSummary(input: {
   );
   const truncated: SummarySectionKey[] = [];
 
-  const has = (key: ModuleKey): boolean => workspace.modules.includes(key);
+  const active = (key: ModuleKey): boolean => workspace.modules.includes(key);
+  const readable = readableModules(workspace, workspace.modules);
+  const has = (key: ModuleKey): boolean => active(key) && canReadModule(workspace, key);
   // `scope=finance` narrows the document to the personal budget: the other modules are
   // reported as excluded rather than read and hidden, so the reader knows what is missing.
   const scoped = (key: ModuleKey): boolean =>
@@ -1068,12 +1071,21 @@ export async function readSituationSummary(input: {
       return { key, title: SUMMARY_SECTION_TITLES[key], included: true, reason: null };
     }
 
-    if (!has(requiredModule)) {
+    if (!active(requiredModule)) {
       return {
         key,
         title: SUMMARY_SECTION_TITLES[key],
         included: false,
         reason: `module « ${requiredModule} » inactif dans cet espace de travail`,
+      };
+    }
+
+    if (!has(requiredModule)) {
+      return {
+        key,
+        title: SUMMARY_SECTION_TITLES[key],
+        included: false,
+        reason: "donnée non accessible avec vos permissions actuelles",
       };
     }
 
@@ -1149,7 +1161,7 @@ export async function readSituationSummary(input: {
       alerts
         .filter(
           (alert) =>
-            isAlertVisible(alert.kind, workspace.modules) &&
+            isAlertVisible(alert.kind, readable) &&
             scoped(ALERT_KIND_MODULES[alert.kind]),
         )
         .map((alert) => {

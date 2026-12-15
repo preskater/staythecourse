@@ -62,6 +62,7 @@ const personal = {
   name: "Personnel",
   kind: "PERSONAL",
   role: "OWNER",
+  permissionOverrides: [],
   modules: ["budget", "real-estate", "development"],
 };
 
@@ -254,25 +255,25 @@ describe("requireModule", () => {
   });
 
   it("returns the session user when the module is active in their workspace", async () => {
-    expect((await requireModule("budget", "write")).workspace).toEqual(personal);
+    expect((await requireModule("budget", "write-financial")).workspace).toEqual(personal);
   });
 
   it("answers 404 when the module is not active in their workspace", async () => {
     listMembershipsMock.mockResolvedValue([{ ...personal, modules: ["real-estate"] }]);
 
-    await expect(requireModule("budget", "write")).rejects.toThrow("not-found");
+    await expect(requireModule("budget", "write-financial")).rejects.toThrow("not-found");
   });
 
   it("still redirects an anonymous visitor before looking at modules", async () => {
     authMock.mockResolvedValue(null);
 
-    await expect(requireModule("budget", "write")).rejects.toThrow("redirect:/login");
+    await expect(requireModule("budget", "write-financial")).rejects.toThrow("redirect:/login");
   });
 
   it.each(["OWNER", "ADMIN", "MEMBER"])("lets a %s write", async (role) => {
     listMembershipsMock.mockResolvedValue([{ ...personal, role }]);
 
-    await expect(requireModule("budget", "write")).resolves.toMatchObject({
+    await expect(requireModule("budget", "write-financial")).resolves.toMatchObject({
       workspace: { role },
     });
   });
@@ -280,13 +281,13 @@ describe("requireModule", () => {
   it("refuses a viewer's forged write call with a 404 and writes nothing", async () => {
     listMembershipsMock.mockResolvedValue([{ ...personal, role: "VIEWER" }]);
 
-    await expect(requireModule("budget", "write")).rejects.toThrow("not-found");
+    await expect(requireModule("budget", "write-financial")).rejects.toThrow("not-found");
   });
 
   it("still lets a viewer read the module", async () => {
     listMembershipsMock.mockResolvedValue([{ ...personal, role: "VIEWER" }]);
 
-    await expect(requireModule("budget", "read")).resolves.toMatchObject({
+    await expect(requireModule("budget", "read-financial")).resolves.toMatchObject({
       workspace: { role: "VIEWER" },
     });
   });
@@ -304,7 +305,7 @@ describe("requirePermission", () => {
   it.each(["OWNER", "ADMIN", "MEMBER"])("lets a %s write outside a module", async (role) => {
     listMembershipsMock.mockResolvedValue([{ ...personal, role }]);
 
-    await expect(requirePermission("write")).resolves.toMatchObject({
+    await expect(requirePermission("write-financial")).resolves.toMatchObject({
       workspace: { role },
     });
   });
@@ -312,7 +313,7 @@ describe("requirePermission", () => {
   it("refuses a viewer's forged write with a 404", async () => {
     listMembershipsMock.mockResolvedValue([{ ...personal, role: "VIEWER" }]);
 
-    await expect(requirePermission("write")).rejects.toThrow("not-found");
+    await expect(requirePermission("write-financial")).rejects.toThrow("not-found");
   });
 
   it("reserves module settings to owners and admins", async () => {
@@ -326,7 +327,25 @@ describe("requirePermission", () => {
   it("redirects an anonymous visitor before checking the role", async () => {
     authMock.mockResolvedValue(null);
 
-    await expect(requirePermission("write")).rejects.toThrow("redirect:/login");
+    await expect(requirePermission("write-financial")).rejects.toThrow("redirect:/login");
+  });
+
+  it("honours ALLOW and DENY overrides on the route guards", async () => {
+    listMembershipsMock.mockResolvedValue([
+      {
+        ...personal,
+        role: "ADMIN",
+        permissionOverrides: [
+          { permission: "read-internal-rates", effect: "ALLOW" },
+          { permission: "write-financial", effect: "DENY" },
+        ],
+      },
+    ]);
+
+    await expect(requirePermission("read-internal-rates")).resolves.toMatchObject({
+      workspace: { role: "ADMIN" },
+    });
+    await expect(requireModule("budget", "write-financial")).rejects.toThrow("not-found");
   });
 });
 
@@ -384,5 +403,28 @@ describe("requireApiAccess", () => {
     const result = await requireApiAccess("export", "budget");
 
     expect((result as Response).status).toBe(404);
+  });
+
+  it("honours an ALLOW override for a viewer and a DENY override for an admin", async () => {
+    listMembershipsMock.mockResolvedValue([
+      {
+        ...personal,
+        role: "VIEWER",
+        permissionOverrides: [{ permission: "export", effect: "ALLOW" }],
+      },
+    ]);
+    await expect(requireApiAccess("export", "budget")).resolves.toMatchObject({
+      workspace: { role: "VIEWER" },
+    });
+
+    listMembershipsMock.mockResolvedValue([
+      {
+        ...personal,
+        role: "ADMIN",
+        permissionOverrides: [{ permission: "export", effect: "DENY" }],
+      },
+    ]);
+    const denied = await requireApiAccess("export", "budget");
+    expect((denied as Response).status).toBe(403);
   });
 });

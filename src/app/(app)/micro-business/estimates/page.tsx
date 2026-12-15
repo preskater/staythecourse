@@ -9,7 +9,7 @@ import {
   thClass,
 } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { formatDateOnly } from "@/lib/dates";
 import {
   formatCents,
@@ -56,15 +56,15 @@ export default async function QuotesPage({
 }: {
   searchParams: Promise<SearchParamsInput>;
 }) {
-  const user = await requireUser();
+  const user = await requirePermission("read-financial");
 
   if (!hasModule(user.workspace, "micro-business")) {
     return <ModuleDisabled moduleKey="micro-business" workspace={user.workspace} />;
   }
 
   const params = await searchParams;
-  const canManage = canManageBusinessRecords(user.workspace.role);
-  const canExport = hasPermission(user.workspace.role, "export");
+  const canManage = canManageBusinessRecords(user.workspace);
+  const canExport = hasPermission(user.workspace, "export");
   const quotes = await listQuotes(user.workspace.id);
 
   const query = (readSearchParam(params, "q") ?? "").trim().toLocaleLowerCase("fr");

@@ -56,7 +56,7 @@ beforeEach(() => {
 describe("createAiSubscriptionAction", () => {
   it("checks the module and the write permission, saves, audits and books due renewals", async () => {
     expect((await createAiSubscriptionAction(VALID)).status).toBe("ok");
-    expect(requireModuleMock).toHaveBeenCalledWith("ai-costs", "write");
+    expect(requireModuleMock).toHaveBeenCalledWith("ai-costs", "write-developer");
     expect(createMock.mock.calls[0].slice(0, 2)).toEqual(["ws-1", "owner-1"]);
     expect(recordAuditMock).toHaveBeenCalledWith(
       expect.objectContaining({ action: "ai_subscription.create", entityId: "sub-1", metadata: { frequency: "MONTHLY", currency: "EUR", seats: 2 } }),

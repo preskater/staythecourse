@@ -8,7 +8,7 @@ const refreshAlertsMock = vi.fn();
 const revalidatePathMock = vi.fn();
 const recordAuditMock = vi.fn();
 
-vi.mock("@/lib/auth/guard", () => ({ requirePermission: (...args: unknown[]) => requirePermissionMock(...args) }));
+vi.mock("@/lib/auth/guard", () => ({ requireAnyPermission: (...args: unknown[]) => requirePermissionMock(...args) }));
 vi.mock("@/modules/alerts/repository", () => ({
   dismissAlert: (...args: unknown[]) => dismissAlertMock(...args),
   saveAlertRules: (...args: unknown[]) => saveAlertRulesMock(...args),
@@ -210,7 +210,7 @@ describe("forged writes", () => {
 
     await expect(dismissAlertAction({ id: "alert-1" })).rejects.toThrow("not-found");
 
-    expect(requirePermissionMock).toHaveBeenCalledWith("write");
+    expect(requirePermissionMock).toHaveBeenCalledWith(["write-financial", "write-developer"]);
     expect(dismissAlertMock).not.toHaveBeenCalled();
   });
 });

@@ -41,7 +41,7 @@ async function bookNow(workspaceId: string): Promise<void> {
 }
 
 export async function createAiSubscriptionAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("ai-costs", "write");
+  const user = await requireModule("ai-costs", "write-developer");
 
   const parsed = aiSubscriptionInputSchema.safeParse(values);
   if (!parsed.success) {
@@ -74,7 +74,7 @@ export async function createAiSubscriptionAction(values: unknown): Promise<Actio
 }
 
 export async function cancelAiSubscriptionAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("ai-costs", "write");
+  const user = await requireModule("ai-costs", "write-developer");
 
   const parsed = cancelSubscriptionInputSchema.safeParse(values);
   if (!parsed.success) {

@@ -1,6 +1,6 @@
 import { Badge, Card, EmptyState, Notice, PageHeader, TableShell, tdClass, thClass } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { formatInstant } from "@/lib/dates";
 import {
   ADAPTERS,
@@ -11,7 +11,7 @@ import {
 } from "@/modules/ai-costs/connections";
 import { listAiConnections } from "@/modules/ai-costs/connections.repository";
 import { hasModule } from "@/modules/catalog/catalog";
-import { canManageBusinessRecords } from "@/modules/identity/workspace";
+import { hasPermission } from "@/modules/identity/permissions";
 import { AiCostsTabs } from "../ai-costs-tabs";
 import { connectAiProviderAction, revalidateAiConnectionAction, revokeAiConnectionAction } from "./actions";
 
@@ -72,12 +72,12 @@ export default async function AiConnectionsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const user = await requireUser();
+  const user = await requirePermission("read-developer");
   if (!hasModule(user.workspace, "ai-costs")) {
     return <ModuleDisabled moduleKey="ai-costs" workspace={user.workspace} />;
   }
 
-  const canManage = canManageBusinessRecords(user.workspace.role);
+  const canManage = hasPermission(user.workspace, "manage-credentials");
   const [connections, params] = await Promise.all([
     canManage ? listAiConnections(user.workspace.id) : Promise.resolve([]),
     searchParams,

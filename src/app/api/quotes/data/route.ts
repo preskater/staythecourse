@@ -1,6 +1,7 @@
-import { requireApiAccess } from "@/lib/auth/guard";
+import { forbiddenResponse, requireApiAccess } from "@/lib/auth/guard";
 import { DEFAULT_TIME_ZONE, todayDateOnly } from "@/lib/dates";
 import { recordAuditEvent, recordAuditEventSafely } from "@/modules/audit/repository";
+import { hasPermission } from "@/modules/identity/permissions";
 import { canManageBusinessRecords } from "@/modules/identity/workspace";
 import {
   buildBusinessTransfer,
@@ -34,6 +35,9 @@ export async function GET(): Promise<Response> {
   const user = await requireApiAccess("export", "micro-business");
   if (user instanceof Response) {
     return user;
+  }
+  if (!hasPermission(user.workspace, "read-financial")) {
+    return forbiddenResponse();
   }
 
   const [seller, clients, quotes, paymentAccounts] = await Promise.all([
@@ -86,11 +90,11 @@ export async function GET(): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const user = await requireApiAccess("write", "micro-business");
+  const user = await requireApiAccess("write-financial", "micro-business");
   if (user instanceof Response) {
     return user;
   }
-  if (!canManageBusinessRecords(user.workspace.role)) {
+  if (!canManageBusinessRecords(user.workspace)) {
     return Response.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
   }
 

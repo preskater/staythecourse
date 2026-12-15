@@ -133,6 +133,15 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
     deleteWorkDay: [OWNER, date],
     dismissAlert: [VIEWER, "fixture", date],
     createImportedTransactions: [[{ userId: OWNER }]],
+    setWorkspaceMemberPermission: [
+      {
+        workspaceId: OWNER,
+        actorId: "actor",
+        targetUserId: "target",
+        permission: "export",
+        effect: "ALLOW",
+      },
+    ],
     applyAlertPlan: [
       VIEWER,
       { creates: [{ kind: "fixture", fingerprint: "fixture", inputs: {} }], refreshes: [], reopens: [], resolves: [] },

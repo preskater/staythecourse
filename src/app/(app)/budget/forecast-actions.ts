@@ -57,7 +57,7 @@ import { resolveTransactionInput } from "@/modules/budget/transactions";
  * would land in the wrong column the day it is confirmed.
  */
 export async function createRecurringEntryAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   const parsed = recurringEntryInputSchema.safeParse(values);
   if (!parsed.success) {
@@ -114,7 +114,7 @@ export async function createRecurringEntryAction(values: unknown): Promise<Actio
  * computed under a rule that no longer exists.
  */
 export async function updateRecurringEntryAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   const parsed = recurringEntryUpdateSchema.safeParse(values);
   if (!parsed.success) {
@@ -196,7 +196,7 @@ export async function updateRecurringEntryAction(values: unknown): Promise<Actio
  * Pending occurrences, on the other hand, are the series' own future and go with it.
  */
 export async function deleteRecurringEntryAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   const parsed = recordIdInput.safeParse(values);
   if (!parsed.success) {
@@ -236,7 +236,7 @@ export async function deleteRecurringEntryAction(values: unknown): Promise<Actio
  * (account, reference) instead of booking the line twice.
  */
 export async function confirmRecurringOccurrenceAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   const parsed = recordIdInput.safeParse(values);
   if (!parsed.success) {
@@ -340,7 +340,7 @@ async function decideOccurrence(
   values: unknown,
   context: string,
 ): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   const parsed = recordIdInput.safeParse(values);
   if (!parsed.success) {

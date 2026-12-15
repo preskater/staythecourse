@@ -16,9 +16,9 @@ export const BUSINESS_MANAGER_MESSAGE =
 export type BusinessManagerGuard = { user: SessionUser } | { refusal: ActionResult };
 
 export async function requireBusinessManager(): Promise<BusinessManagerGuard> {
-  const user = await requireModule("micro-business", "write");
+  const user = await requireModule("micro-business", "write-financial");
 
-  if (!canManageBusinessRecords(user.workspace.role)) {
+  if (!canManageBusinessRecords(user.workspace)) {
     return { refusal: { status: "error", message: BUSINESS_MANAGER_MESSAGE } };
   }
 

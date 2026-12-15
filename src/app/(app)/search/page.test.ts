@@ -18,7 +18,11 @@ vi.mock("@/modules/search/repository", () => ({
 
 const { default: SearchPage } = await import("./page");
 
-function session(modules: string[] = ["budget", "real-estate", "development"]) {
+function session(
+  modules: string[] = ["budget", "real-estate", "development"],
+  permissionOverrides: { permission: string; effect: string }[] = [],
+  role = "OWNER",
+) {
   return {
     id: "owner-1",
     email: "owner@example.test",
@@ -28,7 +32,8 @@ function session(modules: string[] = ["budget", "real-estate", "development"]) {
       id: "ws-owner",
       name: "Personnel",
       kind: "PERSONAL",
-      role: "OWNER",
+      role,
+      permissionOverrides,
       modules,
     },
   };
@@ -154,6 +159,26 @@ describe("search page", () => {
     expect(searchAllMock).not.toHaveBeenCalled();
     expect(providerStateMock).not.toHaveBeenCalled();
     expect(html).toContain("Recherche trop courte");
+  });
+
+  it("hides developer results when read-developer is denied", async () => {
+    requireUserMock.mockResolvedValue(
+      session(
+        ["budget", "real-estate", "development"],
+        [{ permission: "read-developer", effect: "DENY" }],
+        "ADMIN",
+      ),
+    );
+    searchAllMock.mockResolvedValue({ groups: [], total: 0 });
+
+    await render({ q: "loyer" });
+
+    expect(searchAllMock).toHaveBeenCalledWith({
+      viewer: { workspaceId: "ws-owner", userId: "owner-1" },
+      query: "loyer",
+      kinds: ["transaction", "account", "property"],
+    });
+    expect(providerStateMock).not.toHaveBeenCalled();
   });
 
   it("searches only the kinds whose module is active", async () => {

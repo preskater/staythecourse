@@ -212,3 +212,46 @@ describe("module gate", () => {
     expect(listPropertiesMock).not.toHaveBeenCalled();
   });
 });
+
+describe("fine-grained permissions (M18-01)", () => {
+  const withOverrides = (
+    role: WorkspaceRole,
+    permissionOverrides: { permission: string; effect: string }[],
+  ) => ({ ...membership(role), permissionOverrides });
+
+  it("refuses a transactions export when read-financial is denied, even with export", async () => {
+    listMembershipsMock.mockResolvedValue([
+      withOverrides("MEMBER", [{ permission: "read-financial", effect: "DENY" }]),
+    ]);
+
+    const response = await transactionsRoute.GET(
+      new Request("http://test.local/api/export/transactions"),
+    );
+
+    expect(response.status).toBe(403);
+    expect(listTransactionsMock).not.toHaveBeenCalled();
+    expect(recordAuditEventMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an export when export is denied by override", async () => {
+    listMembershipsMock.mockResolvedValue([
+      withOverrides("ADMIN", [{ permission: "export", effect: "DENY" }]),
+    ]);
+
+    const response = await budgetsRoute.GET(new Request("http://test.local/api/export/budgets"));
+
+    expect(response.status).toBe(403);
+    expect(listBudgetsMock).not.toHaveBeenCalled();
+  });
+
+  it("lets a viewer export when the owner grants the export override", async () => {
+    listMembershipsMock.mockResolvedValue([
+      withOverrides("VIEWER", [{ permission: "export", effect: "ALLOW" }]),
+    ]);
+
+    const response = await budgetsRoute.GET(new Request("http://test.local/api/export/budgets"));
+
+    expect(response.status).toBe(200);
+    expect(listBudgetsMock).toHaveBeenCalledTimes(1);
+  });
+});

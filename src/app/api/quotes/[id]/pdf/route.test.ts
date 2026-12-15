@@ -11,6 +11,8 @@ const auditSafeMock = vi.fn();
 
 vi.mock("@/lib/auth/guard", () => ({
   requireApiAccess: (...args: unknown[]) => requireApiAccessMock(...args),
+  forbiddenResponse: () =>
+    Response.json({ error: "forbidden" }, { status: 403, headers: { "Cache-Control": "no-store" } }),
 }));
 vi.mock("@/modules/micro-business/repository", () => ({
   findQuote: (...args: unknown[]) => findQuoteMock(...args),
