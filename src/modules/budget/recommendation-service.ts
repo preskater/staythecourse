@@ -36,6 +36,7 @@ import {
 import {
   listRecommendationBudgets,
   listRecommendationHistory,
+  listRecommendationRecurring,
 } from "./repository";
 
 /** One accepted recommendation, with the outcome measured once its month is closed. */
@@ -90,9 +91,10 @@ export async function readBudgetRecommendations(
   const from = monthRange(first.year, first.month).start;
   const to = monthRange(last.year, last.month).end;
 
-  const [history, budgets, decisions] = await Promise.all([
+  const [history, budgets, recurring, decisions] = await Promise.all([
     listRecommendationHistory(viewer, { from, to }),
     listRecommendationBudgets(viewer, { year: target.year, month: target.month }),
+    listRecommendationRecurring(viewer, { year: target.year, month: target.month }),
     listRecommendationDecisions(viewer, {
       kind: BUDGET_RECOMMENDATION_KIND,
       periodKey: monthKey,
@@ -114,6 +116,7 @@ export async function readBudgetRecommendations(
     target: { year: target.year, month: target.month },
     transactions: history.rows,
     budgets,
+    recurring,
     decidedKeys: hiddenKeys,
   });
 

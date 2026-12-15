@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
 import type { Prisma } from "@/generated/prisma/client";
+import { isUniqueConstraintError } from "@/lib/actions";
 import { getPrisma } from "@/lib/db";
 import type { AiCostRecord, AiUsageRecord } from "@/modules/integrations/ai-adapter";
 import { parseDateOnly, toDateOnlyString } from "@/lib/dates";
@@ -63,6 +64,20 @@ import {
   type AiBudgetSpend,
 } from "./budgets";
 import type { OverviewEntryRow, OverviewSourceRow } from "./overview";
+import type { Viewer } from "@/modules/identity/scope";
+import {
+  RecommendationAlreadyDecidedError,
+  writeOpenRecommendationDecision,
+} from "@/modules/recommendations/repository";
+import {
+  AI_RECOMMENDATION_KIND,
+  AI_RECOMMENDATION_ROW_LIMIT,
+  parseAiSpendAction,
+  parseAiSpendPreviousState,
+  type AiRecommendationScope,
+  type AiSpendHistoryRow,
+  type AiSpendRecommendation,
+} from "./recommendations";
 import { costMoney } from "./money";
 import {
   createCostSource,
@@ -1325,6 +1340,295 @@ export async function readAiBudgetSpend(
       entryCount: 0,
     }),
   }));
+}
+
+/* AI spend threshold recommendations (M17-02). */
+
+/**
+ * Ledger rows of one recommendation window, bounded like the budget series. A cut is
+ * reported so the caller hides recommendations instead of computing on partial history.
+ */
+export async function listAiRecommendationHistory(
+  workspaceId: string,
+  window: { from: Date; to: Date },
+): Promise<{ rows: AiSpendHistoryRow[]; truncated: boolean }> {
+  const rows = await getPrisma().costEntry.findMany({
+    where: { workspaceId, periodStart: { gte: window.from, lt: window.to } },
+    orderBy: [{ periodStart: "asc" }, { id: "asc" }],
+    take: AI_RECOMMENDATION_ROW_LIMIT + 1,
+    select: {
+      periodStart: true,
+      amount: true,
+      currency: true,
+      sourceProvider: true,
+      projectId: true,
+      clientId: true,
+      developerId: true,
+      agentId: true,
+      tags: true,
+    },
+  });
+  const truncated = rows.length > AI_RECOMMENDATION_ROW_LIMIT;
+
+  return {
+    rows: (truncated ? rows.slice(0, AI_RECOMMENDATION_ROW_LIMIT) : rows).map((row) => ({
+      periodStart: row.periodStart,
+      amount: new Decimal(row.amount.toString()),
+      currency: assertCurrency(row.currency),
+      sourceProvider: row.sourceProvider,
+      projectId: row.projectId,
+      clientId: row.clientId,
+      developerId: row.developerId,
+      agentId: row.agentId,
+      tags: row.tags,
+    })),
+    truncated,
+  };
+}
+
+/** Actual spend of one scope and currency over `[from, to)`, by the AI budget spend rule. */
+export async function readAiScopeSpend(
+  workspaceId: string,
+  scope: AiRecommendationScope,
+  range: { from: Date; to: Date },
+): Promise<{ total: Decimal; entryCount: number }> {
+  const dimensionWhere =
+    scope.dimension === "provider"
+      ? { sourceProvider: scope.dimensionValue }
+      : scope.dimension === "project"
+        ? { projectId: scope.dimensionValue }
+        : scope.dimension === "client"
+          ? { clientId: scope.dimensionValue }
+          : scope.dimension === "developer"
+            ? { developerId: scope.dimensionValue }
+            : scope.dimension === "agent"
+              ? { agentId: scope.dimensionValue }
+              : {};
+
+  const aggregate = await getPrisma().costEntry.aggregate({
+    where: {
+      workspaceId,
+      currency: scope.currency,
+      periodStart: { gte: range.from, lt: range.to },
+      ...dimensionWhere,
+    },
+    _sum: { amount: true },
+    _count: { _all: true },
+  });
+
+  return {
+    total: new Decimal((aggregate._sum.amount ?? 0).toString()),
+    entryCount: aggregate._count._all,
+  };
+}
+
+class AiBudgetNotWritableError extends Error {
+  constructor() {
+    super("The recommended AI budget is no longer writable.");
+    this.name = "AiBudgetNotWritableError";
+  }
+}
+
+export type AiSpendDecisionResult =
+  | { status: "ok"; recommendationId: string }
+  | { status: "already" }
+  | { status: "budget_not_writable" };
+
+/**
+ * Accepts one AI spend threshold recommendation (M17-02): the decision row and the
+ * `AiBudget` change land together, with the snapshot undo needs.
+ */
+export async function applyAiSpendRecommendationDecision(
+  viewer: Viewer,
+  input: { recommendation: AiSpendRecommendation },
+): Promise<AiSpendDecisionResult> {
+  const recommendation = input.recommendation;
+  const scope = recommendation.scope;
+  let recommendationId = "";
+
+  try {
+    await getPrisma().$transaction(async (tx) => {
+      recommendationId = await writeOpenRecommendationDecision(tx, viewer, recommendation, {
+        status: "ACCEPTED",
+        snoozedUntil: null,
+      });
+
+      let previousState: Prisma.InputJsonObject;
+      if (recommendation.currentBudget) {
+        const { count } = await tx.aiBudget.updateMany({
+          where: {
+            id: recommendation.currentBudget.id,
+            workspaceId: viewer.workspaceId,
+            dimension: scope.dimension,
+            dimensionValue: scope.dimensionValue,
+            currency: scope.currency,
+          },
+          data: { amount: recommendation.proposedAmount.toFixed(2) },
+        });
+        if (count !== 1) {
+          throw new AiBudgetNotWritableError();
+        }
+        previousState = {
+          budgetId: recommendation.currentBudget.id,
+          previousAmount: recommendation.currentBudget.amount.toFixed(2),
+        };
+      } else {
+        const created = await tx.aiBudget.create({
+          data: {
+            workspaceId: viewer.workspaceId,
+            dimension: scope.dimension,
+            dimensionValue: scope.dimensionValue,
+            currency: scope.currency,
+            amount: recommendation.proposedAmount.toFixed(2),
+          },
+          select: { id: true },
+        });
+        previousState = { createdBudgetId: created.id };
+      }
+
+      await tx.recommendation.update({
+        where: { id: recommendationId },
+        data: { previousState },
+      });
+    });
+
+    return { status: "ok", recommendationId };
+  } catch (error) {
+    if (error instanceof RecommendationAlreadyDecidedError) {
+      return { status: "already" };
+    }
+    if (error instanceof AiBudgetNotWritableError) {
+      return { status: "budget_not_writable" };
+    }
+    if (isUniqueConstraintError(error)) {
+      return { status: "already" };
+    }
+    throw error;
+  }
+}
+
+export type SimpleAiSpendDecisionResult =
+  | { status: "ok"; recommendationId: string }
+  | { status: "already" };
+
+/** Dismisses one AI spend threshold recommendation; no budget is touched. */
+export async function dismissAiSpendRecommendationDecision(
+  viewer: Viewer,
+  input: { recommendation: AiSpendRecommendation },
+): Promise<SimpleAiSpendDecisionResult> {
+  let recommendationId = "";
+  try {
+    await getPrisma().$transaction(async (tx) => {
+      recommendationId = await writeOpenRecommendationDecision(
+        tx,
+        viewer,
+        input.recommendation,
+        { status: "DISMISSED", snoozedUntil: null },
+      );
+    });
+    return { status: "ok", recommendationId };
+  } catch (error) {
+    if (error instanceof RecommendationAlreadyDecidedError || isUniqueConstraintError(error)) {
+      return { status: "already" };
+    }
+    throw error;
+  }
+}
+
+/** Defers one AI spend threshold recommendation until `snoozedUntil`. */
+export async function snoozeAiSpendRecommendationDecision(
+  viewer: Viewer,
+  input: { recommendation: AiSpendRecommendation; snoozedUntil: Date },
+): Promise<SimpleAiSpendDecisionResult> {
+  let recommendationId = "";
+  try {
+    await getPrisma().$transaction(async (tx) => {
+      recommendationId = await writeOpenRecommendationDecision(
+        tx,
+        viewer,
+        input.recommendation,
+        { status: "SNOOZED", snoozedUntil: input.snoozedUntil },
+      );
+    });
+    return { status: "ok", recommendationId };
+  } catch (error) {
+    if (error instanceof RecommendationAlreadyDecidedError || isUniqueConstraintError(error)) {
+      return { status: "already" };
+    }
+    throw error;
+  }
+}
+
+export type AiSpendUndoResult =
+  | { status: "ok" }
+  | { status: "not_found" }
+  | { status: "not_accepted" }
+  | { status: "changed" };
+
+/**
+ * Undoes an AI cap acceptance strictly (M17-02): the `AiBudget` row must still hold
+ * exactly what acceptance wrote (same amount, same scope); otherwise nothing changes
+ * and `changed` is returned. Restores the previous amount or deletes the created row.
+ */
+export async function undoAiSpendRecommendationDecision(
+  viewer: Viewer,
+  recommendationId: string,
+): Promise<AiSpendUndoResult> {
+  return getPrisma().$transaction(async (tx) => {
+    const row = await tx.recommendation.findFirst({
+      where: {
+        id: recommendationId,
+        workspaceId: viewer.workspaceId,
+        kind: AI_RECOMMENDATION_KIND,
+      },
+      select: { id: true, status: true, proposedAction: true, previousState: true },
+    });
+    if (!row) {
+      return { status: "not_found" };
+    }
+    if (row.status !== "ACCEPTED") {
+      return { status: "not_accepted" };
+    }
+
+    const action = parseAiSpendAction(row.proposedAction);
+    const previous = parseAiSpendPreviousState(row.previousState);
+    if (!action || !previous) {
+      return { status: "changed" };
+    }
+
+    const appliedAmount = new Decimal(action.amount).toFixed(2);
+    const target = {
+      workspaceId: viewer.workspaceId,
+      dimension: action.dimension,
+      dimensionValue: action.dimensionValue,
+      currency: action.currency,
+      amount: appliedAmount,
+    };
+
+    if ("createdBudgetId" in previous) {
+      const { count } = await tx.aiBudget.deleteMany({
+        where: { id: previous.createdBudgetId, ...target },
+      });
+      if (count !== 1) {
+        return { status: "changed" };
+      }
+    } else {
+      const { count } = await tx.aiBudget.updateMany({
+        where: { id: previous.budgetId, ...target },
+        data: { amount: previous.previousAmount },
+      });
+      if (count !== 1) {
+        return { status: "changed" };
+      }
+    }
+
+    const { count } = await tx.recommendation.updateMany({
+      where: { id: row.id, workspaceId: viewer.workspaceId, status: "ACCEPTED" },
+      data: { status: "UNDONE", undoneAt: new Date(), userId: viewer.userId },
+    });
+
+    return count === 1 ? { status: "ok" } : { status: "not_accepted" };
+  });
 }
 
 /* Unallocated-cost inbox (M9-06). */

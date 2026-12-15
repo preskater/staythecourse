@@ -21,7 +21,9 @@ import {
  * no proposal.
  */
 
-const TARGET = { year: 2026, month: 11 }; // window: 2026-05 .. 2026-10
+const TARGET = { year: 2026, month: 11 }; // window: 2024-11 .. 2026-10
+// Only six of the 24 window months hold rows in these fixtures: the statistics use the
+// sample months, so seasonality (which needs target-month samples in two years) stays off.
 const WINDOW_MONTHS = ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"];
 
 function transaction(
@@ -83,7 +85,8 @@ describe("buildBudgetRecommendations", () => {
     expect(entry.currentBudget).toBeNull();
     expect(entry.evidence).toMatchObject({
       formulaVersion: RECOMMENDATION_FORMULA_VERSION,
-      windowFrom: "2026-05",
+      windowMonths: 24,
+      windowFrom: "2024-11",
       windowTo: "2026-10",
       sampleMonths: WINDOW_MONTHS,
       median: "100.00",
@@ -92,6 +95,17 @@ describe("buildBudgetRecommendations", () => {
       max: "100.00",
       trend: "stable",
       aboveBudgetMonths: null,
+      baseline: "100.00",
+      recurringTotal: "0.00",
+      recurringCount: 0,
+      recurringApplied: false,
+      seasonal: {
+        applied: false,
+        targetMonth: "11",
+        sameMonthSamples: [],
+        sameMonthMedian: null,
+        status: "insufficient-samples",
+      },
     });
     expect(entry.evidence.monthlyTotals).toEqual(Array(6).fill("100.00"));
   });
@@ -134,12 +148,12 @@ describe("buildBudgetRecommendations", () => {
 
     expect(result.recommendations).toEqual([]);
     expect(result.insufficientCategories).toBe(1);
-    expect(result.window).toEqual({ from: "2026-05", to: "2026-10" });
+    expect(result.window).toEqual({ from: "2024-11", to: "2026-10" });
   });
 
   it("excludes the target month and everything outside the window", () => {
     const result = build([
-      expense("2026-04", "9999"),
+      expense("2024-10", "9999"),
       expense("2026-05", "100"),
       expense("2026-06", "100"),
       expense("2026-07", "100"),
@@ -244,7 +258,6 @@ describe("buildBudgetRecommendations", () => {
     expect(entry.proposedAmount.toFixed(2)).toBe("1000.00");
   });
 });
-
 
 describe("recommendation framework contract (M17-01)", () => {
   it("carries generic identity, confidence and the exact action to apply", () => {
@@ -362,16 +375,152 @@ describe("budget outcome evaluation (M17-01)", () => {
     expect(parseBudgetRecommendationAction({ ...action, amount: "100" })).toBeNull();
     expect(parseBudgetRecommendationAction(null)).toBeNull();
 
-    expect(parseBudgetRecommendationPreviousState({ createdBudgetId: "budget-1" })).toEqual({
-      createdBudgetId: "budget-1",
-    });
     expect(
-      parseBudgetRecommendationPreviousState({ budgetId: "budget-1", previousAmount: "120.00" }),
+      parseBudgetRecommendationPreviousState({ createdBudgetId: "budget-1" }),
+    ).toEqual({ createdBudgetId: "budget-1" });
+    expect(
+      parseBudgetRecommendationPreviousState({
+        budgetId: "budget-1",
+        previousAmount: "120.00",
+      }),
     ).toEqual({ budgetId: "budget-1", previousAmount: "120.00" });
     expect(
       parseBudgetRecommendationPreviousState({ budgetId: "budget-1", previousAmount: "120" }),
     ).toBeNull();
 
     expect(parseBudgetRecommendationEvidence({})).toBeNull();
+  });
+});
+
+describe("budget recommendations formula v2 — seasonality and recurring floor (M17-02)", () => {
+  it("uses the target month's median when two years of that month and enough samples exist", () => {
+    const entries = [
+      expense("2024-11", "200"),
+      expense("2025-11", "200"),
+      ...["2025-01", "2025-02", "2025-03", "2025-04", "2025-05", "2025-06", "2025-07", "2025-08", "2025-09", "2025-10"].map(
+        (month) => expense(month, "100"),
+      ),
+    ];
+    const result = build(entries);
+
+    const [entry] = result.recommendations;
+    expect(entry.proposedAmount.toFixed(2)).toBe("200.00");
+    expect(entry.evidence.baseline).toBe("200.00");
+    expect(entry.evidence.median).toBe("100.00");
+    expect(entry.evidence.seasonal).toMatchObject({
+      applied: true,
+      status: "applied",
+      sameMonthMedian: "200.00",
+    });
+    expect(entry.evidence.seasonal.sameMonthSamples).toEqual([
+      { month: "2024-11", total: "200.00" },
+      { month: "2025-11", total: "200.00" },
+    ]);
+  });
+
+  it("raises the proposal to the recurring floor due in the target month", () => {
+    const result = build(
+      [
+        expense("2026-05", "100"),
+        expense("2026-06", "100"),
+        expense("2026-07", "100"),
+      ],
+      {
+        recurring: [
+          {
+            categoryId: "cat-1",
+            type: "EXPENSE",
+            amount: new Decimal("150"),
+            currency: "EUR",
+            frequency: "MONTHLY",
+            startDate: new Date("2026-01-01T00:00:00.000Z"),
+            endDate: null,
+          },
+        ],
+      },
+    );
+
+    const [entry] = result.recommendations;
+    expect(entry.proposedAmount.toFixed(2)).toBe("150.00");
+    expect(entry.evidence).toMatchObject({
+      baseline: "100.00",
+      recurringTotal: "150.00",
+      recurringCount: 1,
+      recurringApplied: true,
+    });
+  });
+
+  it("keeps the statistical baseline when the recurring floor is lower", () => {
+    const result = build(
+      [
+        expense("2026-05", "100"),
+        expense("2026-06", "100"),
+        expense("2026-07", "100"),
+      ],
+      {
+        recurring: [
+          {
+            categoryId: "cat-1",
+            type: "EXPENSE",
+            amount: new Decimal("50"),
+            currency: "EUR",
+            frequency: "MONTHLY",
+            startDate: new Date("2026-01-01T00:00:00.000Z"),
+            endDate: null,
+          },
+        ],
+      },
+    );
+
+    const [entry] = result.recommendations;
+    expect(entry.proposedAmount.toFixed(2)).toBe("100.00");
+    expect(entry.evidence.recurringApplied).toBe(false);
+    expect(entry.evidence.recurringCount).toBe(1);
+  });
+
+  it("ignores recurring entries that do not fall in the target month or match the envelope", () => {
+    const result = build(
+      [
+        expense("2026-05", "100"),
+        expense("2026-06", "100"),
+        expense("2026-07", "100"),
+      ],
+      {
+        recurring: [
+          {
+            categoryId: "cat-1",
+            type: "EXPENSE",
+            amount: new Decimal("999"),
+            currency: "EUR",
+            frequency: "YEARLY",
+            startDate: new Date("2026-01-15T00:00:00.000Z"),
+            endDate: null,
+          },
+          {
+            categoryId: "cat-1",
+            type: "EXPENSE",
+            amount: new Decimal("999"),
+            currency: "USD",
+            frequency: "MONTHLY",
+            startDate: new Date("2026-01-01T00:00:00.000Z"),
+            endDate: null,
+          },
+          {
+            categoryId: "cat-1",
+            type: "INCOME",
+            amount: new Decimal("999"),
+            currency: "EUR",
+            frequency: "MONTHLY",
+            startDate: new Date("2026-01-01T00:00:00.000Z"),
+            endDate: null,
+          },
+        ],
+      },
+    );
+
+    const [entry] = result.recommendations;
+    expect(entry.proposedAmount.toFixed(2)).toBe("100.00");
+    expect(entry.evidence.recurringCount).toBe(0);
+    expect(entry.evidence.recurringApplied).toBe(false);
   });
 });

@@ -2,12 +2,21 @@ import Decimal from "decimal.js";
 import { EmptyState, Notice } from "@/components/ui";
 import { formatInstant, formatMonthLabel, parseMonthKey } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
+import {
+  RecommendationControls,
+  RecommendationUndoButton,
+} from "@/components/recommendation-controls";
 import type { CategoryKind } from "@/modules/budget/domain";
 import type { BudgetRecommendationOutcome, RecommendationTrend } from "@/modules/budget/recommendations";
 import { readBudgetRecommendations } from "@/modules/budget/recommendation-service";
 import type { Viewer } from "@/modules/identity/scope";
 import type { RecommendationConfidence } from "@/modules/recommendations/domain";
-import { RecommendationControls, RecommendationUndoButton } from "./recommendation-controls";
+import {
+  applyRecommendationAction,
+  dismissRecommendationAction,
+  snoozeRecommendationAction,
+  undoRecommendationAction,
+} from "./recommendation-actions";
 
 const KIND_LABELS: Record<CategoryKind, string> = {
   INCOME: "Recette",
@@ -57,14 +66,18 @@ export async function HouseholdRecommendations({
     <section className="mt-10">
       <h3 className="mb-2 text-base font-medium">Recommandations budgétaires</h3>
       <p className="mb-4 max-w-prose text-sm text-zinc-600 dark:text-zinc-400">
-        Calculées sur les opérations partagées des six mois complets avant{" "}
-        {monthLabel}. Proposition = médiane des mois où la catégorie a été utilisée
-        (au moins trois mois) ; une moyenne, l&apos;étendue et la tendance sont
-        affichées comme preuves. Confiance : faible (3 mois), moyenne (4–5), élevée
-        (6). Accepter met à jour l&apos;enveloppe partagée du mois ou en crée une
-        partagée ; rien n&apos;est appliqué sans votre confirmation. Une acceptation
-        peut être annulée tant que le budget n&apos;a pas été modifié depuis ; une
-        recommandation reportée réapparaît à l&apos;échéance.
+        Calculées sur les opérations partagées des 24 mois complets avant{" "}
+        {monthLabel}. Base = médiane des mois où la catégorie a été utilisée (au moins
+        trois mois), remplacée par la médiane du mois calendaire cible lorsque celui-ci
+        a des échantillons sur au moins deux années et que la série compte au moins 12
+        mois ; un poste récurrent partagé dû dans le mois forme un plancher
+        (proposition = max(base, récurrent prévu)). Une moyenne, l&apos;étendue, la
+        tendance et la saisonnalité sont affichées comme preuves. Confiance : faible
+        (3 mois), moyenne (4–5), élevée (6 ou plus). Accepter met à jour
+        l&apos;enveloppe partagée du mois ou en crée une partagée ; rien n&apos;est
+        appliqué sans votre confirmation. Une acceptation peut être annulée tant que le
+        budget n&apos;a pas été modifié depuis ; une recommandation reportée réapparaît
+        à l&apos;échéance.
       </p>
 
       {truncated ? (
@@ -173,20 +186,90 @@ export async function HouseholdRecommendations({
                           </dd>
                         </div>
                       )}
+                      <div>
+                        <dt className="text-zinc-500 dark:text-zinc-400">
+                          {evidence.seasonal.applied ? "Base saisonnière" : "Base médiane"}
+                        </dt>
+                        <dd>
+                          {formatMoney({
+                            amount: new Decimal(evidence.baseline),
+                            currency,
+                          })}
+                        </dd>
+                      </div>
+                      {evidence.recurringCount > 0 ? (
+                        <div>
+                          <dt className="text-zinc-500 dark:text-zinc-400">
+                            Récurrent prévu
+                          </dt>
+                          <dd>
+                            {formatMoney({
+                              amount: new Decimal(evidence.recurringTotal),
+                              currency,
+                            })}
+                            {evidence.recurringApplied ? " (plancher appliqué)" : ""}
+                          </dd>
+                        </div>
+                      ) : null}
                     </dl>
 
                     <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
                       Fenêtre : {evidence.windowFrom} → {evidence.windowTo} ·
-                      proposition = médiane de {evidence.sampleMonths.length} mois
-                      utilisés : {evidence.sampleMonths.join(", ")}.
+                      proposition = max(base, récurrent) sur {evidence.sampleMonths.length}{" "}
+                      mois utilisés : {evidence.sampleMonths.join(", ")}.{" "}
+                      {evidence.seasonal.applied
+                        ? `Saisonnalité appliquée : médiane du mois cible sur ${evidence.seasonal.sameMonthSamples.length} année(s) (${evidence.seasonal.sameMonthSamples.map((sample) => sample.month).join(", ")})${evidence.seasonal.sameMonthMedian ? ` = ${evidence.seasonal.sameMonthMedian}` : ""}.`
+                        : "Saisonnalité non appliquée : échantillons du mois cible ou de la série insuffisants."}
                     </p>
 
                     <div className="mt-3">
                       <RecommendationControls
-                        categoryId={recommendation.categoryId}
-                        currency={currency}
-                        month={monthKey}
-                        proposedAmount={recommendation.proposedAmount.toFixed(2)}
+                        actions={[
+                          {
+                            key: "accept",
+                            label: "Accepter",
+                            primary: true,
+                            action: applyRecommendationAction,
+                            input: {
+                              categoryId: recommendation.categoryId,
+                              currency,
+                              month: monthKey,
+                              proposedAmount: recommendation.proposedAmount.toFixed(2),
+                            },
+                          },
+                          {
+                            key: "dismiss",
+                            label: "Ignorer",
+                            action: dismissRecommendationAction,
+                            input: {
+                              categoryId: recommendation.categoryId,
+                              currency,
+                              month: monthKey,
+                            },
+                          },
+                          {
+                            key: "snooze-7",
+                            label: "Reporter 7 j",
+                            action: snoozeRecommendationAction,
+                            input: {
+                              categoryId: recommendation.categoryId,
+                              currency,
+                              month: monthKey,
+                              days: 7,
+                            },
+                          },
+                          {
+                            key: "snooze-30",
+                            label: "Reporter 30 j",
+                            action: snoozeRecommendationAction,
+                            input: {
+                              categoryId: recommendation.categoryId,
+                              currency,
+                              month: monthKey,
+                              days: 30,
+                            },
+                          },
+                        ]}
                       />
                     </div>
                   </div>
@@ -274,7 +357,10 @@ export async function HouseholdRecommendations({
                       )}
 
                       <div className="mt-3">
-                        <RecommendationUndoButton id={entry.id} />
+                        <RecommendationUndoButton
+                          action={undoRecommendationAction}
+                          input={{ id: entry.id }}
+                        />
                       </div>
                     </div>
                   );

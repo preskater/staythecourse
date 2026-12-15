@@ -78,7 +78,6 @@ export type ClientModules = {
   "src/app/(app)/budget/month-balance-chart.tsx": typeof import("@/app/(app)/budget/month-balance-chart");
   "src/app/(app)/budget/occurrence-actions.tsx": typeof import("@/app/(app)/budget/occurrence-actions");
   "src/app/(app)/budget/operations-table.tsx": typeof import("@/app/(app)/budget/operations-table");
-  "src/app/(app)/budget/recommendation-controls.tsx": typeof import("@/app/(app)/budget/recommendation-controls");
   "src/app/(app)/budget/recurring-entry-form.tsx": typeof import("@/app/(app)/budget/recurring-entry-form");
   "src/app/(app)/budget/salary-booking-form.tsx": typeof import("@/app/(app)/budget/salary-booking-form");
   "src/app/(app)/budget/salary-booking-row.tsx": typeof import("@/app/(app)/budget/salary-booking-row");
@@ -125,6 +124,7 @@ export type ClientModules = {
   "src/components/forms.tsx": typeof import("@/components/forms");
   "src/components/keyboard-shortcuts.tsx": typeof import("@/components/keyboard-shortcuts");
   "src/components/main-nav.tsx": typeof import("@/components/main-nav");
+  "src/components/recommendation-controls.tsx": typeof import("@/components/recommendation-controls");
   "src/components/ui/chart.tsx": typeof import("@/components/ui/chart");
   "src/components/utility-nav.tsx": typeof import("@/components/utility-nav");
 };

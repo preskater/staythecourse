@@ -158,6 +158,11 @@ The copy:
 
 There is no down migration; rollback restores the backup taken before deploying.
 
+M17-02 (budget envelope formula version 2 and the `AI_SPEND_THRESHOLD` kind) reuses
+the same `Recommendation` table and needs no schema migration; new decisions are
+additive rows, and v1 budget decisions stay in place as history once v2 re-opens the
+month.
+
 ## PostgreSQL major-version upgrades
 
 Changing the `postgres` image to a new major version is a data migration, not a restart.

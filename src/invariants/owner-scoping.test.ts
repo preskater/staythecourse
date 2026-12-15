@@ -108,6 +108,29 @@ const BUDGET_RECOMMENDATION_FIXTURE = {
   evidence: {},
 };
 
+const AI_SPEND_RECOMMENDATION_FIXTURE = {
+  kind: "AI_SPEND_THRESHOLD",
+  subjectKey: "workspace||EUR",
+  periodKey: "2026-01",
+  formulaVersion: 1,
+  confidence: "LOW",
+  scope: { dimension: "workspace", dimensionValue: "", currency: "EUR" },
+  targetYear: 2026,
+  targetMonth: 1,
+  proposedAmount: new Decimal("12.34"),
+  currentBudget: null,
+  proposedAction: {
+    type: "AI_SPEND_THRESHOLD",
+    dimension: "workspace",
+    dimensionValue: "",
+    currency: "EUR",
+    year: 2026,
+    month: 1,
+    amount: "12.34",
+  },
+  evidence: {},
+};
+
 const NOT_OWNER_SCOPED: Record<string, string> = {
   // Identity: these find *who* the owner is, before any owner exists in the request.
   "identity.findOwnerByEmail": "sign-in lookup by email",
@@ -321,6 +344,25 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
     snoozeBudgetRecommendationDecision: [
       VIEWER,
       { recommendation: BUDGET_RECOMMENDATION_FIXTURE, snoozedUntil: date },
+    ],
+    listRecommendationRecurring: [VIEWER, { year: 2026, month: 1 }],
+    applyAiSpendRecommendationDecision: [
+      VIEWER,
+      { recommendation: AI_SPEND_RECOMMENDATION_FIXTURE },
+    ],
+    dismissAiSpendRecommendationDecision: [
+      VIEWER,
+      { recommendation: AI_SPEND_RECOMMENDATION_FIXTURE },
+    ],
+    snoozeAiSpendRecommendationDecision: [
+      VIEWER,
+      { recommendation: AI_SPEND_RECOMMENDATION_FIXTURE, snoozedUntil: date },
+    ],
+    listAiRecommendationHistory: [OWNER, { from: date, to: date }],
+    readAiScopeSpend: [
+      OWNER,
+      { dimension: "workspace", dimensionValue: "", currency: "EUR" },
+      { from: date, to: date },
     ],
     readForecastInputs: [OWNER, { start: date, end: date, today: date }],
     readCostExplorer: [
