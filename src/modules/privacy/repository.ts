@@ -239,3 +239,23 @@ export async function deleteWorkspaceCapturedContent(input: {
     return { status: "ok" as const, deleted: deleted.count };
   });
 }
+
+/**
+ * Deletes captured content older than the cutoff (M18-03 retention, wired by M18-06).
+ * Workspace-scoped and safe to re-run; `dryRun` counts without deleting.
+ */
+export async function pruneAgentRunContent(input: {
+  workspaceId: string;
+  olderThan: Date;
+  dryRun?: boolean;
+}): Promise<number> {
+  const prisma = getPrisma();
+  const where = { workspaceId: input.workspaceId, capturedAt: { lt: input.olderThan } };
+
+  if (input.dryRun) {
+    return prisma.agentRunContent.count({ where });
+  }
+
+  const deleted = await prisma.agentRunContent.deleteMany({ where });
+  return deleted.count;
+}

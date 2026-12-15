@@ -131,14 +131,17 @@ here is DNS, routing, TLS trust or an egress firewall, not a token problem.
 
 ## History retention
 
-Run history is kept for 90 days, except the most recent successful run of each
-connection. Cleanup is manual and safe to re-run:
+Run history is kept for 90 days by default (per-workspace policy overrides live on
+`/privacy`), except the most recent successful run of each connection. Cleanup is
+manual, workspace-scoped, idempotent and audited; preview it first with `--dry-run`:
 
 ```sh
+npm run db:cleanup -- --dry-run
 npm run db:cleanup
 # or, with the database tooling image:
 docker compose --profile full run --rm migrate npm run db:cleanup
 ```
 
-Nothing schedules it. Provider snapshots are current state, not history, and are not
-subject to this retention.
+Financial records are only purged when the owner set a window on `/privacy` and the
+command is passed `--include-financial`. Nothing schedules the job. Provider snapshots
+are current state, not history, and are not subject to this retention.

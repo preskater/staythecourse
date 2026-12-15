@@ -14,6 +14,9 @@ export type ConnectionConsentKind = (typeof CONNECTION_CONSENT_KINDS)[number];
 /** Maximum length of one captured prompt or completion, in characters. */
 export const MAX_CAPTURED_CONTENT_LENGTH = 200_000;
 
+/** Dedicated content retention (M18-03/M18-06): captured text is kept 30 days by default. */
+export const CONTENT_RETENTION_DAYS = 30;
+
 export type CapturedContent = {
   readonly prompt?: string;
   readonly completion?: string;

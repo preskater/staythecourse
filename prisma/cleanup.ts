@@ -1,39 +1,57 @@
 import "dotenv/config";
-import {
-  AUDIT_RETENTION_DAYS,
-  cleanUpAuditEvents,
-  cleanUpDeliveryHistory,
-  cleanUpSyncRuns,
-  DELIVERY_RETENTION_DAYS,
-  SYNC_RUN_RETENTION_DAYS,
-} from "../src/jobs/retention";
+import { RETENTION_POLICIES, runRetention } from "../src/jobs/retention";
 
 /**
- * Bounded cleanup of synchronisation history and the audit trail.
+ * Bounded retention cleanup (M18-06).
  *
  * Run it from a workstation (`npm run db:cleanup`) or from the database tooling
  * image (`docker compose --profile full run --rm migrate npm run db:cleanup`).
  * Nothing schedules it on purpose: a cleanup is an operator decision, like every
  * other deferred job of this repository.
  *
- * Only rows older than their retention period are deleted. The most recent
- * successful run of each connection is always kept, and the audit cleanup is the
- * only deletion path for `AuditEvent` (365 days by default).
+ * Flags:
+ * - `--dry-run`: count what would be deleted, delete nothing and write no audit entry;
+ * - `--include-financial`: allow the financial-records class when the workspace owner
+ *   set a window for it (financial records are never purged by default).
+ *
+ * The per-class windows come from each workspace's `RetentionPolicy` override or the
+ * code defaults documented in `docs/architecture/overview.md`.
  */
+function parseFlags(argv: string[]): { dryRun: boolean; includeFinancial: boolean } {
+  const known = new Set(["--dry-run", "--include-financial"]);
+  for (const arg of argv) {
+    if (!known.has(arg)) {
+      throw new Error(`Unknown option: ${arg}. Supported: --dry-run, --include-financial.`);
+    }
+  }
+  return {
+    dryRun: argv.includes("--dry-run"),
+    includeFinancial: argv.includes("--include-financial"),
+  };
+}
+
 async function main(): Promise<void> {
-  const sync = await cleanUpSyncRuns();
-  const audit = await cleanUpAuditEvents();
-  const delivery = await cleanUpDeliveryHistory();
+  const flags = parseFlags(process.argv.slice(2));
+  const summary = await runRetention(flags);
 
   console.log(
-    `Synchronisation history: ${sync.deleted} run(s) deleted for ${sync.workspaces} workspace(s) (retention: ${SYNC_RUN_RETENTION_DAYS} days).`,
+    `${summary.dryRun ? "[dry-run] " : ""}Retention — ${summary.workspaces.length} workspace(s), ${summary.totalDeleted} row(s)${summary.dryRun ? " would be deleted" : " deleted"}.`,
   );
-  console.log(
-    `Audit trail: ${audit.deleted} event(s) deleted for ${audit.workspaces} workspace(s) (retention: ${AUDIT_RETENTION_DAYS} days).`,
-  );
-  console.log(
-    `Delivery history: ${delivery.deleted} row(s) deleted for ${delivery.workspaces} workspace(s) (retention: ${DELIVERY_RETENTION_DAYS} days).`,
-  );
+
+  for (const definition of RETENTION_POLICIES) {
+    console.log(`- ${definition.label}: ${summary.totals[definition.key]}`);
+  }
+
+  if (summary.financialSkippedWorkspaces > 0) {
+    console.log(
+      `Financial records: policy set but skipped for ${summary.financialSkippedWorkspaces} workspace(s); pass --include-financial to apply it.`,
+    );
+  }
+  if (summary.dryRun) {
+    console.log("Dry run: no rows were deleted and no audit entry was written.");
+  } else if (summary.totalDeleted > 0) {
+    console.log("Purge counts recorded as retention.purge in the audit trail.");
+  }
 }
 
 main()

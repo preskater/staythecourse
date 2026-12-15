@@ -109,6 +109,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "workspace.ownership_transfer": "Propriété transférée",
   "content.consent_change": "Consentement de télémétrie modifié",
   "content.delete": "Contenu capturé supprimé",
+  "retention.policy_change": "Politique de rétention modifiée",
+  "retention.purge": "Purge de rétention",
   "integration.connect": "Connexion d'intégration",
   "integration.sync": "Synchronisation",
   "bank.connect": "Connexion bancaire",
@@ -161,6 +163,7 @@ const ENTITY_LABELS: Record<AuditEntityType, string> = {
   INTEGRATION: "Intégration",
   BANK_CONNECTION: "Connexion bancaire",
   CAPTURED_CONTENT: "Contenu capturé",
+  RETENTION: "Rétention",
   OPERATION: "Opération système",
 };
 

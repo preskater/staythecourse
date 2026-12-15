@@ -28,6 +28,7 @@ the pages that consume it.
 | `dashboard` | Read-only aggregation for the home page, plus the situation summary exported as Markdown. | `queries.ts`, `summary.ts`, `summary-markdown.ts` |
 | `audit` | Append-only trail of security-sensitive and data-changing actions: authentication, credentials, ledger writes, rates, modules, integrations, exports and operator procedures. Codes, references, counts and calendar days only. | `domain.ts`, `repository.ts` |
 | `privacy` | Telemetry privacy controls (M18-03): content-capture consent per workspace and per connection, the isolated `AgentRunContent` store, first-class deletion of captured content, and the ingestion consent gate. Metadata-only unless the workspace owner explicitly opts in. | `domain.ts`, `repository.ts` |
+| `retention` | Retention policies (M18-06): per-class windows with conservative defaults and per-workspace overrides, plus workspace-scoped, dry-runnable purge helpers for agent runs, prompts, costs, financial records and Copilot aggregates. | `domain.ts`, `repository.ts` |
 
 Cross-cutting code sits in `src/lib` (`db`, `env`, `money`, `dates`, `csv`,
 `markdown`, `crypto`, `auth`). Background work sits in `src/jobs` and is triggered from
@@ -1325,10 +1326,12 @@ first. It is a Server Component: there is no Server Action, Route Handler or cli
 that updates or deletes an `AuditEvent`, and an invariant test pins both the single insert
 site and the absence of any other mutation.
 
-Retention (DR-05): entries are kept for 365 days (`AUDIT_RETENTION_DAYS`).
-`npm run db:cleanup` calls `cleanUpAuditEvents`, which deletes by `workspaceId` and
-`createdAt` only, workspace by workspace, and is safe to re-run. This operator job is the
-only deletion path in the repository; nothing schedules it from the web process.
+Retention (DR-05, M18-06): entries are kept for 365 days by default (`AUDIT_RETENTION_DAYS`,
+never configurable below 365 days). `npm run db:cleanup` runs `runRetention`, which
+deletes audit rows by `workspaceId` and `createdAt` only, workspace by workspace, and is
+safe to re-run. This operator job is the only deletion path in the repository; nothing
+schedules it from the web process. The purge itself is audited as `retention.purge`
+(actor null, per-class counts).
 
 ### Telemetry privacy controls (M18-03)
 
@@ -1359,10 +1362,49 @@ consent.
   and the interface never select or render it. Audit entries record only scope codes,
   booleans and counts (`content.consent_change`, `content.delete`, entity
   `CAPTURED_CONTENT`).
-- **Deletion.** Opting the workspace out deletes every captured content row of the
-  workspace in the same transaction; an owner can also delete all captured content
-  explicitly (confirmation required). No automatic retention exists yet: dedicated
-  content retention and purge jobs arrive with M18-06.
+- **Deletion and retention.** Opting the workspace out deletes every captured content
+  row of the workspace in the same transaction; an owner can also delete all captured
+  content explicitly (confirmation required). Automatic content retention is active
+  since M18-06: captured text is kept 30 days by default (`CONTENT_RETENTION_DAYS`,
+  class `prompts`), applied by `npm run db:cleanup` unless the owner overrides it on
+  `/privacy`.
+
+### Retention policies (M18-06)
+
+Each data class has its own retention window, floor and consequences. Defaults live in
+`src/modules/retention/domain.ts`; a workspace stores only explicit overrides in
+`RetentionPolicy` (`retentionDays` positive = custom, `null` = never purge, absent row =
+default). Only the workspace owner edits windows, on `/privacy`; the change is audited
+(`retention.policy_change`). Developer readers see the active policy read-only.
+
+| Class (policy key) | Default | What is purged / aged by |
+| --- | --- | --- |
+| Télémétrie brute — `sync_runs` | 90 days | `SyncRun` by `startedAt`, keeping each connection's most recent `SUCCESS` |
+| Télémétrie brute — `delivery_history` | 395 days | pull requests by `providerUpdatedAt` (children cascade), releases, deployments, GitLab timelogs |
+| Télémétrie brute — `agent_runs` | 365 days | `AgentRun` by `createdAt`, cascading costs links, pull-request links, signals and captured content |
+| Prompts — `prompts` | 30 days | `AgentRunContent` by `capturedAt`; run metadata stays |
+| Coûts — `costs` | 3650 days | `CostEntry`, `AiCostLine`, `AiUsageLine` by `periodEnd` (allocations and links cascade) |
+| Écritures financières — `financial_records` | never | `Transaction` by `operationDate` and `Budget` by year/month; opt-in only |
+| Journal d'audit — `audit_events` | 365 days | `AuditEvent` by `createdAt`; minimum 365 days when enabled |
+| Agrégats — `aggregates` | 365 days | `CopilotSeatSnapshot` and `CopilotUsageDay` by `day` |
+
+- **Stricter rules.** Financial records are never purged by default. Purging them
+  requires both an owner-set custom window and the operator flag `--include-financial`;
+  accounts, properties, loans, quotes and invoices stay outside automatic purge on
+  purpose (their lifetime is not a retention concern and their cascades are broader).
+  Audit retention cannot be configured below 365 days. Every purge runs workspace by
+  workspace and writes one `retention.purge` audit entry (`actorId: null`, entity
+  `RETENTION`) with per-class counts when rows were deleted; the entry is written after
+  deletions so the audit cleanup cannot remove it.
+- **Operator job.** `npm run db:cleanup` runs `runRetention()` in `src/jobs/retention.ts`
+  — bounded, workspace-scoped, idempotent and never scheduled from the web process
+  (wire a cron/systemd timer externally if desired). `npm run db:cleanup -- --dry-run`
+  counts what would be deleted without deleting anything or writing an audit entry;
+  `--include-financial` enables the financial class when the owner set a window and
+  otherwise reports that it was skipped.
+- **Current-state data.** Project, issue, milestone, CI, Actions and usage snapshots are
+  current state replaced by each synchronisation, not history, and are not age-purged
+  (delivery history has its own window above).
 
 ## Synchronisation
 
@@ -1397,10 +1439,11 @@ displayed as stale, on the integrations page and on the dashboard. An empty succ
 reads "réussie — rien à lire", not a quiet success, and a `RUNNING` row left behind by
 a stopped process reads "interrompue" rather than "en cours".
 
-Retention: run history is kept for 90 days (`SYNC_RUN_RETENTION_DAYS`), with the most
-recent successful run of each connection always retained so freshness survives a long
-pause. `npm run db:cleanup` applies the policy — bounded, owner-scoped, safe to re-run
-and never scheduled from the web process. Snapshots are current state rather than
+Retention: run history is kept for 90 days by default (`SYNC_RUN_RETENTION_DAYS`, or the
+workspace's `RetentionPolicy` override), with the most recent successful run of each
+connection always retained so freshness survives a long pause. `npm run db:cleanup`
+applies the policy — bounded, owner-scoped, safe to re-run and never scheduled from the
+web process (see **Retention policies**). Snapshots are current state rather than
 history: a run replaces them, so they are not subject to this retention.
 
 ### Issues: an explicitly bounded run
@@ -1550,10 +1593,11 @@ counts as failed, so the run reads as partial. A spent quota (HTTP 403/429 or Gr
 `(connection, externalId)` and a pull request's children are replaced with it in one
 transaction. GitLab returns `supported: false` until M14-03.
 
-Retention: this is history, unlike CI runs and open issues. `npm run db:cleanup`
+Retention: this is history, unlike CI runs and open issues. By default `npm run db:cleanup`
 deletes pull requests whose last provider update is older than **395 days** (13
 months, `DELIVERY_RETENTION_DAYS`; files, reviews, commits and links cascade), and
-releases and deployments created before the same cutoff.
+releases, deployments and GitLab timelogs before the same cutoff — unless the
+workspace's `RetentionPolicy` overrides the delivery window (see **Retention policies**).
 
 ### Agent run links (M13-04)
 

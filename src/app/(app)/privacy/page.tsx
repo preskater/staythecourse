@@ -14,8 +14,15 @@ import { describeInstance } from "@/modules/integrations/domain";
 import { effectiveConnectionConsent } from "@/modules/privacy/domain";
 import { readConsentState } from "@/modules/privacy/repository";
 import {
+  effectiveRetentionDays,
+  formatRetentionDays,
+  RETENTION_POLICIES,
+} from "@/modules/retention/domain";
+import { listRetentionOverrides } from "@/modules/retention/repository";
+import {
   ConnectionConsentButton,
   DeleteCapturedContentButton,
+  RetentionPolicyForm,
   WorkspaceConsentButton,
 } from "./privacy-controls";
 
@@ -36,7 +43,13 @@ function StateBadge({ enabled }: { enabled: boolean }) {
 export default async function PrivacyPage() {
   const user = await requirePermission("read-developer");
   const isOwner = user.workspace.role === "OWNER";
-  const state = await readConsentState(user.workspace.id);
+  const [state, overrides] = await Promise.all([
+    readConsentState(user.workspace.id),
+    listRetentionOverrides(user.workspace.id),
+  ]);
+  const overrideMap = new Map<string, number | null>(
+    overrides.map((row) => [row.dataClass, row.retentionDays]),
+  );
 
   return (
     <>
@@ -100,6 +113,42 @@ export default async function PrivacyPage() {
             </dd>
           </div>
         </dl>
+      </Card>
+
+      <Card
+        title="Rétention des données"
+        description="Chaque classe de données a sa propre fenêtre. La purge s'exécute manuellement avec npm run db:cleanup (--dry-run pour simuler, --include-financial pour autoriser les écritures financières)."
+      >
+        <div className="flex flex-col gap-4">
+          {RETENTION_POLICIES.map((definition) => {
+            const hasOverride = overrideMap.has(definition.key);
+            const override = overrideMap.get(definition.key);
+            const effective = effectiveRetentionDays(definition.key, overrideMap);
+            return (
+              <div key={definition.key} className="flex flex-col gap-1 border-b border-zinc-100 pb-3 last:border-b-0 last:pb-0 dark:border-zinc-800">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                  {definition.label}
+                  <span className="text-xs font-normal text-zinc-500 dark:text-zinc-400">
+                    {definition.groupLabel}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  Défaut : {formatRetentionDays(definition.defaultDays)} · Actuel :{" "}
+                  {formatRetentionDays(effective)}
+                  {hasOverride ? " (personnalisé)" : ""}
+                </p>
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">{definition.consequence}</p>
+                {isOwner ? (
+                  <RetentionPolicyForm
+                    dataClass={definition.key}
+                    defaultDays={definition.defaultDays}
+                    override={hasOverride ? override : undefined}
+                  />
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
       </Card>
 
       <Card

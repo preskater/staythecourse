@@ -1139,6 +1139,7 @@ export async function listSyncRuns(
 export async function pruneSyncRuns(input: {
   workspaceId: string;
   olderThan: Date;
+  dryRun?: boolean;
 }): Promise<number> {
   const prisma = getPrisma();
 
@@ -1157,15 +1158,18 @@ export async function pruneSyncRuns(input: {
     }
   }
 
-  const deleted = await prisma.syncRun.deleteMany({
-    where: {
-      connection: { workspaceId: input.workspaceId },
-      startedAt: { lt: input.olderThan },
-      // An empty list means no successful run exists yet: nothing to protect.
-      ...(keptIds.length > 0 ? { id: { notIn: keptIds } } : {}),
-    },
-  });
+  const where = {
+    connection: { workspaceId: input.workspaceId },
+    startedAt: { lt: input.olderThan },
+    // An empty list means no successful run exists yet: nothing to protect.
+    ...(keptIds.length > 0 ? { id: { notIn: keptIds } } : {}),
+  };
 
+  if (input.dryRun) {
+    return prisma.syncRun.count({ where });
+  }
+
+  const deleted = await prisma.syncRun.deleteMany({ where });
   return deleted.count;
 }
 
@@ -1337,14 +1341,30 @@ function firstInstant(values: readonly (Date | null)[]): Date | null {
 export async function pruneDeliveryHistory(input: {
   workspaceId: string;
   olderThan: Date;
+  dryRun?: boolean;
 }): Promise<number> {
   const prisma = getPrisma();
   const connection = { workspaceId: input.workspaceId };
+  const where = (field: "providerUpdatedAt" | "releasedAt" | "deployedAt" | "spentAt") => ({
+    connection,
+    [field]: { lt: input.olderThan },
+  });
+
+  if (input.dryRun) {
+    const [pullRequests, releases, deployments, timeEntries] = await Promise.all([
+      prisma.pullRequestSnapshot.count({ where: where("providerUpdatedAt") }),
+      prisma.releaseSnapshot.count({ where: where("releasedAt") }),
+      prisma.deploymentSnapshot.count({ where: where("deployedAt") }),
+      prisma.timeEntrySnapshot.count({ where: where("spentAt") }),
+    ]);
+    return pullRequests + releases + deployments + timeEntries;
+  }
+
   const [pullRequests, releases, deployments, timeEntries] = await Promise.all([
-    prisma.pullRequestSnapshot.deleteMany({ where: { connection, providerUpdatedAt: { lt: input.olderThan } } }),
-    prisma.releaseSnapshot.deleteMany({ where: { connection, releasedAt: { lt: input.olderThan } } }),
-    prisma.deploymentSnapshot.deleteMany({ where: { connection, deployedAt: { lt: input.olderThan } } }),
-    prisma.timeEntrySnapshot.deleteMany({ where: { connection, spentAt: { lt: input.olderThan } } }),
+    prisma.pullRequestSnapshot.deleteMany({ where: where("providerUpdatedAt") }),
+    prisma.releaseSnapshot.deleteMany({ where: where("releasedAt") }),
+    prisma.deploymentSnapshot.deleteMany({ where: where("deployedAt") }),
+    prisma.timeEntrySnapshot.deleteMany({ where: where("spentAt") }),
   ]);
 
   return pullRequests.count + releases.count + deployments.count + timeEntries.count;

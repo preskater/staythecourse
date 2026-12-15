@@ -123,6 +123,10 @@ export const AUDIT_ACTIONS = [
   // codes, booleans and counts only: never captured text.
   "content.consent_change",
   "content.delete",
+  // Retention policies (M18-06): owner policy edits and operator purges. Class codes
+  // and counts only, written by the job with a null actor.
+  "retention.policy_change",
+  "retention.purge",
   // Provider connections and deferred reads.
   "integration.connect",
   "integration.sync",
@@ -191,6 +195,7 @@ export const AUDIT_ENTITY_TYPES = [
   "INTEGRATION",
   "BANK_CONNECTION",
   "CAPTURED_CONTENT",
+  "RETENTION",
   "OPERATION",
 ] as const;
 

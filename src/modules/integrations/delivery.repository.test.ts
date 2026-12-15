@@ -19,6 +19,7 @@ function table(name: string) {
 
   return {
     findMany: vi.fn(async ({ where }: { where: Row }) => rows().filter((row) => matches(row, where))),
+    count: vi.fn(async ({ where }: { where: Row }) => rows().filter((row) => matches(row, where)).length),
     upsert: vi.fn(async ({ where, create, update }: { where: Record<string, Row>; create: Row; update: Row }) => {
       const key = where.connectionId_externalId;
       const found = rows().find((row) => row.connectionId === key.connectionId && row.externalId === key.externalId);
@@ -220,5 +221,19 @@ describe("pruneDeliveryHistory", () => {
 
     expect(deleted).toBe(1);
     expect(tables.pullRequestSnapshot.map((row) => row.externalId)).toEqual(["PR_1"]);
+  });
+
+  it("counts without deleting on a dry run", async () => {
+    await save();
+    await save(results(pr({ externalId: "PR_OLD", updatedAt: new Date("2025-01-01T00:00:00Z") })));
+
+    const wouldDelete = await pruneDeliveryHistory({
+      workspaceId: "ws-1",
+      olderThan: new Date("2025-06-01T00:00:00Z"),
+      dryRun: true,
+    });
+
+    expect(wouldDelete).toBe(1);
+    expect(tables.pullRequestSnapshot.map((row) => row.externalId)).toEqual(["PR_1", "PR_OLD"]);
   });
 });

@@ -1,24 +1,49 @@
 import { getPrisma } from "@/lib/db";
-import { AUDIT_RETENTION_DAYS } from "@/modules/audit/domain";
+import { recordAuditEvent } from "@/modules/audit/repository";
 import { pruneDeliveryHistory, pruneSyncRuns } from "@/modules/integrations/repository";
+import { pruneAgentRunContent } from "@/modules/privacy/repository";
+import {
+  AUDIT_RETENTION_DAYS,
+  DELIVERY_RETENTION_DAYS,
+  effectiveRetentionDays,
+  RETENTION_POLICY_KEYS,
+  SYNC_RUN_RETENTION_DAYS,
+  type RetentionPolicyKey,
+} from "@/modules/retention/domain";
+import {
+  pruneAgentRuns,
+  pruneAggregates,
+  pruneCosts,
+  pruneFinancialRecords,
+} from "@/modules/retention/repository";
 
-// Re-exported for the operator script and the page: the constant lives in the audit
-// domain so reading it never pulls the database client into a caller.
-export { AUDIT_RETENTION_DAYS };
+export {
+  AGENT_RUN_RETENTION_DAYS,
+  AGGREGATE_RETENTION_DAYS,
+  AUDIT_RETENTION_DAYS,
+  COST_RETENTION_DAYS,
+  DELIVERY_RETENTION_DAYS,
+  MAX_CUSTOM_RETENTION_DAYS,
+  MIN_AUDIT_RETENTION_DAYS,
+  RETENTION_POLICIES,
+  RETENTION_POLICY_KEYS,
+  SYNC_RUN_RETENTION_DAYS,
+} from "@/modules/retention/domain";
 
 /**
- * Retention of synchronisation history.
+ * Retention job (M18-06).
  *
- * Provider snapshots are current state, not history: a run replaces them, and issue
- * pruning already removes what the provider no longer reports as open. What grows
- * without bound is the run history, so that is what this policy bounds.
+ * Each data class has its own window, resolved per workspace from
+ * `RetentionPolicy` overrides or the code defaults in `modules/retention/domain.ts`.
+ * The job runs deliberately — by the operator or an external scheduler — never from a
+ * loop in the web process. Every purge is workspace-scoped, bounded by its cutoff,
+ * idempotent and safe to re-run.
  *
- * The cleanup is run deliberately — by the owner or by an external scheduler — and
- * never from the web process. It is workspace-scoped, bounded by the cutoff and safe to
- * re-run; the most recent successful run of each connection is always kept, so the
- * freshness display survives a long pause.
+ * Dry-run counts what would be deleted without deleting anything or writing an audit
+ * entry. A real run writes one `retention.purge` audit entry per workspace with the
+ * per-class counts. Financial records are purged only when the owner set a window AND
+ * `includeFinancial` is true (`--include-financial` on the CLI).
  */
-export const SYNC_RUN_RETENTION_DAYS = 90;
 
 export function retentionCutoff(
   now: Date,
@@ -27,6 +52,154 @@ export function retentionCutoff(
   return new Date(now.getTime() - retentionDays * 24 * 60 * 60 * 1000);
 }
 
+export type RetentionCounts = Record<RetentionPolicyKey, number>;
+
+export const EMPTY_RETENTION_COUNTS: RetentionCounts = {
+  sync_runs: 0,
+  delivery_history: 0,
+  agent_runs: 0,
+  prompts: 0,
+  costs: 0,
+  financial_records: 0,
+  audit_events: 0,
+  aggregates: 0,
+};
+
+function emptyCounts(): RetentionCounts {
+  return { ...EMPTY_RETENTION_COUNTS };
+}
+
+async function pruneAuditEventsForWorkspace(
+  workspaceId: string,
+  olderThan: Date,
+  dryRun: boolean,
+): Promise<number> {
+  const prisma = getPrisma();
+  const where = { workspaceId, createdAt: { lt: olderThan } };
+
+  if (dryRun) {
+    return prisma.auditEvent.count({ where });
+  }
+
+  const deleted = await prisma.auditEvent.deleteMany({ where });
+  return deleted.count;
+}
+
+async function pruneClass(
+  key: RetentionPolicyKey,
+  workspaceId: string,
+  olderThan: Date,
+  dryRun: boolean,
+): Promise<number> {
+  switch (key) {
+    case "sync_runs":
+      return pruneSyncRuns({ workspaceId, olderThan, dryRun });
+    case "delivery_history":
+      return pruneDeliveryHistory({ workspaceId, olderThan, dryRun });
+    case "agent_runs":
+      return pruneAgentRuns({ workspaceId, olderThan, dryRun });
+    case "prompts":
+      return pruneAgentRunContent({ workspaceId, olderThan, dryRun });
+    case "costs":
+      return pruneCosts({ workspaceId, olderThan, dryRun });
+    case "financial_records":
+      return pruneFinancialRecords({ workspaceId, olderThan, dryRun });
+    case "audit_events":
+      return pruneAuditEventsForWorkspace(workspaceId, olderThan, dryRun);
+    case "aggregates":
+      return pruneAggregates({ workspaceId, olderThan, dryRun });
+  }
+}
+
+export type WorkspaceRetentionResult = {
+  workspaceId: string;
+  deleted: RetentionCounts;
+  total: number;
+};
+
+export type RetentionRunSummary = {
+  dryRun: boolean;
+  includeFinancial: boolean;
+  workspaces: WorkspaceRetentionResult[];
+  totals: RetentionCounts;
+  totalDeleted: number;
+  /** Workspaces whose financial policy is set but skipped because the flag was absent. */
+  financialSkippedWorkspaces: number;
+};
+
+/** Runs every configured retention policy, workspace by workspace. */
+export async function runRetention(
+  options: { now?: Date; dryRun?: boolean; includeFinancial?: boolean } = {},
+): Promise<RetentionRunSummary> {
+  const now = options.now ?? new Date();
+  const dryRun = options.dryRun === true;
+  const includeFinancial = options.includeFinancial === true;
+  const prisma = getPrisma();
+
+  const workspaces = await prisma.workspace.findMany({
+    select: {
+      id: true,
+      retentionPolicies: { select: { dataClass: true, retentionDays: true } },
+    },
+  });
+
+  const totals = emptyCounts();
+  const results: WorkspaceRetentionResult[] = [];
+  let financialSkippedWorkspaces = 0;
+  let totalDeleted = 0;
+
+  for (const workspace of workspaces) {
+    const overrides = new Map<string, number | null>(
+      (workspace.retentionPolicies ?? []).map((row) => [row.dataClass, row.retentionDays]),
+    );
+    const deleted = emptyCounts();
+
+    for (const key of RETENTION_POLICY_KEYS) {
+      const days = effectiveRetentionDays(key, overrides);
+      if (days === null) continue;
+
+      if (key === "financial_records" && !includeFinancial) {
+        financialSkippedWorkspaces += 1;
+        continue;
+      }
+
+      deleted[key] = await pruneClass(key, workspace.id, retentionCutoff(now, days), dryRun);
+    }
+
+    const total = RETENTION_POLICY_KEYS.reduce((sum, key) => sum + deleted[key], 0);
+    results.push({ workspaceId: workspace.id, deleted, total });
+    for (const key of RETENTION_POLICY_KEYS) {
+      totals[key] += deleted[key];
+    }
+    totalDeleted += total;
+
+    if (!dryRun && total > 0) {
+      await recordAuditEvent({
+        workspaceId: workspace.id,
+        actorId: null,
+        action: "retention.purge",
+        entityType: "RETENTION",
+        outcome: "SUCCESS",
+        metadata: { ...deleted },
+      });
+    }
+  }
+
+  return {
+    dryRun,
+    includeFinancial,
+    workspaces: results,
+    totals,
+    totalDeleted,
+    financialSkippedWorkspaces,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Per-class cleanup helpers kept for callers and existing tests.              */
+/* -------------------------------------------------------------------------- */
+
+/** Synchronisation history: 90 days by default, keeping each connection's latest success. */
 export async function cleanUpSyncRuns(
   options: { now?: Date; retentionDays?: number } = {},
 ): Promise<{ workspaces: number; deleted: number }> {
@@ -55,28 +228,17 @@ export async function cleanUpAuditEvents(
 ): Promise<{ workspaces: number; deleted: number }> {
   const now = options.now ?? new Date();
   const olderThan = retentionCutoff(now, options.retentionDays ?? AUDIT_RETENTION_DAYS);
-  const prisma = getPrisma();
-
-  const workspaces = await prisma.workspace.findMany({ select: { id: true } });
+  const workspaces = await getPrisma().workspace.findMany({ select: { id: true } });
 
   let deleted = 0;
   for (const workspace of workspaces) {
-    const result = await prisma.auditEvent.deleteMany({
-      where: { workspaceId: workspace.id, createdAt: { lt: olderThan } },
-    });
-    deleted += result.count;
+    deleted += await pruneAuditEventsForWorkspace(workspace.id, olderThan, false);
   }
 
   return { workspaces: workspaces.length, deleted };
 }
 
-/**
- * Delivery history (M14-02) is history, not current state: 13 months covers a year of
- * comparisons plus the month in progress. Pull requests are aged by their last update
- * at the provider, releases and deployments by their creation.
- */
-export const DELIVERY_RETENTION_DAYS = 395;
-
+/** Delivery history (M14-02): 13 months by default. */
 export async function cleanUpDeliveryHistory(
   options: { now?: Date; retentionDays?: number } = {},
 ): Promise<{ workspaces: number; deleted: number }> {

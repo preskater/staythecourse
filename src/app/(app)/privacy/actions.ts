@@ -16,6 +16,11 @@ import {
   setConnectionContentConsent,
   setWorkspaceContentConsent,
 } from "@/modules/privacy/repository";
+import {
+  RETENTION_POLICY_KEYS,
+  retentionDaysError,
+} from "@/modules/retention/domain";
+import { setRetentionPolicy } from "@/modules/retention/repository";
 
 /**
  * Telemetry privacy Server Actions (M18-03).
@@ -192,4 +197,80 @@ export async function deleteCapturedContentAction(values: unknown): Promise<Acti
     status: "ok",
     message: `Contenu capturé supprimé : ${result.deleted} entrée(s).`,
   };
+}
+
+const retentionPolicyInput = z.object({
+  dataClass: z.enum(RETENTION_POLICY_KEYS),
+  mode: z.enum(["default", "custom", "never"]),
+  days: z.union([z.number(), z.string().trim().max(10)]).optional(),
+});
+
+/**
+ * Sets one workspace retention window (M18-06): default, custom days or never.
+ * Purges themselves stay operator-driven through `npm run db:cleanup`.
+ */
+export async function setRetentionPolicyAction(values: unknown): Promise<ActionResult> {
+  const user = await requireUser();
+  if (!isOwner(user)) {
+    return { status: "error", message: OWNER_MESSAGE };
+  }
+
+  const parsed = retentionPolicyInput.safeParse(values);
+  if (!parsed.success) {
+    return invalidResult(parsed.error);
+  }
+
+  let retentionDays: number | null | undefined;
+  if (parsed.data.mode === "default") {
+    retentionDays = undefined;
+  } else if (parsed.data.mode === "never") {
+    retentionDays = null;
+  } else {
+    const days =
+      typeof parsed.data.days === "number"
+        ? parsed.data.days
+        : parsed.data.days !== undefined && parsed.data.days !== ""
+          ? Number(parsed.data.days)
+          : Number.NaN;
+    const error = retentionDaysError(parsed.data.dataClass, days);
+    if (error) {
+      return rejectedResult("days", error);
+    }
+    retentionDays = days;
+  }
+
+  let result;
+  try {
+    result = await setRetentionPolicy({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      dataClass: parsed.data.dataClass,
+      retentionDays,
+    });
+  } catch (error) {
+    return unexpectedResult("setRetentionPolicy", error);
+  }
+
+  if (result === "forbidden") {
+    return { status: "error", message: OWNER_MESSAGE };
+  }
+  if (result === "invalid") {
+    return rejectedResult("days", "Politique de rétention invalide.");
+  }
+
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action: "retention.policy_change",
+    entityType: "RETENTION",
+    outcome: "SUCCESS",
+    metadata: {
+      target: parsed.data.dataClass,
+      mode: parsed.data.mode,
+      days: parsed.data.mode === "custom" ? (retentionDays ?? 0) : 0,
+    },
+  });
+
+  revalidatePath("/privacy");
+  return { status: "ok", message: "Politique de rétention enregistrée." };
 }

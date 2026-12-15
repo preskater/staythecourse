@@ -135,6 +135,9 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
     deleteWorkDay: [OWNER, date],
     dismissAlert: [VIEWER, "fixture", date],
     createImportedTransactions: [[{ userId: OWNER }]],
+    pruneFinancialRecords: [
+      { workspaceId: OWNER, olderThan: date, dryRun: false },
+    ],
     setWorkspaceMemberPermission: [
       {
         workspaceId: OWNER,
@@ -366,6 +369,7 @@ const MODULES = {
   aiConnections: () => import("@/modules/ai-costs/connections.repository"),
   agents: () => import("@/modules/agents/repository"),
   privacy: () => import("@/modules/privacy/repository"),
+  retention: () => import("@/modules/retention/repository"),
 };
 
 async function firstQueriesOf(fn: (...args: unknown[]) => unknown, name: string) {

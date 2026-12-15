@@ -159,8 +159,15 @@ Working today:
 - Telemetry privacy (`/privacy`): metadata-only by default; prompt/completion content
   requires explicit workspace consent, stored in an isolated table never rendered, and
   deleted immediately when the owner revokes consent or deletes it. Consent state is
-  visible per workspace and per connection, and changes are audited (`content.consent_change`,
-  `content.delete`). Automatic content retention arrives with M18-06.
+  visible per workspace and per connection, changes are audited (`content.consent_change`,
+  `content.delete`), and captured content is kept 30 days by default through the
+  retention job (M18-06). The same page shows and (for the owner) edits every retention
+  window (`RetentionPolicy`): raw telemetry (sync runs 90 days, delivery history 395 days,
+  agent-run metadata 365 days), prompts 30 days, costs 3650 days, audit events 365 days
+  (minimum 365), Copilot aggregates 365 days, and financial records (transactions,
+  budgets) never purged unless the owner opts in and the cleanup runs with
+  `--include-financial`. Purges write one `retention.purge` audit entry per workspace
+  with per-class counts; a dry run deletes nothing and writes no audit entry.
 - Real estate: properties and cashflow entries entered from the real-estate
   page, occupancy status, totals, due dates. A **Financement** card tracks the loans
   of a property — capital, a dated outstanding-balance snapshot, rate, term, monthly
@@ -537,7 +544,7 @@ secret must never be added to that block.
 | `npm run db:deploy` | Apply pending migrations (deployment) |
 | `npm run db:seed` | Create the owner, their personal workspace and initial modules, or refresh the owner name (the stored password is kept); seed the quotes from `reference/devis.local.json` when present, or the fictitious demo with `SEED_QUOTE_DEMO=true` |
 | `npm run db:verify-seed` | Check a fresh or throwaway database has one owner, one personal `OWNER` workspace and the selected modules, after running the seed twice |
-| `npm run db:cleanup` | Delete synchronisation runs older than 90 days (keeps the latest success per connection) and audit events older than 365 days |
+| `npm run db:cleanup` | Run the retention job across all data classes (see Retention below). `-- --dry-run` counts without deleting; `-- --include-financial` allows financial-record purging when the owner set a window |
 | `npm run audit:operation -- backup.run SUCCESS` | Record an operator backup/restore in the audit trail |
 | `npm run bank:sync` | One bounded scheduled bank pass: connections not attempted today, run sequentially. Wire it to cron/systemd at most once a day |
 | `npm run db:studio` | Browse the database |
@@ -549,7 +556,7 @@ src/
   app/                 # pages, layouts, Route Handlers, Server Actions
   components/          # interface components
   modules/             # business rules, per module
-    identity/ budget/ real-estate/ integrations/ alerts/ ai-costs/ audit/ catalog/ search/ dashboard/
+    identity/ budget/ real-estate/ integrations/ alerts/ ai-costs/ audit/ privacy/ retention/ catalog/ search/ dashboard/
   lib/                 # database, configuration, cross-cutting utilities
   jobs/                # synchronisation tasks run server-side
   generated/prisma/    # generated client, not committed
@@ -614,11 +621,17 @@ never runs a loop. The operator procedure is
 [`docs/operations/bank-connections.md`](docs/operations/bank-connections.md).
 
 Run history is kept for 90 days (`SYNC_RUN_RETENTION_DAYS`), except the most recent
-successful run of each connection, and audit events for 365 days
-(`AUDIT_RETENTION_DAYS`). `npm run db:cleanup` applies both policies and is safe to
-re-run; nothing schedules it. Provider snapshots are current state, not history: a
-run replaces them, and closed issues leave the list, so they are not subject to this
-retention.
+successful run of each connection, delivery history for 395 days, agent-run metadata
+for 365 days, captured prompts/completions for 30 days, AI cost lines and cost entries
+for 3650 days, Copilot aggregates for 365 days, and audit events for 365 days
+(`AUDIT_RETENTION_DAYS`, never below 365). Financial records (transactions, budgets)
+are never purged by default. Windows can be overridden per workspace by the owner on
+`/privacy`. `npm run db:cleanup` applies every policy (workspace by workspace,
+idempotent, audited as `retention.purge`); nothing schedules it. Use
+`npm run db:cleanup -- --dry-run` to preview counts without deleting or auditing, and
+`npm run db:cleanup -- --include-financial` to apply an owner-set financial window.
+Provider current-state snapshots are not history: a run replaces them, and closed
+issues leave the list, so they are not subject to this retention.
 
 ## Tests and CI
 
