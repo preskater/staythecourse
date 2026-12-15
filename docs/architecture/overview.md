@@ -24,6 +24,7 @@ the pages that consume it.
 | `integrations` | Read-only GitHub and GitLab connections, provider adapters, snapshots, GitHub delivery history (M14-02). | `domain.ts`, `adapter.ts`, `github.ts`, `github-delivery.ts`, `github-delivery.query.ts`, `gitlab.ts`, `repository.ts` |
 | `bank` | Read-only bank connections through finAPI Access and hosted Web Form 2.0 (M20-02 to M20-06): client and user tokens, connection lifecycle, single-use authorisation state, revocation, workspace-scoped account links, an idempotent insert-only transaction import with tombstones, an atomic per-connection run lock, manual/scheduled triggers with provider limits and persisted counters. No bank credential or full IBAN is stored; personal workspaces are owner-only. Scheduling is an external job. | `config.ts`, `finapi-client.ts`, `domain.ts`, `connection-service.ts`, `sync.ts`, `repository.ts` |
 | `alerts` | Deterministic warning engine: rule configuration, one bounded evaluation pass, episode lifecycle (fingerprint suppression, dismissal). Rules sit next to their data: `budget/alerts.ts`, `integrations/alerts.ts`, `real-estate/alerts.ts`. | `domain.ts`, `lifecycle.ts`, `refresh.ts`, `repository.ts` |
+| `recommendations` | Shared recommendation framework (M17-01): proposal identity, decision statuses and lifecycle rules, snooze deadlines, workspace-scoped decision reads and one-time outcome recording. Kind-specific generators and apply/undo handlers stay with their module (budget envelopes in `budget/recommendations.ts` and `budget/repository.ts`). | `domain.ts`, `repository.ts` |
 | `search` | Global search across the owner's own entities and provider snapshots, one bounded and grouped result set per query. | `domain.ts`, `repository.ts` |
 | `dashboard` | Read-only aggregation for the home page, plus the situation summary exported as Markdown. | `queries.ts`, `summary.ts`, `summary-markdown.ts` |
 | `audit` | Append-only trail of security-sensitive and data-changing actions: authentication, credentials, ledger writes, rates, modules, integrations, exports and operator procedures. Codes, references, counts and calendar days only. | `domain.ts`, `repository.ts` |
@@ -927,6 +928,51 @@ stay plain server-rendered SVG with no dependency.
 An indicator is only displayed once its definition is written down, which is
 what this section is for.
 
+### Recommendation framework (M17-01)
+
+A recommendation is an **explainable proposal**, never a silent financial mutation.
+Generators are deterministic and pure, compute on read from shared rows only, and
+document their evidence fields and formula next to their kind — budget envelopes live
+in `modules/budget/recommendations.ts`. Nothing is written until the owner decides;
+accepting recomputes the proposal from the session, refuses a stale or forged payload,
+and requires the owning module's `write` permission (for budget envelopes: `budget`).
+
+Each proposal is identified by `kind`, `subjectKey`, `periodKey` and `formulaVersion`,
+unique per workspace (`Recommendation`). Only decisions are stored, with the evidence,
+confidence, exact `proposedAction` and, after acceptance, the `previousState` snapshot
+undo restores. Statuses:
+
+- **ACCEPTED** — applied; listed with its outcome and an undo control.
+- **DISMISSED** — silences the proposal for that period and formula version.
+- **SNOOZED** — hides it until `snoozedUntil` (7 or 30 days offered), then the proposal
+  re-opens on read; no job is needed.
+- **UNDONE** — undo restores the previous state and re-opens the proposal, so it can be
+  decided again (the same row transitions; the decision sequence lives in the audit
+  trail).
+
+**Undo is strict.** It is only allowed from `ACCEPTED`, and only while the target still
+holds exactly what acceptance wrote (same amount; a created shared envelope still
+present and shared). If the target was edited or deleted since, undo is refused and
+touches nothing — it never overwrites a later decision.
+
+**Confidence** is a discrete `LOW | MEDIUM | HIGH`, derived by a rule each kind
+documents. For budget envelopes it follows the sample-month count: 3 = LOW, 4–5 =
+MEDIUM, 6 = HIGH; fewer than three samples produce no proposal.
+
+**Outcome** is recorded once per accepted recommendation by the kind's evaluator, when
+the target month is closed (the month key is before the current one). For budget
+envelopes, shared totals of the target month follow the generator rules (expenses as a
+positive magnitude, refunds reducing; income as received; transfers excluded): an
+expense total at or below the envelope is `WITHIN_ENVELOPE`, above is `EXCEEDED`; income
+at or above is `TARGET_MET`, below is `BELOW_TARGET`. A truncated month read leaves the
+outcome unrecorded rather than guessing. Outcomes also record their measured total,
+envelope and difference.
+
+Every decision is audited (`recommendation.accept`, `.dismiss`, `.snooze`, `.undo`,
+`.outcome`) with kind, status/outcome codes only — never an amount, a category name or
+an evidence value. Recommendation `evidence` carries shared aggregates only and never
+reveals a private row.
+
 ## Alert engine (BP-05)
 
 Alerts are **observations** about the owner's own data, produced by deterministic
@@ -1679,7 +1725,7 @@ the reconciliation partial.
 No per-developer ranking or productivity scoring exists. The month selector defaults
 to the current UTC month; entries count by `periodStart`, like the AI cost overview.
 
-### GitLab delivery, CI and time (M14-03)
+## GitLab delivery, CI and time (M14-03)
 
 GitLab reads are authorised per connection with the owner and recorded in
 `src/modules/integrations/gitlab.ts`. The token needs `read_api`; self-hosted instance

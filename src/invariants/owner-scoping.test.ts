@@ -80,6 +80,34 @@ function isScoped(query: RecordedQuery): boolean {
  * Functions that legitimately do not open with an owner-scoped query, each with its
  * reason. Anything new must either be scoped or be added here deliberately.
  */
+/** Shape a budget recommendation repository test can pass before its first query. */
+const BUDGET_RECOMMENDATION_FIXTURE = {
+  kind: "BUDGET_ENVELOPE",
+  subjectKey: "cat-fixture|EUR",
+  periodKey: "2026-01",
+  formulaVersion: 1,
+  confidence: "LOW",
+  categoryId: "cat-fixture",
+  categoryName: "Fixture",
+  categoryKind: "EXPENSE",
+  currency: "EUR",
+  targetYear: 2026,
+  targetMonth: 1,
+  proposedAmount: new Decimal("12.34"),
+  currentBudget: null,
+  proposedAction: {
+    type: "BUDGET_ENVELOPE",
+    categoryId: "cat-fixture",
+    categoryName: "Fixture",
+    categoryKind: "EXPENSE",
+    currency: "EUR",
+    year: 2026,
+    month: 1,
+    amount: "12.34",
+  },
+  evidence: {},
+};
+
 const NOT_OWNER_SCOPED: Record<string, string> = {
   // Identity: these find *who* the owner is, before any owner exists in the request.
   "identity.findOwnerByEmail": "sign-in lookup by email",
@@ -284,30 +312,15 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
     ],
     applyBudgetRecommendationDecision: [
       VIEWER,
-      {
-        categoryId: "fixture",
-        currency: "EUR",
-        targetYear: 2026,
-        targetMonth: 1,
-        formulaVersion: 1,
-        proposedAmount: new Decimal("12.34"),
-        previousAmount: null,
-        evidence: {},
-        budgetId: null,
-      },
+      { recommendation: BUDGET_RECOMMENDATION_FIXTURE },
     ],
     dismissBudgetRecommendationDecision: [
       VIEWER,
-      {
-        categoryId: "fixture",
-        currency: "EUR",
-        targetYear: 2026,
-        targetMonth: 1,
-        formulaVersion: 1,
-        proposedAmount: new Decimal("12.34"),
-        previousAmount: null,
-        evidence: {},
-      },
+      { recommendation: BUDGET_RECOMMENDATION_FIXTURE },
+    ],
+    snoozeBudgetRecommendationDecision: [
+      VIEWER,
+      { recommendation: BUDGET_RECOMMENDATION_FIXTURE, snoozedUntil: date },
     ],
     readForecastInputs: [OWNER, { start: date, end: date, today: date }],
     readCostExplorer: [
@@ -435,6 +448,7 @@ const MODULES = {
   microBusiness: () => import("@/modules/micro-business/repository"),
   alerts: () => import("@/modules/alerts/repository"),
   audit: () => import("@/modules/audit/repository"),
+  recommendations: () => import("@/modules/recommendations/repository"),
   identity: () => import("@/modules/identity/repository"),
   integrations: () => import("@/modules/integrations/repository"),
   aiCosts: () => import("@/modules/ai-costs/repository"),

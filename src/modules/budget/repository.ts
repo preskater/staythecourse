@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
 import { randomUUID } from "node:crypto";
+import { Prisma } from "@/generated/prisma/client";
 import { isUniqueConstraintError } from "@/lib/actions";
 import { getPrisma } from "@/lib/db";
 import { assertCurrency, type Currency } from "@/lib/money";
@@ -38,10 +39,17 @@ import type {
   HouseholdGoalRow,
   HouseholdTransactionRow,
 } from "./household";
-import type {
-  RecommendationBudgetRow,
-  RecommendationEvidence,
-  RecommendationHistoryRow,
+import {
+  RecommendationAlreadyDecidedError,
+  writeOpenRecommendationDecision,
+} from "@/modules/recommendations/repository";
+import {
+  BUDGET_RECOMMENDATION_KIND,
+  parseBudgetRecommendationAction,
+  parseBudgetRecommendationPreviousState,
+  type BudgetRecommendation,
+  type RecommendationBudgetRow,
+  type RecommendationHistoryRow,
 } from "./recommendations";
 import type { LabelUsage } from "./suggestions";
 import { signedTransferLegs } from "./transfers";
@@ -2583,32 +2591,6 @@ export async function listRecommendationBudgets(
   }));
 }
 
-/**
- * The decisions already recorded for one target month and formula version.
- *
- * Decisions are household-level (they are computed from shared rows only), so this read
- * is workspace-scoped rather than actor-scoped; it does not expose anything private.
- */
-export async function listRecommendationDecisions(
-  viewer: Viewer,
-  period: { year: number; month: number; formulaVersion: number },
-): Promise<{ categoryId: string; currency: Currency }[]> {
-  const rows = await getPrisma().budgetRecommendation.findMany({
-    where: {
-      workspaceId: viewer.workspaceId,
-      targetYear: period.year,
-      targetMonth: period.month,
-      formulaVersion: period.formulaVersion,
-    },
-    select: { categoryId: true, currency: true },
-  });
-
-  return rows.map((row) => ({
-    categoryId: row.categoryId,
-    currency: assertCurrency(row.currency),
-  }));
-}
-
 /** Thrown inside the decision transaction when the target envelope is no longer writable. */
 class BudgetNotWritableError extends Error {
   constructor() {
@@ -2617,126 +2599,215 @@ class BudgetNotWritableError extends Error {
   }
 }
 
-export type RecommendationDecisionInput = {
-  categoryId: string;
-  currency: Currency;
-  targetYear: number;
-  targetMonth: number;
-  formulaVersion: number;
-  proposedAmount: Decimal;
-  previousAmount: Decimal | null;
-  evidence: RecommendationEvidence;
-};
+export type RecommendationDecisionResult =
+  | { status: "ok"; recommendationId: string }
+  | { status: "already" }
+  | { status: "budget_not_writable" };
 
 /**
- * Accepts one recommendation: the decision and the envelope change land together.
- *
- * The decision row is written first, so the unique key refuses a second acceptance
- * before any budget is written; the transaction then updates the target envelope (or
- * creates a SHARED one owned by the accepting member) and stores its id on the decision.
- * Any failure rolls the whole thing back.
+ * Accepts one recommendation (M17-01): the decision row and the envelope change land
+ * together, and the envelope snapshot undo needs is saved on the row. The proposal is
+ * recomputed and validated by the caller before this runs.
  */
 export async function applyBudgetRecommendationDecision(
   viewer: Viewer,
-  input: RecommendationDecisionInput & { budgetId: string | null },
-): Promise<"ok" | "already" | "budget_not_writable"> {
+  input: { recommendation: BudgetRecommendation },
+): Promise<RecommendationDecisionResult> {
+  const recommendation = input.recommendation;
+  let recommendationId = "";
+
   try {
     await getPrisma().$transaction(async (tx) => {
-      const decision = await tx.budgetRecommendation.create({
-        data: {
-          workspaceId: viewer.workspaceId,
-          userId: viewer.userId,
-          categoryId: input.categoryId,
-          currency: input.currency,
-          targetYear: input.targetYear,
-          targetMonth: input.targetMonth,
-          formulaVersion: input.formulaVersion,
-          proposedAmount: input.proposedAmount.toFixed(2),
-          previousAmount: input.previousAmount?.toFixed(2) ?? null,
-          status: "APPLIED",
-          evidence: input.evidence,
-        },
-        select: { id: true },
+      recommendationId = await writeOpenRecommendationDecision(tx, viewer, recommendation, {
+        status: "ACCEPTED",
+        snoozedUntil: null,
       });
 
-      let budgetId: string;
-      if (input.budgetId) {
+      let previousState: Prisma.InputJsonObject;
+      if (recommendation.currentBudget) {
         const { count } = await tx.budget.updateMany({
           where: {
-            id: input.budgetId,
+            id: recommendation.currentBudget.id,
             workspaceId: viewer.workspaceId,
             ...writableBy(viewer),
           },
-          data: { amount: input.proposedAmount.toFixed(2) },
+          data: { amount: recommendation.proposedAmount.toFixed(2) },
         });
         if (count !== 1) {
           throw new BudgetNotWritableError();
         }
-        budgetId = input.budgetId;
+        previousState = {
+          budgetId: recommendation.currentBudget.id,
+          previousAmount: recommendation.currentBudget.amount.toFixed(2),
+        };
       } else {
         const created = await tx.budget.create({
           data: {
             workspaceId: viewer.workspaceId,
             userId: viewer.userId,
             scope: "SHARED",
-            categoryId: input.categoryId,
-            year: input.targetYear,
-            month: input.targetMonth,
-            currency: input.currency,
-            amount: input.proposedAmount.toFixed(2),
+            categoryId: recommendation.categoryId,
+            year: recommendation.targetYear,
+            month: recommendation.targetMonth,
+            currency: recommendation.currency,
+            amount: recommendation.proposedAmount.toFixed(2),
           },
           select: { id: true },
         });
-        budgetId = created.id;
+        previousState = { createdBudgetId: created.id };
       }
 
-      await tx.budgetRecommendation.update({
-        where: { id: decision.id },
-        data: { budgetId },
+      await tx.recommendation.update({
+        where: { id: recommendationId },
+        data: { previousState },
       });
     });
 
-    return "ok";
+    return { status: "ok", recommendationId };
   } catch (error) {
+    if (error instanceof RecommendationAlreadyDecidedError) {
+      return { status: "already" };
+    }
     if (error instanceof BudgetNotWritableError) {
-      return "budget_not_writable";
+      return { status: "budget_not_writable" };
     }
     if (isUniqueConstraintError(error)) {
-      return "already";
+      return { status: "already" };
     }
     throw error;
   }
 }
 
+export type SimpleRecommendationDecisionResult =
+  | { status: "ok"; recommendationId: string }
+  | { status: "already" };
+
 /** Dismisses one recommendation; no budget is touched. */
 export async function dismissBudgetRecommendationDecision(
   viewer: Viewer,
-  input: RecommendationDecisionInput,
-): Promise<"ok" | "already"> {
-  try {
-    await getPrisma().budgetRecommendation.create({
-      data: {
-        workspaceId: viewer.workspaceId,
-        userId: viewer.userId,
-        categoryId: input.categoryId,
-        currency: input.currency,
-        targetYear: input.targetYear,
-        targetMonth: input.targetMonth,
-        formulaVersion: input.formulaVersion,
-        proposedAmount: input.proposedAmount.toFixed(2),
-        previousAmount: input.previousAmount?.toFixed(2) ?? null,
-        status: "DISMISSED",
-        evidence: input.evidence,
-      },
-    });
+  input: { recommendation: BudgetRecommendation },
+): Promise<SimpleRecommendationDecisionResult> {
+  let recommendationId = "";
 
-    return "ok";
+  try {
+    await getPrisma().$transaction(async (tx) => {
+      recommendationId = await writeOpenRecommendationDecision(tx, viewer, input.recommendation, {
+        status: "DISMISSED",
+        snoozedUntil: null,
+      });
+    });
+    return { status: "ok", recommendationId };
   } catch (error) {
-    if (isUniqueConstraintError(error)) {
-      return "already";
+    if (error instanceof RecommendationAlreadyDecidedError || isUniqueConstraintError(error)) {
+      return { status: "already" };
     }
     throw error;
   }
+}
+
+/** Defers one recommendation; it re-opens on read once `snoozedUntil` has passed. */
+export async function snoozeBudgetRecommendationDecision(
+  viewer: Viewer,
+  input: { recommendation: BudgetRecommendation; snoozedUntil: Date },
+): Promise<SimpleRecommendationDecisionResult> {
+  let recommendationId = "";
+
+  try {
+    await getPrisma().$transaction(async (tx) => {
+      recommendationId = await writeOpenRecommendationDecision(tx, viewer, input.recommendation, {
+        status: "SNOOZED",
+        snoozedUntil: input.snoozedUntil,
+      });
+    });
+    return { status: "ok", recommendationId };
+  } catch (error) {
+    if (error instanceof RecommendationAlreadyDecidedError || isUniqueConstraintError(error)) {
+      return { status: "already" };
+    }
+    throw error;
+  }
+}
+
+export type UndoRecommendationResult =
+  | { status: "ok" }
+  | { status: "not_found" }
+  | { status: "not_accepted" }
+  | { status: "changed" };
+
+/**
+ * Undoes an acceptance, strictly (M17-01).
+ *
+ * It only restores the previous state if the budget still holds exactly what the
+ * acceptance wrote: the same amount, the same shared scope for a created envelope, and
+ * a row the acting member may still edit. If the budget was edited, deleted or moved
+ * since, nothing is touched and `changed` is returned — undo never overwrites a later
+ * decision. On success the envelope's previous amount returns (or the created one is
+ * deleted) and the recommendation becomes open again.
+ */
+export async function undoBudgetRecommendationDecision(
+  viewer: Viewer,
+  recommendationId: string,
+): Promise<UndoRecommendationResult> {
+  return getPrisma().$transaction(async (tx) => {
+    const row = await tx.recommendation.findFirst({
+      where: {
+        id: recommendationId,
+        workspaceId: viewer.workspaceId,
+        kind: BUDGET_RECOMMENDATION_KIND,
+      },
+      select: { id: true, status: true, proposedAction: true, previousState: true },
+    });
+    if (!row) {
+      return { status: "not_found" };
+    }
+    if (row.status !== "ACCEPTED") {
+      return { status: "not_accepted" };
+    }
+
+    const action = parseBudgetRecommendationAction(row.proposedAction);
+    const previous = parseBudgetRecommendationPreviousState(row.previousState);
+    if (!action || !previous) {
+      return { status: "changed" };
+    }
+
+    const appliedAmount = new Decimal(action.amount).toFixed(2);
+    const target = {
+      workspaceId: viewer.workspaceId,
+      categoryId: action.categoryId,
+      year: action.year,
+      month: action.month,
+      currency: action.currency,
+      amount: appliedAmount,
+    };
+
+    if ("createdBudgetId" in previous) {
+      const { count } = await tx.budget.deleteMany({
+        where: { id: previous.createdBudgetId, ...target, scope: "SHARED" },
+      });
+      if (count !== 1) {
+        return { status: "changed" };
+      }
+    } else {
+      const { count } = await tx.budget.updateMany({
+        where: { id: previous.budgetId, ...target, ...writableBy(viewer) },
+        data: { amount: previous.previousAmount },
+      });
+      if (count !== 1) {
+        return { status: "changed" };
+      }
+    }
+
+    const { count } = await tx.recommendation.updateMany({
+      where: {
+        id: row.id,
+        workspaceId: viewer.workspaceId,
+        status: "ACCEPTED",
+      },
+      data: { status: "UNDONE", undoneAt: new Date(), userId: viewer.userId },
+    });
+
+    return count === 1 ? { status: "ok" } : { status: "not_accepted" };
+  });
 }
 
 /**

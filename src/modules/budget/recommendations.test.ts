@@ -1,7 +1,14 @@
 import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
 import {
+  aggregateBudgetTotals,
+  BUDGET_RECOMMENDATION_KIND,
+  budgetRecommendationConfidence,
   buildBudgetRecommendations,
+  evaluateBudgetOutcome,
+  parseBudgetRecommendationAction,
+  parseBudgetRecommendationEvidence,
+  parseBudgetRecommendationPreviousState,
   RECOMMENDATION_FORMULA_VERSION,
   type RecommendationBudgetRow,
   type RecommendationHistoryRow,
@@ -235,5 +242,136 @@ describe("buildBudgetRecommendations", () => {
     const [entry] = result.recommendations;
     expect(entry.categoryKind).toBe("INCOME");
     expect(entry.proposedAmount.toFixed(2)).toBe("1000.00");
+  });
+});
+
+
+describe("recommendation framework contract (M17-01)", () => {
+  it("carries generic identity, confidence and the exact action to apply", () => {
+    const result = build(WINDOW_MONTHS.map((month) => expense(month, "100")));
+    const [entry] = result.recommendations;
+
+    expect(entry.kind).toBe(BUDGET_RECOMMENDATION_KIND);
+    expect(entry.subjectKey).toBe("cat-1|EUR");
+    expect(entry.periodKey).toBe("2026-11");
+    expect(entry.formulaVersion).toBe(RECOMMENDATION_FORMULA_VERSION);
+    expect(entry.confidence).toBe("HIGH");
+    expect(entry.proposedAction).toEqual({
+      type: "BUDGET_ENVELOPE",
+      categoryId: "cat-1",
+      categoryName: "Courses",
+      categoryKind: "EXPENSE",
+      currency: "EUR",
+      year: 2026,
+      month: 11,
+      amount: "100.00",
+    });
+  });
+
+  it("derives confidence from the number of sample months", () => {
+    expect(budgetRecommendationConfidence(3)).toBe("LOW");
+    expect(budgetRecommendationConfidence(4)).toBe("MEDIUM");
+    expect(budgetRecommendationConfidence(5)).toBe("MEDIUM");
+    expect(budgetRecommendationConfidence(6)).toBe("HIGH");
+
+    const threeSamples = build(WINDOW_MONTHS.slice(0, 3).map((month) => expense(month, "100")));
+    expect(threeSamples.recommendations[0].confidence).toBe("LOW");
+  });
+});
+
+describe("budget outcome evaluation (M17-01)", () => {
+  it("compares expense spending with the accepted envelope", () => {
+    const under = evaluateBudgetOutcome({
+      categoryKind: "EXPENSE",
+      total: new Decimal("90.00"),
+      envelope: new Decimal("100.00"),
+    });
+    expect(under).toEqual({
+      code: "WITHIN_ENVELOPE",
+      evidence: {
+        categoryKind: "EXPENSE",
+        total: "90.00",
+        envelope: "100.00",
+        difference: "-10.00",
+      },
+    });
+
+    const equal = evaluateBudgetOutcome({
+      categoryKind: "EXPENSE",
+      total: new Decimal("100"),
+      envelope: new Decimal("100.00"),
+    });
+    expect(equal.code).toBe("WITHIN_ENVELOPE");
+
+    const over = evaluateBudgetOutcome({
+      categoryKind: "EXPENSE",
+      total: new Decimal("120.00"),
+      envelope: new Decimal("100.00"),
+    });
+    expect(over.code).toBe("EXCEEDED");
+    expect(over.evidence.difference).toBe("20.00");
+  });
+
+  it("compares income received with the target envelope", () => {
+    expect(
+      evaluateBudgetOutcome({
+        categoryKind: "INCOME",
+        total: new Decimal("1000.00"),
+        envelope: new Decimal("1000.00"),
+      }).code,
+    ).toBe("TARGET_MET");
+    expect(
+      evaluateBudgetOutcome({
+        categoryKind: "INCOME",
+        total: new Decimal("900.00"),
+        envelope: new Decimal("1000.00"),
+      }).code,
+    ).toBe("BELOW_TARGET");
+  });
+
+  it("aggregates one month's totals per category and currency, ignoring transfers", () => {
+    const totals = aggregateBudgetTotals([
+      transaction("2026-11", "-100", { operationDate: new Date("2026-11-05T00:00:00.000Z") }),
+      transaction("2026-11", "20", { operationDate: new Date("2026-11-06T00:00:00.000Z") }),
+      transaction("2026-11", "-50", {
+        currency: "USD",
+        operationDate: new Date("2026-11-07T00:00:00.000Z"),
+      }),
+      transaction("2026-11", "-999", {
+        type: "TRANSFER",
+        operationDate: new Date("2026-11-08T00:00:00.000Z"),
+      }),
+    ]);
+
+    expect(totals.get("cat-1|EUR")?.toFixed(2)).toBe("80.00");
+    expect(totals.get("cat-1|USD")?.toFixed(2)).toBe("50.00");
+  });
+
+  it("validates stored action, previous state and evidence payloads", () => {
+    const action = parseBudgetRecommendationAction({
+      type: "BUDGET_ENVELOPE",
+      categoryId: "cat-1",
+      categoryName: "Courses",
+      categoryKind: "EXPENSE",
+      currency: "EUR",
+      year: 2026,
+      month: 11,
+      amount: "100.00",
+    });
+    expect(action?.amount).toBe("100.00");
+    expect(parseBudgetRecommendationAction({ ...action, amount: "100" })).toBeNull();
+    expect(parseBudgetRecommendationAction(null)).toBeNull();
+
+    expect(parseBudgetRecommendationPreviousState({ createdBudgetId: "budget-1" })).toEqual({
+      createdBudgetId: "budget-1",
+    });
+    expect(
+      parseBudgetRecommendationPreviousState({ budgetId: "budget-1", previousAmount: "120.00" }),
+    ).toEqual({ budgetId: "budget-1", previousAmount: "120.00" });
+    expect(
+      parseBudgetRecommendationPreviousState({ budgetId: "budget-1", previousAmount: "120" }),
+    ).toBeNull();
+
+    expect(parseBudgetRecommendationEvidence({})).toBeNull();
   });
 });

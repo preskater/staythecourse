@@ -138,6 +138,26 @@ deploys while a failed row is unresolved.
 There are no down migrations. Rolling back means restoring a backup or writing a new
 migration that reverses the change.
 
+## Recommendation framework migration (M17-01)
+
+`20261215000000_add_recommendations` replaces the budget-specific
+`BudgetRecommendation` table with the generic `Recommendation` table. It is additive
+for every other table, but it **copies the existing decisions and then drops the old
+table and its enum** — take and verify a backup first (see above).
+
+The copy:
+
+- maps `APPLIED` to `ACCEPTED` and keeps `DISMISSED`;
+- sets `kind = BUDGET_ENVELOPE`, `subjectKey = "<categoryId>|<currency>"`,
+  `periodKey = "YYYY-MM"` and derives `confidence` from the stored `sampleMonths`
+  (3 = LOW, 4–5 = MEDIUM, else HIGH);
+- rebuilds `proposedAction` from the old columns plus the category name/kind, and
+  `previousState` from `budgetId`/`previousAmount` (a created envelope stores
+  `createdBudgetId`). Old acceptances whose budget was deleted keep no snapshot, so
+  undo refuses them rather than recreating a row.
+
+There is no down migration; rollback restores the backup taken before deploying.
+
 ## PostgreSQL major-version upgrades
 
 Changing the `postgres` image to a new major version is a data migration, not a restart.
