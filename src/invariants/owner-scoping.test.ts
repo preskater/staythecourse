@@ -153,6 +153,35 @@ const MODEL_ROUTING_RECOMMENDATION_FIXTURE = {
   evidence: {},
 };
 
+const INTERVENTION_RECOMMENDATION_FIXTURE = {
+  kind: "COMMERCIAL_INTERVENTION",
+  subjectKey: "SCOPE_REVIEW|project-fixture|EUR",
+  periodKey: "2026-01",
+  formulaVersion: 1,
+  confidence: "LOW",
+  intervention: "SCOPE_REVIEW",
+  projectId: "project-fixture",
+  clientId: null,
+  currency: "EUR",
+  proposedAction: {
+    type: "COMMERCIAL_INTERVENTION",
+    intervention: "SCOPE_REVIEW",
+    subjectId: "project-fixture",
+    currency: "EUR",
+    observedValue: "10.0",
+  },
+  evidence: {},
+};
+
+const INTERVENTION_DRAFT_FIXTURE = {
+  kind: "NOTE",
+  title: "Note fixture",
+  body: "Corps fixture",
+  projectId: "project-fixture",
+  clientId: null,
+  currency: "EUR",
+};
+
 const NOT_OWNER_SCOPED: Record<string, string> = {
   // Identity: these find *who* the owner is, before any owner exists in the request.
   "identity.findOwnerByEmail": "sign-in lookup by email",
@@ -386,6 +415,27 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
       { dimension: "workspace", dimensionValue: "", currency: "EUR" },
       { from: date, to: date },
     ],
+    readWasteInputs: [OWNER, "2026-01", { includeAgents: true }],
+    readWasteReport: [OWNER, "2026-01", { includeAgents: true }],
+    listRevenueDocumentsBounded: [OWNER, 100],
+    listInterventionPullRequests: [OWNER, { from: date, toExclusive: date }],
+    listInterventionReworkSignals: [OWNER, { from: date, toExclusive: date }],
+    listInterventionDrafts: [VIEWER, ["recommendation-fixture"]],
+    applyCommercialInterventionDecision: [
+      VIEWER,
+      {
+        recommendation: INTERVENTION_RECOMMENDATION_FIXTURE,
+        draft: INTERVENTION_DRAFT_FIXTURE,
+      },
+    ],
+    dismissCommercialInterventionDecision: [
+      VIEWER,
+      { recommendation: INTERVENTION_RECOMMENDATION_FIXTURE },
+    ],
+    snoozeCommercialInterventionDecision: [
+      VIEWER,
+      { recommendation: INTERVENTION_RECOMMENDATION_FIXTURE, snoozedUntil: date },
+    ],
     applyModelRoutingRecommendationDecision: [
       VIEWER,
       { recommendation: MODEL_ROUTING_RECOMMENDATION_FIXTURE },
@@ -398,8 +448,6 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
       VIEWER,
       { recommendation: MODEL_ROUTING_RECOMMENDATION_FIXTURE, snoozedUntil: date },
     ],
-    readWasteInputs: [OWNER, "2026-01", { includeAgents: true }],
-    readWasteReport: [OWNER, "2026-01", { includeAgents: true }],
     readForecastInputs: [OWNER, { start: date, end: date, today: date }],
     readCostExplorer: [
       OWNER,
@@ -530,6 +578,7 @@ const MODULES = {
   identity: () => import("@/modules/identity/repository"),
   integrations: () => import("@/modules/integrations/repository"),
   integrationsWaste: () => import("@/modules/integrations/waste.repository"),
+  microBusinessInterventions: () => import("@/modules/micro-business/interventions.repository"),
   aiCosts: () => import("@/modules/ai-costs/repository"),
   projectMappings: () => import("@/modules/micro-business/mapping.repository"),
   profitability: () => import("@/modules/profitability/repository"),

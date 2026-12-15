@@ -482,6 +482,25 @@ export async function listRevenueDocuments(
   return rows.map(toRevenueDocumentRecord);
 }
 
+/** Bounded variant for recommendation reads: a cut is reported, never silently partial. */
+export async function listRevenueDocumentsBounded(
+  workspaceId: string,
+  take: number,
+): Promise<{ documents: RevenueDocumentRecord[]; truncated: boolean }> {
+  const limit = Math.min(Math.max(Math.trunc(take) || 0, 1), 10_000);
+  const rows = await getPrisma().revenueDocument.findMany({
+    where: { workspaceId },
+    select: REVENUE_DOCUMENT_SELECT,
+    orderBy: [{ issuedOn: "desc" }, { createdAt: "desc" }],
+    take: limit + 1,
+  });
+  const truncated = rows.length > limit;
+  return {
+    documents: (truncated ? rows.slice(0, limit) : rows).map(toRevenueDocumentRecord),
+    truncated,
+  };
+}
+
 /** One document by identifier, workspace-scoped, with every settling row. */
 export async function findRevenueDocument(
   workspaceId: string,
