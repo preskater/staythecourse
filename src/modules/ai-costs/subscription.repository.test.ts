@@ -105,6 +105,21 @@ describe("bookDueRenewals", () => {
     expect(aiSubscriptionRenewal.findMany.mock.calls[0][0].where).toMatchObject({ subscription: { workspaceId: "ws-1" } });
   });
 
+  it("does not rebook a renewal whose cost entry was purged (marker kept with a null link)", async () => {
+    aiSubscription.findMany.mockResolvedValue([row()]);
+    aiSubscriptionRenewal.findMany.mockResolvedValue([
+      { renewalDate: parseDateOnly("2026-10-05"), costEntryId: null },
+      { renewalDate: parseDateOnly("2026-11-05"), costEntryId: "entry-1" },
+    ]);
+
+    expect(await bookDueRenewals("ws-1", TODAY)).toBe(0);
+    expect(aiSubscriptionRenewal.findMany.mock.calls[0][0].where).toMatchObject({
+      subscriptionId: "sub-1",
+      subscription: { workspaceId: "ws-1" },
+    });
+    expect(costEntry.create).not.toHaveBeenCalled();
+  });
+
   it("splits each renewal with the policy, one seat per target, and survives a failed split", async () => {
     aiSubscription.findMany.mockResolvedValue([row({ allocationPolicyId: "policy-1" })]);
     findPolicy.mockResolvedValue({ kind: "EQUAL_SEAT", archivedAt: null, latestVersion: { targets: [{}, {}] } });

@@ -121,12 +121,15 @@ export function sortFindings(findings: readonly DataQualityFinding[]): DataQuali
  * Whether a detector may run for this session: `null` means yes, `"forbidden"` means
  * a domain permission is missing, `"inactive"` means the relevant modules are off.
  * Domain detectors stay behind the M18-01 permissions even though the page itself is
- * open to every read member.
+ * open to every read member. Bank sources also follow `isBankOwnerAllowed`: in a
+ * personal workspace they are owner-only, so `bankAllowed` is false for other members
+ * even when they can read financial data.
  */
 export function detectorBlockReason(
   category: DataQualityCategory,
   access: PermissionAccess,
   modules: readonly ModuleKey[],
+  bankAllowed: boolean,
 ): "forbidden" | "inactive" | null {
   const developer = hasPermission(access, "read-developer");
   const financial = hasPermission(access, "read-financial");
@@ -139,9 +142,11 @@ export function detectorBlockReason(
     case "stale_sources":
     case "incomplete_periods": {
       const developerAllowed = developer && (hasDevelopment || hasAiCosts);
-      const financialAllowed = financial && hasBudget;
-      if (developerAllowed || financialAllowed) return null;
-      return !developer && !financial ? "forbidden" : "inactive";
+      const bankAllowedForMember = financial && hasBudget && bankAllowed;
+      if (developerAllowed || bankAllowedForMember) return null;
+      if (!developer && !financial) return "forbidden";
+      if (financial && hasBudget && !bankAllowed) return "forbidden";
+      return "inactive";
     }
     case "missing_dimensions": {
       const inboxAllowed = developer && hasAiCosts;

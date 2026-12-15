@@ -129,6 +129,14 @@ export async function pruneCosts(input: {
  * Financial records: transactions whose operation date precedes the cutoff and budgets
  * whose month precedes the cutoff month. Other financial/commercial tables (accounts,
  * properties, loans, quotes, invoices) stay out of automatic purge on purpose.
+ *
+ * Transactions linked to a property cashflow are kept: the relation is `SetNull`, so
+ * deleting one would leave a cashflow with neither a transaction nor an amount — the
+ * state `resolveCashflowAmount` refuses and which breaks the property totals.
+ *
+ * A purged bank import leaves the same `BankIgnoredTransaction` tombstone as a manual
+ * deletion so the next sync never re-imports it; purge and tombstones share one
+ * transaction. Counts cover deleted transactions and budgets only.
  */
 export async function pruneFinancialRecords(input: {
   workspaceId: string;
@@ -140,6 +148,7 @@ export async function pruneFinancialRecords(input: {
   const transactionWhere = {
     workspaceId,
     operationDate: { lt: input.olderThan },
+    cashflows: { none: {} },
   };
   const year = input.olderThan.getUTCFullYear();
   const month = input.olderThan.getUTCMonth() + 1;
@@ -156,11 +165,33 @@ export async function pruneFinancialRecords(input: {
     return transactions + budgets;
   }
 
-  const [transactions, budgets] = await Promise.all([
-    prisma.transaction.deleteMany({ where: transactionWhere }),
-    prisma.budget.deleteMany({ where: budgetWhere }),
-  ]);
-  return transactions.count + budgets.count;
+  return prisma.$transaction(async (tx) => {
+    const imported = await tx.transaction.findMany({
+      where: {
+        ...transactionWhere,
+        externalRef: { startsWith: "finapi:" },
+      },
+      select: { externalRef: true },
+    });
+    const transactions = await tx.transaction.deleteMany({ where: transactionWhere });
+
+    const refs = imported
+      .map((row) => row.externalRef)
+      .filter((ref): ref is string => typeof ref === "string" && ref.startsWith("finapi:"));
+    if (refs.length > 0) {
+      await tx.bankIgnoredTransaction.createMany({
+        data: refs.map((externalRef) => ({
+          workspaceId,
+          externalRef,
+          reason: "purged_retention",
+        })),
+        skipDuplicates: true,
+      });
+    }
+
+    const budgets = await tx.budget.deleteMany({ where: budgetWhere });
+    return transactions.count + budgets.count;
+  });
 }
 
 /** Aggregates: daily Copilot seat and usage snapshots older than the cutoff day. */

@@ -1442,8 +1442,8 @@ default). Only the workspace owner edits windows, on `/privacy`; the change is a
 | Télémétrie brute — `delivery_history` | 395 days | pull requests by `providerUpdatedAt` (children cascade), releases, deployments, GitLab timelogs |
 | Télémétrie brute — `agent_runs` | 365 days | `AgentRun` by `createdAt`, cascading costs links, pull-request links, signals and captured content |
 | Prompts — `prompts` | 30 days | `AgentRunContent` by `capturedAt`; run metadata stays |
-| Coûts — `costs` | 3650 days | `CostEntry`, `AiCostLine`, `AiUsageLine` by `periodEnd` (allocations and links cascade) |
-| Écritures financières — `financial_records` | never | `Transaction` by `operationDate` and `Budget` by year/month; opt-in only |
+| Coûts — `costs` | 3650 days | `CostEntry`, `AiCostLine`, `AiUsageLine` by `periodEnd` (allocations and links cascade; the subscription renewal marker stays with a null link so the renewal is never booked again) |
+| Écritures financières — `financial_records` | never | `Transaction` by `operationDate` (excluding transactions linked to a property cashflow, which are kept) and `Budget` by year/month; a purged bank import leaves its `BankIgnoredTransaction` tombstone; opt-in only |
 | Journal d'audit — `audit_events` | 365 days | `AuditEvent` by `createdAt`; minimum 365 days when enabled |
 | Agrégats — `aggregates` | 365 days | `CopilotSeatSnapshot` and `CopilotUsageDay` by `day` |
 
@@ -1451,6 +1451,9 @@ default). Only the workspace owner edits windows, on `/privacy`; the change is a
   requires both an owner-set custom window and the operator flag `--include-financial`;
   accounts, properties, loans, quotes and invoices stay outside automatic purge on
   purpose (their lifetime is not a retention concern and their cascades are broader).
+  Transactions linked to a property cashflow are kept because deleting them would leave
+  an unresolvable cashflow; purged finAPI imports are tombstoned in the same transaction
+  so the next bank sync does not re-import them.
   Audit retention cannot be configured below 365 days. Every purge runs workspace by
   workspace and writes one `retention.purge` audit entry (`actorId: null`, entity
   `RETENTION`) with per-class counts when rows were deleted; the entry is written after
@@ -1509,9 +1512,11 @@ Detectors are deterministic and documented in `src/modules/data-quality/domain.t
 Each detector is capped at `MAX_FINDINGS_PER_DETECTOR` (50) and says when the list or
 the scan was truncated. Every section is permission-gated to its domain — developer
 detectors require `read-developer`, financial detectors require `read-financial` — and
-runs only when its module is active; otherwise the page shows « non accessible » or
-« module inactif », never an empty list. A failed read shows an error state for that
-card only, never a misleading zero.
+runs only when its module is active; bank sources additionally follow
+`isBankOwnerAllowed` (`access-personal-scope` in a personal workspace), so no bank
+metadata is read for a member who cannot open `/budget/bank`. Otherwise the page shows
+« non accessible » or « module inactif », never an empty list. A failed read shows an
+error state for that card only, never a misleading zero.
 
 ## Synchronisation
 

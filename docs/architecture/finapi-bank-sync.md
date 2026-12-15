@@ -93,8 +93,9 @@ bank.
 - `BankAccountLink`: one external account mapped to one internal account, with the
   masked identifier and the currency. `accountId` is unique (one bank source per
   internal account) and `(connectionId, externalAccountId)` is unique.
-- `BankIgnoredTransaction`: the external reference of a locally deleted imported row,
-  unique per workspace. It is written in the same transaction as the deletion.
+- `BankIgnoredTransaction`: the external reference of a locally deleted or
+  retention-purged imported row, unique per workspace. It is written in the same
+  transaction as the deletion.
 - `BankConnection.lastRunCounters` and `syncStartedAt`: the counters of the last run and
   the atomic per-connection run guard.
 - No transaction or account relation exists on these rows, so disconnecting or
@@ -143,7 +144,8 @@ transactions.
 - the CSV duplicate identity (operation date + normalised label + amount) is checked
   against the account. The scan is bounded; when the bound is hit the import still runs
   with external references and the counters say `duplicateScanTruncated`;
-- a locally deleted imported row is in `BankIgnoredTransaction` and is skipped;
+- a locally deleted or retention-purged imported row is in `BankIgnoredTransaction` and
+  is skipped;
 - rows are inserted with `createMany` and `skipDuplicates`; a failed batch does not
   roll back rows already imported for earlier accounts;
 - an atomic `syncStartedAt` claim makes a concurrent run return `SKIPPED_RUNNING`; a

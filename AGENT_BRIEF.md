@@ -60,7 +60,10 @@ docs/                architecture/overview.md, decisions/
   re-run; `--dry-run` counts without deleting or auditing; `--include-financial` is
   required on top of an owner window for transactions/budgets). Each real purge writes
   `retention.purge` with per-class counts and a null actor. Financial records are never
-  purged by default; audit retention cannot go below 365 days.
+  purged by default; property-linked transactions are kept, purged finAPI imports get a
+  `BankIgnoredTransaction` tombstone, and `AiSubscriptionRenewal.costEntryId` becomes
+  null (`ON DELETE SET NULL`) so a purged renewal is never booked again. Audit retention
+  cannot go below 365 days.
 - `Budget.amount` is `Decimal(18, 2)` and always positive (a planned magnitude);
   one row per `(userId, categoryId, year, month, currency)` unique tuple.
 - `SalarySetting` (one per owner: default hours per day, currency — global options) and
@@ -343,7 +346,8 @@ http://dashboard.localhost:8888 (the proxy belongs to the `full` profile).
   existing `reconcileInvoice`/`summarizePeriod`) and incomplete periods (sync runs,
   AI import audit, bank counters). Findings link to resolution workflows and never
   contain raw labels, issue titles or payloads; each detector is capped at 50 findings
-  and gated by `read-developer`/`read-financial` and the active modules.
+  and gated by `read-developer`/`read-financial` and the active modules; bank sources
+  also require `isBankOwnerAllowed` (owner-only in a personal workspace).
 
 - Exports and deletion (M18-05): six normalized CSV entities (`costs`, `allocations`,
   `projects`, `revenue`, `agents`, `recommendations`) through the existing

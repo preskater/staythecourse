@@ -13,7 +13,13 @@ const { readDataQualityReport } = await import("./repository");
 
 const NOW = new Date("2026-12-15T12:00:00.000Z");
 
-function session(overrides: { permissionOverrides?: { permission: string; effect: string }[]; modules?: string[] } = {}): SessionUser {
+function session(
+  overrides: {
+    permissionOverrides?: { permission: string; effect: string }[];
+    modules?: string[];
+    kind?: "PERSONAL" | "COMPANY";
+  } = {},
+): SessionUser {
   return {
     id: "user-1",
     email: "member@example.test",
@@ -22,7 +28,7 @@ function session(overrides: { permissionOverrides?: { permission: string; effect
     workspace: {
       id: "ws-1",
       name: "Personnel",
-      kind: "PERSONAL",
+      kind: overrides.kind ?? "PERSONAL",
       role: "MEMBER",
       permissionOverrides: overrides.permissionOverrides ?? [],
       modules: (overrides.modules ?? ["budget"]) as never,
@@ -130,6 +136,7 @@ describe("readDataQualityReport", () => {
       session({
         permissionOverrides: [{ permission: "read-developer", effect: "DENY" }],
         modules: ["budget"],
+        kind: "COMPANY",
       }),
       NOW,
     );
@@ -141,5 +148,34 @@ describe("readDataQualityReport", () => {
       report.sections.find((section) => section.category === "stale_sources")?.state,
     ).toBe("ok");
     consoleError.mockRestore();
+  });
+
+  it("does not read bank connections in a personal workspace without personal-scope access", async () => {
+    const report = await readDataQualityReport(session({ modules: ["budget"] }), NOW);
+
+    expect(bankFindMany).not.toHaveBeenCalled();
+    expect(report.sections.find((section) => section.category === "stale_sources")).toMatchObject({
+      state: "forbidden",
+      findings: [],
+    });
+    expect(
+      report.sections.find((section) => section.category === "incomplete_periods"),
+    ).toMatchObject({ state: "forbidden", findings: [] });
+  });
+
+  it("reads bank connections when an owner override grants personal-scope access", async () => {
+    const report = await readDataQualityReport(
+      session({
+        modules: ["budget"],
+        permissionOverrides: [
+          { permission: "access-personal-scope", effect: "ALLOW" },
+          { permission: "read-developer", effect: "DENY" },
+        ],
+      }),
+      NOW,
+    );
+
+    expect(bankFindMany).toHaveBeenCalled();
+    expect(report.sections.find((section) => section.category === "stale_sources")?.state).toBe("ok");
   });
 });

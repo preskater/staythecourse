@@ -116,8 +116,8 @@ The import is insert-only and bounded:
   label is counted as a discrepancy (`changed`) and the local row stays as it is;
 - a manual or CSV row with the same operation date, normalised label and amount is
   skipped (the CSV duplicate identity, bounded by `IMPORT_SCAN_LIMIT`);
-- a locally deleted imported row is remembered in `BankIgnoredTransaction` and never
-  re-imported;
+- a locally deleted or retention-purged imported row is remembered in
+  `BankIgnoredTransaction` and never re-imported;
 - a concurrent run on the same connection returns `SKIPPED_RUNNING`; a crashed run can
   be taken over after 10 minutes;
 - counters (`fetched`, `created`, `skippedDuplicates`, `skippedPending`,
@@ -234,7 +234,7 @@ profiling, no sharing with third parties.
 | `BankIdentity` | The application-managed finAPI user identity, encrypted with `INTEGRATION_ENCRYPTION_KEY`; never returned. |
 | `BankAccountLink` | External account id, masked IBAN (last four characters), currency, internal account id. |
 | `Transaction` | Ordinary budget rows: operation date, signed amount, currency, label built from counterparty and purpose, external reference. |
-| `BankIgnoredTransaction` | External reference of a locally deleted imported row, and a safe reason. |
+| `BankIgnoredTransaction` | External reference of a locally deleted or retention-purged imported row, and a safe reason. |
 
 Not stored: full IBAN, BIC, account-holder identity, statements, attachments, raw finAPI
 payloads, bank credentials, TANs or SCA challenges. Logs, audit metadata, errors and

@@ -72,35 +72,41 @@ describe("detectorBlockReason", () => {
       { permission: "read-financial", effect: "DENY" },
     ]);
     for (const category of DATA_QUALITY_CATEGORIES) {
-      expect(detectorBlockReason(category, denied, ALL_MODULES)).toBe("forbidden");
+      expect(detectorBlockReason(category, denied, ALL_MODULES, true)).toBe("forbidden");
     }
   });
 
   it("requires the domain permission even when the module is active", () => {
     const noDeveloper = access([{ permission: "read-developer", effect: "DENY" }]);
-    expect(detectorBlockReason("invoice_variance", noDeveloper, ALL_MODULES)).toBe("forbidden");
-    expect(detectorBlockReason("duplicate_candidates", noDeveloper, ALL_MODULES)).toBeNull();
-    expect(detectorBlockReason("missing_dimensions", noDeveloper, ALL_MODULES)).toBeNull();
+    expect(detectorBlockReason("invoice_variance", noDeveloper, ALL_MODULES, true)).toBe("forbidden");
+    expect(detectorBlockReason("duplicate_candidates", noDeveloper, ALL_MODULES, true)).toBeNull();
+    expect(detectorBlockReason("missing_dimensions", noDeveloper, ALL_MODULES, true)).toBeNull();
 
     const noFinancial = access([{ permission: "read-financial", effect: "DENY" }]);
-    expect(detectorBlockReason("duplicate_candidates", noFinancial, ALL_MODULES)).toBe("forbidden");
-    expect(detectorBlockReason("invoice_variance", noFinancial, ALL_MODULES)).toBeNull();
-    expect(detectorBlockReason("missing_dimensions", noFinancial, ALL_MODULES)).toBeNull();
+    expect(detectorBlockReason("duplicate_candidates", noFinancial, ALL_MODULES, true)).toBe("forbidden");
+    expect(detectorBlockReason("invoice_variance", noFinancial, ALL_MODULES, true)).toBeNull();
+    expect(detectorBlockReason("missing_dimensions", noFinancial, ALL_MODULES, true)).toBeNull();
   });
 
   it("reports an inactive module instead of an empty result", () => {
-    expect(detectorBlockReason("invoice_variance", access(), ["budget"])).toBe("inactive");
-    expect(detectorBlockReason("duplicate_candidates", access(), ["development"])).toBe("inactive");
-    expect(detectorBlockReason("missing_dimensions", access(), ["budget"])).toBe("inactive");
-    expect(detectorBlockReason("stale_sources", access(), [])).toBe("inactive");
+    expect(detectorBlockReason("invoice_variance", access(), ["budget"], true)).toBe("inactive");
+    expect(detectorBlockReason("duplicate_candidates", access(), ["development"], true)).toBe("inactive");
+    expect(detectorBlockReason("missing_dimensions", access(), ["budget"], true)).toBe("inactive");
+    expect(detectorBlockReason("stale_sources", access(), [], true)).toBe("inactive");
   });
 
   it("allows a section when one permitted domain module is active", () => {
-    expect(detectorBlockReason("stale_sources", access(), ["budget"])).toBeNull();
-    expect(detectorBlockReason("stale_sources", access(), ["development"])).toBeNull();
-    expect(detectorBlockReason("incomplete_periods", access(), ["ai-costs"])).toBeNull();
+    expect(detectorBlockReason("stale_sources", access(), ["budget"], true)).toBeNull();
+    expect(detectorBlockReason("stale_sources", access(), ["development"], true)).toBeNull();
+    expect(detectorBlockReason("incomplete_periods", access(), ["ai-costs"], true)).toBeNull();
     expect(
-      detectorBlockReason("missing_dimensions", access(), ["micro-business", "development"]),
+      detectorBlockReason("missing_dimensions", access(), ["micro-business", "development"], true),
     ).toBeNull();
+  });
+
+  it("blocks bank-only detectors for a member without personal-scope access", () => {
+    expect(detectorBlockReason("stale_sources", access(), ["budget"], false)).toBe("forbidden");
+    expect(detectorBlockReason("incomplete_periods", access(), ["budget"], false)).toBe("forbidden");
+    expect(detectorBlockReason("stale_sources", access(), ["development"], false)).toBeNull();
   });
 });

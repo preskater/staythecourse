@@ -96,7 +96,7 @@ export const RETENTION_POLICIES: readonly RetentionPolicyDefinition[] = [
     label: "Coûts et lignes d'usage IA",
     defaultDays: COST_RETENTION_DAYS,
     consequence:
-      "Entrées de coût et lignes de coût/usage IA des périodes terminées supprimées ; répartitions et liens suivent.",
+      "Entrées de coût et lignes de coût/usage IA des périodes terminées supprimées ; répartitions et liens suivent. Les marqueurs de renouvellement d'abonnement restent pour éviter une nouvelle facturation.",
   },
   {
     key: "financial_records",
@@ -105,7 +105,7 @@ export const RETENTION_POLICIES: readonly RetentionPolicyDefinition[] = [
     label: "Transactions et budgets",
     defaultDays: null,
     consequence:
-      "Transactions par date d'opération et budgets par mois. Jamais purgé par défaut ; nécessite aussi --include-financial.",
+      "Transactions par date d'opération et budgets par mois ; les transactions rattachées à un flux immobilier sont conservées. Jamais purgé par défaut ; nécessite aussi --include-financial.",
   },
   {
     key: "audit_events",

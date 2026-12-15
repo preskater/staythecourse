@@ -11,6 +11,7 @@ import { readReconciliationMonth } from "@/modules/ai-costs/invoice.repository";
 import { hasCostDimension } from "@/modules/ai-costs/dimensions";
 import { inboxEntryState } from "@/modules/ai-costs/inbox";
 import { listInboxEntries } from "@/modules/ai-costs/repository";
+import { isBankOwnerAllowed } from "@/modules/bank/domain";
 import { hasModule, type ModuleKey } from "@/modules/catalog/catalog";
 import { hasPermission } from "@/modules/identity/permissions";
 import { viewerOf, visibleTo } from "@/modules/identity/scope";
@@ -72,7 +73,8 @@ async function loadStaleSources(user: SessionUser, now: Date): Promise<LoadedFin
   const prisma = getPrisma();
   const workspaceId = user.workspace.id;
   const loadIntegrations = canReadModule(user, "read-developer", "development");
-  const loadBank = canReadModule(user, "read-financial", "budget");
+  const loadBank =
+    canReadModule(user, "read-financial", "budget") && isBankOwnerAllowed(user.workspace);
   const loadAi = canReadModule(user, "read-developer", "ai-costs");
 
   const [integrations, bankConnections, aiConnections] = await Promise.all([
@@ -324,7 +326,8 @@ async function loadIncompletePeriods(user: SessionUser, now: Date): Promise<Load
   const prisma = getPrisma();
   const workspaceId = user.workspace.id;
   const loadIntegrations = canReadModule(user, "read-developer", "development");
-  const loadBank = canReadModule(user, "read-financial", "budget");
+  const loadBank =
+    canReadModule(user, "read-financial", "budget") && isBankOwnerAllowed(user.workspace);
   const loadAi = canReadModule(user, "read-developer", "ai-costs");
 
   const [connections, bankConnections, auditEvents] = await Promise.all([
@@ -481,7 +484,12 @@ async function sectionFor(
   user: SessionUser,
   now: Date,
 ): Promise<DataQualitySection> {
-  const block = detectorBlockReason(category, user.workspace, user.workspace.modules);
+  const block = detectorBlockReason(
+    category,
+    user.workspace,
+    user.workspace.modules,
+    isBankOwnerAllowed(user.workspace),
+  );
   if (block) {
     return {
       category,

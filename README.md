@@ -646,7 +646,10 @@ successful run of each connection, delivery history for 395 days, agent-run meta
 for 365 days, captured prompts/completions for 30 days, AI cost lines and cost entries
 for 3650 days, Copilot aggregates for 365 days, and audit events for 365 days
 (`AUDIT_RETENTION_DAYS`, never below 365). Financial records (transactions, budgets)
-are never purged by default. Windows can be overridden per workspace by the owner on
+are never purged by default; transactions linked to a property cashflow are kept, and
+purged bank imports leave a `BankIgnoredTransaction` tombstone so the next sync does not
+re-import them. A purged subscription cost entry keeps its `AiSubscriptionRenewal` marker
+(with a null link) so the renewal is not booked again. Windows can be overridden per workspace by the owner on
 `/privacy`. `npm run db:cleanup` applies every policy (workspace by workspace,
 idempotent, audited as `retention.purge`); nothing schedules it. Use
 `npm run db:cleanup -- --dry-run` to preview counts without deleting or auditing, and
