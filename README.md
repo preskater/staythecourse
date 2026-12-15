@@ -172,17 +172,18 @@ Working today:
   goes through one server helper; nothing exposes an update or a delete, and the only
   pruning path is the documented 365-day operator job (`npm run db:cleanup`).
 - Telemetry privacy (`/privacy`): metadata-only by default; prompt/completion content
-  requires explicit workspace consent, stored in an isolated table never rendered, and
-  deleted immediately when the owner revokes consent or deletes it. Consent state is
-  visible per workspace and per connection, changes are audited (`content.consent_change`,
-  `content.delete`), and captured content is kept 30 days by default through the
+  requires explicit workspace consent (and, when the run names a source connection, that
+  connection's consent too), is stored in an isolated table never rendered, and is
+  deleted immediately when the owner revokes workspace consent or deletes it. Consent
+  state changes are serialized with ingestion and audited (`content.consent_change`,
+  `content.delete`); captured content is kept 30 days by default through the
   retention job (M18-06). The same page shows and (for the owner) edits every retention
   window (`RetentionPolicy`): raw telemetry (sync runs 90 days, delivery history 395 days,
   agent-run metadata 365 days), prompts 30 days, costs 3650 days, audit events 365 days
   (minimum 365), Copilot aggregates 365 days, and financial records (transactions,
   budgets) never purged unless the owner opts in and the cleanup runs with
-  `--include-financial`. Purges write one `retention.purge` audit entry per workspace
-  with per-class counts; a dry run deletes nothing and writes no audit entry.
+  `--include-financial`. Each workspace purge and its `retention.purge` audit entry
+  commit in one transaction; a dry run deletes nothing and writes no audit entry.
 - Data-quality center (`/data-quality`): read-only deterministic detectors for stale
   sources, missing cost dimensions and mapping gaps, transaction duplicate candidates
   (viewer-scoped, last 12 months), invoice variances (last 12 months) and incomplete
@@ -560,6 +561,7 @@ secret must never be added to that block.
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run test` | Unit tests (Vitest) |
 | `npm run test:watch` | Unit tests in watch mode |
+| `npm run test:db` | PostgreSQL-backed destructive-maintenance tests (`RUN_DATABASE_TESTS=1`; requires migrated database) |
 | `npm run db:generate` | Generate the Prisma client into `src/generated/prisma` (required before typecheck, tests or build) |
 | `npm run db:migrate` | Create and apply a migration (development) |
 | `npm run db:deploy` | Apply pending migrations (deployment) |
@@ -660,9 +662,12 @@ issues leave the list, so they are not subject to this retention.
 ## Tests and CI
 
 `npm run test` runs the unit tests once (Vitest); `npm run test:watch` keeps them
-running. No test connects to a database or performs a real network call: business
+running. No unit test connects to a database or performs a real network call: business
 rules are called directly, provider adapters receive an injected fake `fetch`, and
-the action-level tests mock their modules. They cover what is expensive to get
+the action-level tests mock their modules. `npm run test:db` runs the guarded
+real-PostgreSQL suite after migrations (`RUN_DATABASE_TESTS=1`) to verify retention
+purges, tombstones, subscription renewal markers and connector deletion cascades. They
+cover what is expensive to get
 wrong: money and date handling, monthly totals (transfers counted by sign, refunds,
 currencies), CSV escaping and formula neutralisation, the export routes and the umbrella
 selector (filters and their boundaries, invalid windows, empty files, bounded reads,
@@ -674,8 +679,9 @@ milestones.
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request:
 install, generate the Prisma client, lint, type check, unit tests, apply the
-migrations on a fresh PostgreSQL service container, then build. The secrets it uses
-are fictitious values that only let the build run.
+migrations on a fresh PostgreSQL service container, run the destructive-maintenance
+database tests, seed, then build. The secrets it uses are fictitious values that only
+let the build run.
 
 ## Operations
 

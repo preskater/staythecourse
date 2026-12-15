@@ -11,7 +11,10 @@ import {
 import { requirePermission } from "@/lib/auth/guard";
 import { formatInstant } from "@/lib/dates";
 import { describeInstance } from "@/modules/integrations/domain";
-import { effectiveConnectionConsent } from "@/modules/privacy/domain";
+import {
+  CONTENT_RETENTION_DAYS,
+  effectiveConnectionConsent,
+} from "@/modules/privacy/domain";
 import { readConsentState } from "@/modules/privacy/repository";
 import {
   effectiveRetentionDays,
@@ -92,7 +95,7 @@ export default async function PrivacyPage() {
 
       <Card
         title="Contenu capturé"
-        description="Stocké à part des métadonnées et jamais affiché. Aucune suppression automatique par ancienneté n'est encore active (M18-06)."
+        description={`Stocké à part des métadonnées et jamais affiché. Supprimé automatiquement au-delà de la fenêtre « Contenu capturé » (${CONTENT_RETENTION_DAYS} jours par défaut, réglable dans Rétention des données).`}
         actions={isOwner ? <DeleteCapturedContentButton count={state.capturedContent.count} /> : null}
       >
         <dl className="grid gap-3 text-sm sm:grid-cols-2">
@@ -153,7 +156,7 @@ export default async function PrivacyPage() {
 
       <Card
         title="Consentement par connexion"
-        description="Le consentement effectif d'une connexion exige le consentement de l'espace et celui de la connexion."
+        description="Le consentement effectif d'une connexion exige le consentement de l'espace et celui de la connexion. Un contenu ingéré avec l'identifiant d'une connexion est refusé sans les deux."
       >
         {state.integrationConnections.length === 0 && state.aiConnections.length === 0 ? (
           <EmptyState

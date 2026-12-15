@@ -1403,16 +1403,24 @@ consent.
 - **Consent.** `Workspace.contentCaptureConsent`, `IntegrationConnection.contentCaptureConsent`
   and `AiProviderConnection.contentCaptureConsent` are all `false` by default. The
   effective consent of a connection is the workspace flag **and** the connection flag;
-  agent-run content requires the workspace flag. The `/privacy` page (guarded by
+  agent-run content without a connection requires the workspace flag, while content
+  carrying `sourceConnectionKind`/`sourceConnectionId` requires both. The `/privacy` page (guarded by
   `read-developer`, linked in the utility navigation) shows the state per workspace and
   per connection, plus the captured entry count and latest capture instant — never the
   text. Only the workspace owner toggles consent or deletes content; the Server Actions
-  and the repository re-check ownership inside the transaction.
+  and the repository re-check ownership inside the transaction. Revoking a connection
+  flag stops future connection-tagged captures; existing content is removed by the
+  workspace opt-out or the explicit delete action.
 - **Ingestion gate.** `validateAgentRun` recognises optional top-level `prompt` and
-  `completion` fields (non-empty text, at most 200,000 characters, no NUL). Inside the
-  ingestion transaction, `ingestAgentRuns` reads the workspace consent before any write:
-  if any run in the batch carries content without active consent, the whole batch is
-  refused with `ContentConsentRequiredError` and nothing is stored. With consent, the
+  `completion` fields (non-empty text, at most 200,000 characters, no NUL) plus an
+  optional paired source connection (`sourceConnectionKind` `INTEGRATION` or
+  `AI_CONNECTION`, `sourceConnectionId`). Inside the ingestion transaction,
+  `ingestAgentRuns` locks the workspace row, reads the workspace consent and, when a
+  connection is named, reads that workspace-scoped connection's flag before any write:
+  if any run in the batch carries content without the required consent, the whole batch
+  is refused with `ContentConsentRequiredError` and nothing is stored. The row lock
+  serializes ingestion with consent changes, so a concurrent opt-out cannot miss a
+  just-written content row. With consent, the
   metadata run and its `AgentRunContent` row are written in the same transaction; a
   metadata-only re-ingestion leaves stored content untouched, and unknown fields are
   still refused by the closed contract.
@@ -1455,9 +1463,10 @@ default). Only the workspace owner edits windows, on `/privacy`; the change is a
   an unresolvable cashflow; purged finAPI imports are tombstoned in the same transaction
   so the next bank sync does not re-import them.
   Audit retention cannot be configured below 365 days. Every purge runs workspace by
-  workspace and writes one `retention.purge` audit entry (`actorId: null`, entity
-  `RETENTION`) with per-class counts when rows were deleted; the entry is written after
-  deletions so the audit cleanup cannot remove it.
+  workspace in one transaction: all class deletions and one `retention.purge` audit
+  entry (`actorId: null`, entity `RETENTION`) with per-class counts commit together
+  when rows were deleted, so a failure leaves the workspace untouched and unaudited;
+  the entry is written after deletions so the audit cleanup cannot remove it.
 - **Operator job.** `npm run db:cleanup` runs `runRetention()` in `src/jobs/retention.ts`
   — bounded, workspace-scoped, idempotent and never scheduled from the web process
   (wire a cron/systemd timer externally if desired). `npm run db:cleanup -- --dry-run`
@@ -1503,9 +1512,10 @@ Detectors are deterministic and documented in `src/modules/data-quality/domain.t
   produce no finding.
 - **Incomplete periods** (`incomplete_periods`): the latest integration `SyncRun` per
   connection in `PARTIAL`, `FAILED` or `RUNNING` older than the abandoned-run window;
-  the latest AI cost/usage import audit (`integration.sync` metadata, last
-  `AI_IMPORT_AUDIT_LIMIT` = 200 events) with reconciliation `INCOMPLETE`/`MISMATCH`,
-  a stopped-early page or an incomplete Copilot seat list; bank connections in
+  the latest AI cost/usage import audit (`integration.sync` outcome and metadata, last
+  `AI_IMPORT_AUDIT_LIMIT` = 200 events) failed, with reconciliation
+  `INCOMPLETE`/`MISMATCH`, a stopped-early page or an incomplete Copilot seat list;
+  bank connections in
   `CONNECTED` with a last sync error, failed rows or a truncated duplicate scan. Links:
   `/integrations`, `/budget/bank`, `/ai-costs/import`.
 

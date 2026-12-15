@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { getPrisma } from "@/lib/db";
 import {
   isRetentionPolicyKey,
@@ -84,12 +85,15 @@ export async function setRetentionPolicy(input: {
 }
 
 /** Raw telemetry: agent runs (and their cascading links/content) older than the cutoff. */
-export async function pruneAgentRuns(input: {
-  workspaceId: string;
-  olderThan: Date;
-  dryRun?: boolean;
-}): Promise<number> {
-  const prisma = getPrisma();
+export async function pruneAgentRuns(
+  input: {
+    workspaceId: string;
+    olderThan: Date;
+    dryRun?: boolean;
+  },
+  client?: Prisma.TransactionClient,
+): Promise<number> {
+  const prisma = client ?? getPrisma();
   const where = { workspaceId: input.workspaceId, createdAt: { lt: input.olderThan } };
 
   return input.dryRun
@@ -98,12 +102,15 @@ export async function pruneAgentRuns(input: {
 }
 
 /** Costs: cost ledger entries and AI cost/usage lines whose period ended before the cutoff. */
-export async function pruneCosts(input: {
-  workspaceId: string;
-  olderThan: Date;
-  dryRun?: boolean;
-}): Promise<number> {
-  const prisma = getPrisma();
+export async function pruneCosts(
+  input: {
+    workspaceId: string;
+    olderThan: Date;
+    dryRun?: boolean;
+  },
+  client?: Prisma.TransactionClient,
+): Promise<number> {
+  const prisma = client ?? getPrisma();
   const workspaceId = input.workspaceId;
   const cutoff = { lt: input.olderThan };
   const where = { workspaceId, periodEnd: cutoff };
@@ -138,12 +145,14 @@ export async function pruneCosts(input: {
  * deletion so the next sync never re-imports it; purge and tombstones share one
  * transaction. Counts cover deleted transactions and budgets only.
  */
-export async function pruneFinancialRecords(input: {
-  workspaceId: string;
-  olderThan: Date;
-  dryRun?: boolean;
-}): Promise<number> {
-  const prisma = getPrisma();
+export async function pruneFinancialRecords(
+  input: {
+    workspaceId: string;
+    olderThan: Date;
+    dryRun?: boolean;
+  },
+  client?: Prisma.TransactionClient,
+): Promise<number> {
   const workspaceId = input.workspaceId;
   const transactionWhere = {
     workspaceId,
@@ -158,6 +167,7 @@ export async function pruneFinancialRecords(input: {
   };
 
   if (input.dryRun) {
+    const prisma = client ?? getPrisma();
     const [transactions, budgets] = await Promise.all([
       prisma.transaction.count({ where: transactionWhere }),
       prisma.budget.count({ where: budgetWhere }),
@@ -165,7 +175,7 @@ export async function pruneFinancialRecords(input: {
     return transactions + budgets;
   }
 
-  return prisma.$transaction(async (tx) => {
+  const purge = async (tx: Prisma.TransactionClient): Promise<number> => {
     const imported = await tx.transaction.findMany({
       where: {
         ...transactionWhere,
@@ -191,16 +201,27 @@ export async function pruneFinancialRecords(input: {
 
     const budgets = await tx.budget.deleteMany({ where: budgetWhere });
     return transactions.count + budgets.count;
-  });
+  };
+
+  // When called by the retention job the caller's transaction already owns the purge
+  // and the audit entry; standalone callers keep their own transaction for tombstones.
+  if (client) {
+    return purge(client);
+  }
+
+  return getPrisma().$transaction(purge);
 }
 
 /** Aggregates: daily Copilot seat and usage snapshots older than the cutoff day. */
-export async function pruneAggregates(input: {
-  workspaceId: string;
-  olderThan: Date;
-  dryRun?: boolean;
-}): Promise<number> {
-  const prisma = getPrisma();
+export async function pruneAggregates(
+  input: {
+    workspaceId: string;
+    olderThan: Date;
+    dryRun?: boolean;
+  },
+  client?: Prisma.TransactionClient,
+): Promise<number> {
+  const prisma = client ?? getPrisma();
   const where = { workspaceId: input.workspaceId, day: { lt: input.olderThan } };
 
   if (input.dryRun) {

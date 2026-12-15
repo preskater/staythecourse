@@ -3,10 +3,18 @@ import type { SessionUser } from "@/lib/auth/guard";
 
 const transactionFindMany = vi.fn();
 const bankFindMany = vi.fn();
+const aiConnectionFindMany = vi.fn();
+const auditFindMany = vi.fn();
 const getPrismaMock = vi.fn();
 
 vi.mock("@/lib/db", () => ({
   getPrisma: () => getPrismaMock(),
+}));
+vi.mock("@/modules/ai-costs/invoice.repository", () => ({
+  readReconciliationMonth: vi.fn(async () => ({ estimated: [], reported: [], invoices: [] })),
+}));
+vi.mock("@/modules/ai-costs/repository", () => ({
+  listInboxEntries: vi.fn(async () => ({ entries: [], truncated: false })),
 }));
 
 const { readDataQualityReport } = await import("./repository");
@@ -41,9 +49,13 @@ beforeEach(() => {
   getPrismaMock.mockReset().mockReturnValue({
     transaction: { findMany: transactionFindMany },
     bankConnection: { findMany: bankFindMany },
+    aiProviderConnection: { findMany: aiConnectionFindMany },
+    auditEvent: { findMany: auditFindMany },
   });
   transactionFindMany.mockReset().mockResolvedValue([]);
   bankFindMany.mockReset().mockResolvedValue([]);
+  aiConnectionFindMany.mockReset().mockResolvedValue([]);
+  auditFindMany.mockReset().mockResolvedValue([]);
 });
 
 describe("readDataQualityReport", () => {
@@ -177,5 +189,33 @@ describe("readDataQualityReport", () => {
 
     expect(bankFindMany).toHaveBeenCalled();
     expect(report.sections.find((section) => section.category === "stale_sources")?.state).toBe("ok");
+  });
+
+  it("reports failed AI provider imports from their audit outcome", async () => {
+    auditFindMany.mockResolvedValue([
+      {
+        id: "audit-1",
+        entityId: "ai-1",
+        outcome: "FAILED",
+        metadata: { provider: "OPENAI", kind: "ai_costs", error: "UNAUTHORIZED" },
+      },
+    ]);
+
+    const report = await readDataQualityReport(
+      session({ modules: ["ai-costs"], kind: "COMPANY" }),
+      NOW,
+    );
+
+    const query = auditFindMany.mock.calls[0][0];
+    expect(query.select).toMatchObject({ outcome: true });
+    const incomplete = report.sections.find((section) => section.category === "incomplete_periods")!;
+    expect(incomplete.state).toBe("ok");
+    expect(incomplete.findings).toEqual([
+      expect.objectContaining({
+        id: "incomplete:ai:audit-1",
+        severity: "error",
+        detail: expect.stringContaining("UNAUTHORIZED"),
+      }),
+    ]);
   });
 });

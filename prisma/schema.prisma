@@ -2908,9 +2908,10 @@ model AgentRun {
 
 /// Captured prompt/completion content of one run (M18-03), isolated from metadata.
 ///
-/// Written only while the workspace content consent is active; metadata-only queries,
-/// exports and pages never select this table. Deleted when the workspace opts out or an
-/// owner deletes captured content; no automatic retention exists until M18-06.
+/// Written only while the workspace content consent is active (and the named source
+/// connection's consent, when one is supplied); metadata-only queries, exports and
+/// pages never select this table. Deleted when the workspace opts out or an owner
+/// deletes captured content; the `prompts` retention class (M18-06) purges it by age.
 model AgentRunContent {
   id          String   @id @default(cuid())
   workspaceId String

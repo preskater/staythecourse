@@ -87,7 +87,7 @@ export const DATA_QUALITY_SECTIONS: readonly {
   {
     category: "incomplete_periods",
     label: DATA_QUALITY_CATEGORY_LABELS.incomplete_periods,
-    rule: "Dernière synchronisation partielle, en échec ou interrompue, derniers imports fournisseur incomplets ou arrêtés avant la fin, et dernier passage bancaire incomplet ou tronqué.",
+    rule: "Dernière synchronisation partielle, en échec ou interrompue, derniers imports fournisseur en échec, incomplets ou arrêtés avant la fin, et dernier passage bancaire incomplet ou tronqué.",
     empty: "Aucune période incomplète détectée.",
   },
 ];

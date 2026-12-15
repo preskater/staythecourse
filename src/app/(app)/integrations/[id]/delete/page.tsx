@@ -35,7 +35,7 @@ export default async function DeleteIntegrationConnectionPage({
 
   const deleted: [string, number][] = [
     ["Projets suivis", impact.deleted.projects],
-    ["Issues et pull requests", impact.deleted.issues],
+    ["Issues", impact.deleted.issues],
     ["Jalons", impact.deleted.milestones],
     ["Pull/merge requests", impact.deleted.pullRequests],
     ["Releases", impact.deleted.releases],

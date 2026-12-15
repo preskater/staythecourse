@@ -371,7 +371,7 @@ async function loadIncompletePeriods(user: SessionUser, now: Date): Promise<Load
           where: { workspaceId, action: "integration.sync" },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: AI_IMPORT_AUDIT_LIMIT,
-          select: { id: true, entityId: true, metadata: true },
+          select: { id: true, entityId: true, outcome: true, metadata: true },
         })
       : Promise.resolve([]),
   ]);
@@ -440,6 +440,8 @@ async function loadIncompletePeriods(user: SessionUser, now: Date): Promise<Load
       id: event.id,
       provider,
       kind,
+      failed: event.outcome !== "SUCCESS",
+      error: stringOrNull(metadata, "error"),
       reconciliation: stringOrNull(metadata, "reconciliation"),
       stoppedBy: stringOrNull(metadata, "stoppedBy"),
       usageStoppedBy: stringOrNull(metadata, "usageStoppedBy"),

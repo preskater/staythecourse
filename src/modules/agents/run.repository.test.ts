@@ -9,6 +9,8 @@ let runPullRequests: Row[] = [];
 let runSignals: Row[] = [];
 let contents: Row[] = [];
 let contentConsent = false;
+let integrationConnections: Row[] = [];
+let aiConnections: Row[] = [];
 let sequence = 0;
 const NOW = new Date("2026-11-20T12:00:00.000Z");
 
@@ -31,6 +33,23 @@ const prisma = {
   workspace: {
     findFirst: vi.fn(async () => ({ contentCaptureConsent: contentConsent })),
   },
+  integrationConnection: {
+    findFirst: vi.fn(
+      async ({ where }: { where: { id: string; workspaceId: string } }) =>
+        integrationConnections.find(
+          (row) => row.id === where.id && row.workspaceId === where.workspaceId,
+        ) ?? null,
+    ),
+  },
+  aiProviderConnection: {
+    findFirst: vi.fn(
+      async ({ where }: { where: { id: string; workspaceId: string } }) =>
+        aiConnections.find(
+          (row) => row.id === where.id && row.workspaceId === where.workspaceId,
+        ) ?? null,
+    ),
+  },
+  $queryRaw: vi.fn(async () => []),
   agentRunContent: {
     upsert: vi.fn(
       async ({
@@ -245,6 +264,8 @@ beforeEach(() => {
   runSignals = [];
   contents = [];
   contentConsent = false;
+  integrationConnections = [];
+  aiConnections = [];
   sequence = 0;
   vi.clearAllMocks();
 });
@@ -335,6 +356,7 @@ describe("content capture gate (M18-03)", () => {
 
     await ingestAgentRuns("ws-1", [{ ...full, prompt: "secret plan", completion: "done" }]);
 
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
     expect(runs).toHaveLength(1);
     expect(contents).toHaveLength(1);
     expect(contents[0]).toMatchObject({
@@ -346,6 +368,69 @@ describe("content capture gate (M18-03)", () => {
     const [run] = await listAgentRuns("ws-1");
     expect(run).not.toHaveProperty("content");
     expect(JSON.stringify(run)).not.toContain("secret plan");
+  });
+
+  it("requires the named source connection's consent in addition to the workspace gate", async () => {
+    contentConsent = true;
+    integrationConnections = [
+      { id: "int-1", workspaceId: "ws-1", contentCaptureConsent: false },
+      { id: "int-foreign", workspaceId: "ws-2", contentCaptureConsent: true },
+    ];
+
+    await expect(
+      ingestAgentRuns("ws-1", [
+        {
+          ...full,
+          prompt: "secret plan",
+          sourceConnectionKind: "INTEGRATION",
+          sourceConnectionId: "int-1",
+        },
+      ]),
+    ).rejects.toThrow(/source connection/i);
+    await expect(
+      ingestAgentRuns("ws-1", [
+        {
+          ...full,
+          prompt: "secret plan",
+          sourceConnectionKind: "INTEGRATION",
+          sourceConnectionId: "int-foreign",
+        },
+      ]),
+    ).rejects.toThrow(/source connection/i);
+
+    expect(runs).toEqual([]);
+    expect(contents).toEqual([]);
+    expect(prisma.integrationConnection.findFirst).toHaveBeenCalledWith({
+      where: { id: "int-1", workspaceId: "ws-1" },
+      select: { contentCaptureConsent: true },
+    });
+  });
+
+  it("stores connection-scoped content only when both consents are on", async () => {
+    contentConsent = true;
+    integrationConnections = [{ id: "int-1", workspaceId: "ws-1", contentCaptureConsent: true }];
+    aiConnections = [{ id: "ai-1", workspaceId: "ws-1", contentCaptureConsent: true }];
+
+    await ingestAgentRuns("ws-1", [
+      {
+        ...full,
+        externalRef: "run-int",
+        prompt: "depot prompt",
+        sourceConnectionKind: "INTEGRATION",
+        sourceConnectionId: "int-1",
+      },
+      {
+        ...full,
+        externalRef: "run-ai",
+        prompt: "provider prompt",
+        sourceConnectionKind: "AI_CONNECTION",
+        sourceConnectionId: "ai-1",
+      },
+    ]);
+
+    expect(runs).toHaveLength(2);
+    expect(contents).toHaveLength(2);
+    expect(contents.map((row) => row.prompt)).toEqual(["depot prompt", "provider prompt"]);
   });
 
   it("keeps stored content untouched when metadata is re-ingested without content", async () => {

@@ -67,6 +67,25 @@ describe("recordAuditEvent", () => {
     expect(call.data.metadata).toEqual({});
   });
 
+  it("can write through the caller's transaction client", async () => {
+    const txCreate = vi.fn().mockResolvedValue({ id: "audit-tx" });
+
+    await recordAuditEvent(
+      {
+        workspaceId: "ws-1",
+        actorId: null,
+        action: "retention.purge",
+        entityType: "RETENTION",
+        outcome: "SUCCESS",
+        metadata: { sync_runs: 1 },
+      },
+      { client: { auditEvent: { create: txCreate } } as never },
+    );
+
+    expect(txCreate).toHaveBeenCalledTimes(1);
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
   it("lets a write failure reach the caller, which decides whether to proceed", async () => {
     createMock.mockRejectedValue(new Error("audit table unavailable"));
 

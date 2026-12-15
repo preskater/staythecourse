@@ -11,6 +11,14 @@ const pruneCostsMock = vi.fn();
 const pruneFinancialRecordsMock = vi.fn();
 const pruneAggregatesMock = vi.fn();
 const recordAuditEventMock = vi.fn();
+const transactionMock = vi.fn();
+
+const tx = {
+  auditEvent: {
+    deleteMany: (...args: unknown[]) => deleteManyMock(...args),
+    count: (...args: unknown[]) => auditCountMock(...args),
+  },
+};
 
 vi.mock("@/lib/db", () => ({
   getPrisma: () => ({
@@ -19,6 +27,7 @@ vi.mock("@/lib/db", () => ({
       deleteMany: (...args: unknown[]) => deleteManyMock(...args),
       count: (...args: unknown[]) => auditCountMock(...args),
     },
+    $transaction: (...args: unknown[]) => transactionMock(...args),
   }),
 }));
 vi.mock("@/modules/integrations/repository", () => ({
@@ -162,6 +171,9 @@ describe("runRetention", () => {
     auditCountMock.mockReset().mockResolvedValue(0);
     deleteManyMock.mockReset().mockResolvedValue({ count: 0 });
     recordAuditEventMock.mockReset().mockResolvedValue(undefined);
+    transactionMock.mockReset().mockImplementation(async (work: unknown) =>
+      typeof work === "function" ? work(tx) : Promise.all(work as Promise<unknown>[]),
+    );
   });
 
   it("applies every default window per class and audits the counts", async () => {
@@ -187,36 +199,37 @@ describe("runRetention", () => {
       audit_events: 7,
       aggregates: 8,
     });
+    expect(transactionMock).toHaveBeenCalledTimes(1);
     expect(pruneSyncRunsMock).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       olderThan: retentionCutoff(NOW, SYNC_RUN_RETENTION_DAYS),
       dryRun: false,
-    });
+    }, tx);
     expect(pruneDeliveryHistoryMock).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       olderThan: retentionCutoff(NOW, DELIVERY_RETENTION_DAYS),
       dryRun: false,
-    });
+    }, tx);
     expect(pruneAgentRunsMock).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       olderThan: retentionCutoff(NOW, AGENT_RUN_RETENTION_DAYS),
       dryRun: false,
-    });
+    }, tx);
     expect(pruneAgentRunContentMock).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       olderThan: retentionCutoff(NOW, 30),
       dryRun: false,
-    });
+    }, tx);
     expect(pruneCostsMock).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       olderThan: retentionCutoff(NOW, COST_RETENTION_DAYS),
       dryRun: false,
-    });
+    }, tx);
     expect(pruneAggregatesMock).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       olderThan: retentionCutoff(NOW, AGGREGATE_RETENTION_DAYS),
       dryRun: false,
-    });
+    }, tx);
     expect(pruneFinancialRecordsMock).not.toHaveBeenCalled();
     expect(deleteManyMock).toHaveBeenCalledWith({
       where: {
@@ -224,23 +237,26 @@ describe("runRetention", () => {
         createdAt: { lt: retentionCutoff(NOW, AUDIT_RETENTION_DAYS) },
       },
     });
-    expect(recordAuditEventMock).toHaveBeenCalledWith({
-      workspaceId: "ws-1",
-      actorId: null,
-      action: "retention.purge",
-      entityType: "RETENTION",
-      outcome: "SUCCESS",
-      metadata: {
-        ...EMPTY_RETENTION_COUNTS,
-        sync_runs: 2,
-        delivery_history: 3,
-        agent_runs: 4,
-        prompts: 5,
-        costs: 6,
-        audit_events: 7,
-        aggregates: 8,
+    expect(recordAuditEventMock).toHaveBeenCalledWith(
+      {
+        workspaceId: "ws-1",
+        actorId: null,
+        action: "retention.purge",
+        entityType: "RETENTION",
+        outcome: "SUCCESS",
+        metadata: {
+          ...EMPTY_RETENTION_COUNTS,
+          sync_runs: 2,
+          delivery_history: 3,
+          agent_runs: 4,
+          prompts: 5,
+          costs: 6,
+          audit_events: 7,
+          aggregates: 8,
+        },
       },
-    });
+      { client: tx },
+    );
   });
 
   it("honours policy overrides, including never and a longer audit window", async () => {
@@ -262,7 +278,7 @@ describe("runRetention", () => {
       workspaceId: "ws-1",
       olderThan: retentionCutoff(NOW, 30),
       dryRun: false,
-    });
+    }, tx);
     expect(pruneAgentRunContentMock).not.toHaveBeenCalled();
     expect(pruneFinancialRecordsMock).not.toHaveBeenCalled();
     expect(summary.financialSkippedWorkspaces).toBe(1);
@@ -275,7 +291,7 @@ describe("runRetention", () => {
       workspaceId: "ws-1",
       olderThan: retentionCutoff(NOW, 3650),
       dryRun: false,
-    });
+    }, tx);
   });
 
   it("counts on dry-run without deleting anything or writing an audit entry", async () => {
@@ -303,6 +319,15 @@ describe("runRetention", () => {
     });
     expect(deleteManyMock).not.toHaveBeenCalled();
     expect(recordAuditEventMock).not.toHaveBeenCalled();
+    expect(transactionMock).not.toHaveBeenCalled();
+  });
+
+  it("does not write an audit entry when a workspace's purge fails", async () => {
+    pruneSyncRunsMock.mockRejectedValue(new Error("database offline"));
+
+    await expect(runRetention({ now: NOW })).rejects.toThrow("database offline");
+
+    expect(recordAuditEventMock).not.toHaveBeenCalled();
   });
 
   it("is idempotent: a second run finds nothing and writes no second audit entry", async () => {
@@ -328,19 +353,23 @@ describe("runRetention", () => {
     expect(pruneSyncRunsMock).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({ workspaceId: "ws-1", olderThan: retentionCutoff(NOW, 10) }),
+      tx,
     );
     expect(pruneSyncRunsMock).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({ workspaceId: "ws-2", olderThan: retentionCutoff(NOW, 20) }),
+      tx,
     );
     expect(recordAuditEventMock).toHaveBeenCalledTimes(2);
     expect(recordAuditEventMock).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({ workspaceId: "ws-1", metadata: expect.objectContaining({ sync_runs: 1 }) }),
+      { client: tx },
     );
     expect(recordAuditEventMock).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({ workspaceId: "ws-2", metadata: expect.objectContaining({ sync_runs: 2 }) }),
+      { client: tx },
     );
     expect(summary.totalDeleted).toBe(3);
   });

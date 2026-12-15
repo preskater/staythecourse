@@ -1136,12 +1136,15 @@ export async function listSyncRuns(
  * long pause. Owner-scoped like every other read: a run is reachable only through
  * the owner's connections. Bounded by the cutoff and safe to re-run.
  */
-export async function pruneSyncRuns(input: {
-  workspaceId: string;
-  olderThan: Date;
-  dryRun?: boolean;
-}): Promise<number> {
-  const prisma = getPrisma();
+export async function pruneSyncRuns(
+  input: {
+    workspaceId: string;
+    olderThan: Date;
+    dryRun?: boolean;
+  },
+  client?: Prisma.TransactionClient,
+): Promise<number> {
+  const prisma = client ?? getPrisma();
 
   const successes = await prisma.syncRun.findMany({
     where: { connection: { workspaceId: input.workspaceId }, status: "SUCCESS" },
@@ -1338,12 +1341,15 @@ function firstInstant(values: readonly (Date | null)[]): Date | null {
  * requests by their last provider update (children cascade), releases and
  * deployments by their creation. Bounded by the cutoff and safe to re-run.
  */
-export async function pruneDeliveryHistory(input: {
-  workspaceId: string;
-  olderThan: Date;
-  dryRun?: boolean;
-}): Promise<number> {
-  const prisma = getPrisma();
+export async function pruneDeliveryHistory(
+  input: {
+    workspaceId: string;
+    olderThan: Date;
+    dryRun?: boolean;
+  },
+  client?: Prisma.TransactionClient,
+): Promise<number> {
+  const prisma = client ?? getPrisma();
   const connection = { workspaceId: input.workspaceId };
   const where = (field: "providerUpdatedAt" | "releasedAt" | "deployedAt" | "spentAt") => ({
     connection,
