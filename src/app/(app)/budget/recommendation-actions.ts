@@ -12,25 +12,34 @@ import {
 import { requireModule } from "@/lib/auth/guard";
 import { isValidMonthKey } from "@/lib/dates";
 import { parseAmountInput, SUPPORTED_CURRENCIES } from "@/lib/money";
+import { recordAuditEventSafely } from "@/modules/audit/repository";
 import {
   applyBudgetRecommendationDecision,
   dismissBudgetRecommendationDecision,
   findBudgetByPeriod,
+  snoozeBudgetRecommendationDecision,
+  undoBudgetRecommendationDecision,
 } from "@/modules/budget/repository";
 import { readBudgetRecommendations } from "@/modules/budget/recommendation-service";
 import {
-  RECOMMENDATION_FORMULA_VERSION,
+  BUDGET_RECOMMENDATION_KIND,
   type BudgetRecommendation,
 } from "@/modules/budget/recommendations";
 import { viewerOf } from "@/modules/identity/scope";
+import {
+  SNOOZE_DURATION_DAYS,
+  snoozeDeadline,
+} from "@/modules/recommendations/domain";
 
 /**
- * Server Actions for budget recommendations (M8-05).
+ * Server Actions for budget recommendations (M8-05 / M17-01).
  *
  * A recommendation is recomputed from the session's own read before anything is
  * written, so a forged or stale payload can never apply a different amount than the
- * one shown. Accepting and dismissing both persist the decision and the evidence it
- * was made on; only accepting touches an envelope.
+ * one shown. Accepting, dismissing and snoozing persist the decision and the evidence
+ * it was made on; only accepting touches an envelope, and only undo changes it back,
+ * strictly. Every decision is audited with codes only — never an amount or a category
+ * name.
  */
 
 const decisionBaseSchema = z.object({
@@ -41,6 +50,17 @@ const decisionBaseSchema = z.object({
 
 const applySchema = decisionBaseSchema.extend({
   proposedAmount: z.string().trim().min(1),
+});
+
+const snoozeSchema = decisionBaseSchema.extend({
+  days: z.union([
+    z.literal(SNOOZE_DURATION_DAYS[0]),
+    z.literal(SNOOZE_DURATION_DAYS[1]),
+  ]),
+});
+
+const undoRecommendationSchema = z.object({
+  id: z.string().trim().min(1),
 });
 
 async function resolveProposal(
@@ -77,6 +97,28 @@ async function resolveProposal(
   }
 
   return { ok: true, recommendation };
+}
+
+async function auditDecision(
+  user: Awaited<ReturnType<typeof requireModule>>,
+  action:
+    | "recommendation.accept"
+    | "recommendation.dismiss"
+    | "recommendation.snooze"
+    | "recommendation.undo",
+  recommendationId: string,
+  outcome: "SUCCESS" | "REFUSED",
+  metadata: Record<string, string | number>,
+): Promise<void> {
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action,
+    entityType: "RECOMMENDATION",
+    entityId: recommendationId,
+    outcome,
+    metadata,
+  });
 }
 
 export async function applyRecommendationAction(values: unknown): Promise<ActionResult> {
@@ -133,30 +175,28 @@ export async function applyRecommendationAction(values: unknown): Promise<Action
     }
 
     const outcome = await applyBudgetRecommendationDecision(viewerOf(user), {
-      categoryId: recommendation.categoryId,
-      currency: recommendation.currency,
-      targetYear: recommendation.targetYear,
-      targetMonth: recommendation.targetMonth,
-      formulaVersion: RECOMMENDATION_FORMULA_VERSION,
-      proposedAmount: recommendation.proposedAmount,
-      previousAmount: recommendation.currentBudget?.amount ?? null,
-      evidence: recommendation.evidence,
-      budgetId: recommendation.currentBudget?.id ?? null,
+      recommendation,
     });
 
-    if (outcome === "already") {
+    if (outcome.status === "already") {
       return rejectedResult(
         "categoryId",
         "Cette recommandation a déjà été décidée : rechargez la page.",
       );
     }
 
-    if (outcome === "budget_not_writable") {
+    if (outcome.status === "budget_not_writable") {
       return rejectedResult(
         "categoryId",
         "Ce budget n'est plus modifiable : seul son créateur peut le changer.",
       );
     }
+
+    await auditDecision(user, "recommendation.accept", outcome.recommendationId, "SUCCESS", {
+      kind: recommendation.kind,
+      confidence: recommendation.confidence,
+      status: "ACCEPTED",
+    });
   } catch (error) {
     return unexpectedResult("applyRecommendation", error);
   }
@@ -190,22 +230,27 @@ export async function dismissRecommendationAction(values: unknown): Promise<Acti
     const recommendation = resolved.recommendation;
 
     const outcome = await dismissBudgetRecommendationDecision(viewerOf(user), {
-      categoryId: recommendation.categoryId,
-      currency: recommendation.currency,
-      targetYear: recommendation.targetYear,
-      targetMonth: recommendation.targetMonth,
-      formulaVersion: RECOMMENDATION_FORMULA_VERSION,
-      proposedAmount: recommendation.proposedAmount,
-      previousAmount: recommendation.currentBudget?.amount ?? null,
-      evidence: recommendation.evidence,
+      recommendation,
     });
 
-    if (outcome === "already") {
+    if (outcome.status === "already") {
       return rejectedResult(
         "categoryId",
         "Cette recommandation a déjà été décidée : rechargez la page.",
       );
     }
+
+    await auditDecision(
+      user,
+      "recommendation.dismiss",
+      outcome.recommendationId,
+      "SUCCESS",
+      {
+        kind: recommendation.kind,
+        confidence: recommendation.confidence,
+        status: "DISMISSED",
+      },
+    );
   } catch (error) {
     return unexpectedResult("dismissRecommendation", error);
   }
@@ -214,5 +259,115 @@ export async function dismissRecommendationAction(values: unknown): Promise<Acti
   return {
     status: "ok",
     message: "Recommandation ignorée ; la décision est enregistrée.",
+  };
+}
+
+export async function snoozeRecommendationAction(values: unknown): Promise<ActionResult> {
+  const user = await requireModule("budget", "write");
+
+  const parsed = snoozeSchema.safeParse(values);
+  if (!parsed.success) {
+    return invalidResult(parsed.error);
+  }
+
+  try {
+    const resolved = await resolveProposal(
+      user,
+      parsed.data.month,
+      parsed.data.categoryId,
+      parsed.data.currency,
+    );
+    if (!resolved.ok) {
+      return resolved.result;
+    }
+    const recommendation = resolved.recommendation;
+
+    const outcome = await snoozeBudgetRecommendationDecision(viewerOf(user), {
+      recommendation,
+      snoozedUntil: snoozeDeadline(new Date(), parsed.data.days),
+    });
+
+    if (outcome.status === "already") {
+      return rejectedResult(
+        "categoryId",
+        "Cette recommandation a déjà été décidée : rechargez la page.",
+      );
+    }
+
+    await auditDecision(
+      user,
+      "recommendation.snooze",
+      outcome.recommendationId,
+      "SUCCESS",
+      {
+        kind: recommendation.kind,
+        confidence: recommendation.confidence,
+        status: "SNOOZED",
+        days: parsed.data.days,
+      },
+    );
+  } catch (error) {
+    return unexpectedResult("snoozeRecommendation", error);
+  }
+
+  revalidatePath("/budget");
+  return {
+    status: "ok",
+    message: `Recommandation reportée de ${parsed.data.days} jours ; elle réapparaîtra après cette échéance.`,
+  };
+}
+
+export async function undoRecommendationAction(values: unknown): Promise<ActionResult> {
+  const user = await requireModule("budget", "write");
+
+  const parsed = undoRecommendationSchema.safeParse(values);
+  if (!parsed.success) {
+    return invalidResult(parsed.error);
+  }
+
+  try {
+    const outcome = await undoBudgetRecommendationDecision(viewerOf(user), parsed.data.id);
+
+    if (outcome.status === "not_found") {
+      return rejectedResult(
+        "id",
+        "Cette recommandation est introuvable : rechargez la page.",
+      );
+    }
+
+    if (outcome.status === "not_accepted") {
+      return rejectedResult(
+        "id",
+        "Seule une recommandation acceptée peut être annulée : rechargez la page.",
+      );
+    }
+
+    if (outcome.status === "changed") {
+      await auditDecision(
+        user,
+        "recommendation.undo",
+        parsed.data.id,
+        "REFUSED",
+        { kind: BUDGET_RECOMMENDATION_KIND, result: "CHANGED" },
+      );
+      return rejectedResult(
+        "id",
+        "Le budget a changé depuis l'acceptation : annulation refusée pour ne pas écraser vos modifications.",
+      );
+    }
+
+    await auditDecision(user, "recommendation.undo", parsed.data.id, "SUCCESS", {
+      kind: BUDGET_RECOMMENDATION_KIND,
+      status: "UNDONE",
+    });
+  } catch (error) {
+    return unexpectedResult("undoRecommendation", error);
+  }
+
+  revalidatePath("/budget");
+  revalidatePath("/dashboard");
+  return {
+    status: "ok",
+    message: "Acceptation annulée : l'état précédent du budget est restauré.",
   };
 }

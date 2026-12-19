@@ -1,10 +1,12 @@
 import Decimal from "decimal.js";
+import { z } from "zod";
 import { monthKeysFrom, shiftMonthKey } from "@/lib/dates";
-import type { Currency } from "@/lib/money";
-import type { CategoryKind, TransactionType } from "./domain";
+import { SUPPORTED_CURRENCIES, type Currency } from "@/lib/money";
+import type { RecommendationConfidence } from "@/modules/recommendations/domain";
+import { CATEGORY_KINDS, type CategoryKind, type TransactionType } from "./domain";
 
 /**
- * Explainable budget recommendations (M8-05).
+ * Explainable budget recommendations (M8-05, generalised by M17-01).
  *
  * A recommendation is deterministic and computed from shared rows only, over the six
  * complete months before the target month. Definitions, in one place:
@@ -21,10 +23,15 @@ import type { CategoryKind, TransactionType } from "./domain";
  *   half, as a percentage of the earlier average; below 10 % either way is "stable";
  * - **months above the envelope**: sample months whose total exceeds the current shared
  *   envelope; evidence only, never part of the proposed amount;
+ * - **confidence** (M17-01): 3 sample months = LOW, 4–5 = MEDIUM, 6 = HIGH;
+ * - **outcome** (M17-01): once the target month is closed, shared spending (or income)
+ *   of the category/currency is compared with the accepted envelope — expenses <=
+ *   envelope is WITHIN_ENVELOPE, above it EXCEEDED; income >= envelope is TARGET_MET,
+ *   below it BELOW_TARGET;
  * - currencies are never converted: a proposal is always per category **and** currency.
  *
  * A proposal equal to the current shared envelope is not shown (nothing to decide), and
- * a decision already recorded for the target month and formula version suppresses it.
+ * a decision that is still current for the target month and formula version hides it.
  * Bumping `RECOMMENDATION_FORMULA_VERSION` re-opens decisions made under the old
  * formula.
  */
@@ -32,6 +39,31 @@ import type { CategoryKind, TransactionType } from "./domain";
 export const RECOMMENDATION_WINDOW_MONTHS = 6;
 export const RECOMMENDATION_MIN_SAMPLE_MONTHS = 3;
 export const RECOMMENDATION_FORMULA_VERSION = 1;
+export const BUDGET_RECOMMENDATION_KIND = "BUDGET_ENVELOPE";
+
+export const BUDGET_OUTCOMES = [
+  "WITHIN_ENVELOPE",
+  "EXCEEDED",
+  "TARGET_MET",
+  "BELOW_TARGET",
+] as const;
+export type BudgetRecommendationOutcome = (typeof BUDGET_OUTCOMES)[number];
+
+export function isBudgetRecommendationOutcome(
+  value: unknown,
+): value is BudgetRecommendationOutcome {
+  return (
+    typeof value === "string" &&
+    (BUDGET_OUTCOMES as readonly string[]).includes(value)
+  );
+}
+
+export function budgetRecommendationConfidence(sampleMonths: number): RecommendationConfidence {
+  if (sampleMonths <= 3) {
+    return "LOW";
+  }
+  return sampleMonths <= 5 ? "MEDIUM" : "HIGH";
+}
 
 /** One shared transaction of the history window, as the query returns it. */
 export type RecommendationHistoryRow = {
@@ -80,7 +112,27 @@ export type RecommendationEvidence = {
   currentBudget: string | null;
 };
 
+export type BudgetRecommendationAction = {
+  type: typeof BUDGET_RECOMMENDATION_KIND;
+  categoryId: string;
+  categoryName: string;
+  categoryKind: CategoryKind;
+  currency: Currency;
+  year: number;
+  month: number;
+  amount: string;
+};
+
+export type BudgetRecommendationPreviousState =
+  | { createdBudgetId: string }
+  | { budgetId: string; previousAmount: string };
+
 export type BudgetRecommendation = {
+  kind: typeof BUDGET_RECOMMENDATION_KIND;
+  subjectKey: string;
+  periodKey: string;
+  formulaVersion: number;
+  confidence: RecommendationConfidence;
   categoryId: string;
   categoryName: string;
   categoryKind: CategoryKind;
@@ -88,17 +140,133 @@ export type BudgetRecommendation = {
   targetYear: number;
   targetMonth: number;
   proposedAmount: Decimal;
-  /** Oldest shared envelope of the target month, the one an acceptance updates. */
   currentBudget: { id: string; amount: Decimal; userId: string | null } | null;
   evidence: RecommendationEvidence;
+  proposedAction: BudgetRecommendationAction;
 };
 
 export type RecommendationSet = {
   recommendations: BudgetRecommendation[];
-  /** Categories with some history but fewer than the minimum sample months. */
   insufficientCategories: number;
   window: { from: string; to: string };
 };
+
+const budgetActionSchema = z.object({
+  type: z.literal(BUDGET_RECOMMENDATION_KIND),
+  categoryId: z.string().min(1),
+  categoryName: z.string(),
+  categoryKind: z.enum(CATEGORY_KINDS),
+  currency: z.enum(SUPPORTED_CURRENCIES),
+  year: z.number().int(),
+  month: z.number().int().min(1).max(12),
+  amount: z.string().regex(/^-?\d+\.\d{2}$/),
+});
+
+export function parseBudgetRecommendationAction(
+  value: unknown,
+): BudgetRecommendationAction | null {
+  const parsed = budgetActionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+const previousStateSchema = z.union([
+  z.object({ createdBudgetId: z.string().min(1) }),
+  z.object({
+    budgetId: z.string().min(1),
+    previousAmount: z.string().regex(/^-?\d+\.\d{2}$/),
+  }),
+]);
+
+export function parseBudgetRecommendationPreviousState(
+  value: unknown,
+): BudgetRecommendationPreviousState | null {
+  const parsed = previousStateSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+const evidenceSchema = z.object({
+  formulaVersion: z.number().int(),
+  windowMonths: z.number().int(),
+  windowFrom: z.string(),
+  windowTo: z.string(),
+  sampleMonths: z.array(z.string()),
+  monthlyTotals: z.array(z.string()),
+  median: z.string(),
+  average: z.string(),
+  min: z.string(),
+  max: z.string(),
+  trend: z.enum(["up", "down", "stable"]),
+  trendPercent: z.string(),
+  aboveBudgetMonths: z.number().int().nullable(),
+  currentBudget: z.string().nullable(),
+});
+
+export function parseBudgetRecommendationEvidence(
+  value: unknown,
+): RecommendationEvidence | null {
+  const parsed = evidenceSchema.safeParse(value);
+  return parsed.success ? (parsed.data as RecommendationEvidence) : null;
+}
+
+const outcomeEvidenceSchema = z.object({
+  categoryKind: z.enum(CATEGORY_KINDS),
+  total: z.string(),
+  envelope: z.string(),
+  difference: z.string(),
+});
+
+export type BudgetOutcomeEvidence = z.infer<typeof outcomeEvidenceSchema>;
+export type BudgetOutcome = {
+  code: BudgetRecommendationOutcome;
+  evidence: BudgetOutcomeEvidence;
+};
+
+export function parseBudgetOutcomeEvidence(value: unknown): BudgetOutcomeEvidence | null {
+  const parsed = outcomeEvidenceSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+export function evaluateBudgetOutcome(input: {
+  categoryKind: CategoryKind;
+  total: Decimal;
+  envelope: Decimal;
+}): BudgetOutcome {
+  const total = input.total.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  const envelope = input.envelope.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  const code: BudgetRecommendationOutcome =
+    input.categoryKind === "EXPENSE"
+      ? total.lessThanOrEqualTo(envelope)
+        ? "WITHIN_ENVELOPE"
+        : "EXCEEDED"
+      : total.greaterThanOrEqualTo(envelope)
+        ? "TARGET_MET"
+        : "BELOW_TARGET";
+
+  return {
+    code,
+    evidence: {
+      categoryKind: input.categoryKind,
+      total: total.toFixed(2),
+      envelope: envelope.toFixed(2),
+      difference: total.minus(envelope).toFixed(2),
+    },
+  };
+}
+
+export function aggregateBudgetTotals(
+  rows: readonly RecommendationHistoryRow[],
+): Map<string, Decimal> {
+  const totals = new Map<string, Decimal>();
+  for (const row of rows) {
+    if (row.type === "TRANSFER") {
+      continue;
+    }
+    const key = `${row.categoryId}|${row.currency}`;
+    const signed = row.type === "EXPENSE" ? row.amount.negated() : row.amount;
+    totals.set(key, (totals.get(key) ?? new Decimal(0)).plus(signed));
+  }
+  return totals;
+}
 
 function monthKeyOf(date: Date): string {
   return date.toISOString().slice(0, 7);
@@ -136,7 +304,6 @@ export function buildBudgetRecommendations(input: {
   const windowIndex = new Map(windowKeys.map((key, index) => [key, index]));
   const decidedKeys = input.decidedKeys ?? new Set<string>();
 
-  // The oldest shared envelope of a category/currency is the one an acceptance updates.
   const budgetByKey = new Map<string, RecommendationBudgetRow>();
   for (const budget of [...input.budgets].sort(
     (left, right) =>
@@ -206,8 +373,6 @@ export function buildBudgetRecommendations(input: {
 
     const totals = sampleIndexes.map((index) => group.monthlyTotals[index]);
     const proposedAmount = median(totals).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-    // A category whose shared history nets to nothing (refunds outweigh spending) has
-    // no envelope to propose.
     if (proposedAmount.lessThanOrEqualTo(0)) {
       continue;
     }
@@ -237,6 +402,11 @@ export function buildBudgetRecommendations(input: {
         : "down";
 
     recommendations.push({
+      kind: BUDGET_RECOMMENDATION_KIND,
+      subjectKey: key,
+      periodKey: targetKey,
+      formulaVersion: RECOMMENDATION_FORMULA_VERSION,
+      confidence: budgetRecommendationConfidence(sampleMonths.length),
       categoryId: group.categoryId,
       categoryName: group.categoryName,
       categoryKind: group.categoryKind,
@@ -251,6 +421,16 @@ export function buildBudgetRecommendations(input: {
             userId: currentBudget.userId,
           }
         : null,
+      proposedAction: {
+        type: BUDGET_RECOMMENDATION_KIND,
+        categoryId: group.categoryId,
+        categoryName: group.categoryName,
+        categoryKind: group.categoryKind,
+        currency: group.currency,
+        year: input.target.year,
+        month: input.target.month,
+        amount: proposedAmount.toFixed(2),
+      },
       evidence: {
         formulaVersion: RECOMMENDATION_FORMULA_VERSION,
         windowMonths: RECOMMENDATION_WINDOW_MONTHS,
@@ -293,4 +473,3 @@ export function buildBudgetRecommendations(input: {
     },
   };
 }
-
