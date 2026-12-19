@@ -653,8 +653,13 @@ milestones.
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request:
 install, generate the Prisma client, lint, type check, unit tests, apply the
-migrations on a fresh PostgreSQL service container, then build. The secrets it uses
-are fictitious values that only let the build run.
+migrations on a fresh PostgreSQL service container, then build. Two extra jobs use
+throwaway Docker containers and fictitious data only: the backup/restore cycle
+(`./infra/backups/test-backup-cycle.sh`) and the end-to-end profitability scenario
+(`./scripts/e2e/test-profitability-scenario.sh`, M19-05) covering exact profitability
+margins, cash forecast buckets, exports, roles, workspace isolation, provider failure
+cases and secret hygiene. The secrets it uses are fictitious values that only let the
+build run.
 
 ## Operations
 

@@ -133,3 +133,26 @@ jobs:
 
       - name: Backup, verify and reject corrupt archives
         run: ./infra/backups/test-backup-cycle.sh
+
+  # M19-05: the end-to-end profitability scenario runs on a throwaway stack with mocked
+  # provider transport and fictitious data only. It checks exact margins, cash forecast
+  # buckets, exports, roles, workspace isolation, failure cases and secret hygiene.
+  profitability-scenario:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate the Prisma client
+        run: npm run db:generate
+
+      - name: End-to-end profitability scenario
+        run: ./scripts/e2e/test-profitability-scenario.sh
