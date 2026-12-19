@@ -398,6 +398,8 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
       VIEWER,
       { recommendation: MODEL_ROUTING_RECOMMENDATION_FIXTURE, snoozedUntil: date },
     ],
+    readWasteInputs: [OWNER, "2026-01", { includeAgents: true }],
+    readWasteReport: [OWNER, "2026-01", { includeAgents: true }],
     readForecastInputs: [OWNER, { start: date, end: date, today: date }],
     readCostExplorer: [
       OWNER,
@@ -527,6 +529,7 @@ const MODULES = {
   recommendations: () => import("@/modules/recommendations/repository"),
   identity: () => import("@/modules/identity/repository"),
   integrations: () => import("@/modules/integrations/repository"),
+  integrationsWaste: () => import("@/modules/integrations/waste.repository"),
   aiCosts: () => import("@/modules/ai-costs/repository"),
   projectMappings: () => import("@/modules/micro-business/mapping.repository"),
   profitability: () => import("@/modules/profitability/repository"),

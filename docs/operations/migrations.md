@@ -161,7 +161,8 @@ There is no down migration; rollback restores the backup taken before deploying.
 M17-02 (budget envelope formula version 2 and the `AI_SPEND_THRESHOLD` kind) and M17-03
 (the `MODEL_ROUTING` kind) reuse the same `Recommendation` table and need no schema
 migration; new decisions are additive rows, and v1 budget decisions stay in place as
-history once v2 re-opens the month.
+history once v2 re-opens the month. M17-04 (waste findings) is purely read-only and
+needs no schema change either.
 
 ## PostgreSQL major-version upgrades
 

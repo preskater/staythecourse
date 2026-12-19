@@ -19,6 +19,8 @@ import { hasModule } from "@/modules/catalog/catalog";
 import { hasPermission } from "@/modules/identity/permissions";
 import { ENGINEERING_FORMULAS, type EngineeringMetric } from "@/modules/integrations/engineering";
 import { readEngineeringReport } from "@/modules/integrations/engineering.repository";
+import { readWasteReport } from "@/modules/integrations/waste.repository";
+import { WasteFindings } from "./waste-findings";
 
 export const dynamic = "force-dynamic";
 
@@ -75,10 +77,13 @@ export default async function EngineeringPage({
   const canReadLabour = hasPermission(user.workspace.role, "read-internal-rates");
   const agentsEnabled = hasModule(user.workspace, "agents");
 
-  const report = await readEngineeringReport(user.workspace.id, monthKey, {
-    includeLabour: canReadLabour,
-    includeAgents: agentsEnabled,
-  });
+  const [report, wasteReport] = await Promise.all([
+    readEngineeringReport(user.workspace.id, monthKey, {
+      includeLabour: canReadLabour,
+      includeAgents: agentsEnabled,
+    }),
+    readWasteReport(user.workspace.id, monthKey, { includeAgents: agentsEnabled }),
+  ]);
 
   const hasAnyData =
     report.currencies.length > 0 ||
@@ -86,7 +91,10 @@ export default async function EngineeringPage({
     report.rework.length > 0 ||
     (report.acceptedTasks?.acceptedRuns ?? 0) > 0 ||
     report.deploymentCount > 0 ||
-    (report.labour?.rows.length ?? 0) > 0;
+    (report.labour?.rows.length ?? 0) > 0 ||
+    wasteReport.findings.some((finding) =>
+      Object.values(finding.counts).some((value) => value > 0),
+    );
 
   return (
     <div className="flex flex-col gap-6">
@@ -299,6 +307,8 @@ export default async function EngineeringPage({
               </TableShell>
             )}
           </Card>
+
+          <WasteFindings report={wasteReport} />
 
           <Card
             title="Tâches acceptées et déploiements"
