@@ -252,6 +252,23 @@ describe("project actions", () => {
     });
   });
 
+  it("passes the billing reference and reports a duplicate on its own field", async () => {
+    const result = await createProjectAction({ ...projectPayload, billingReference: "  ACME-1 " });
+    expect(result.status).toBe("ok");
+    expect(createProjectMock).toHaveBeenCalledWith(
+      expect.objectContaining({ billingReference: "ACME-1" }),
+    );
+
+    createProjectMock.mockRejectedValueOnce(
+      Object.assign(new Error("unique"), { code: "P2002", meta: { target: ["workspaceId", "billingReference"] } }),
+    );
+    const duplicate = await createProjectAction({ ...projectPayload, billingReference: "ACME-1" });
+    expect(duplicate).toMatchObject({
+      status: "invalid",
+      fieldErrors: { billingReference: ["Un autre projet utilise déjà cette référence de facturation."] },
+    });
+  });
+
   it("archives without rewriting the project's data", async () => {
     const result = await setProjectArchivedAction({ id: project.id, archived: "true" });
 

@@ -33,6 +33,9 @@ export type BillingModel = (typeof BILLING_MODELS)[number];
 export const PROJECT_STATUSES = ["ACTIVE", "COMPLETED"] as const;
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
+/** Maximum length of a project's billing reference (matched by M16-03 metadata). */
+export const BILLING_REFERENCE_MAX = 64;
+
 export const BILLING_MODEL_LABELS: Record<BillingModel, string> = {
   FIXED_PRICE: "Forfait",
   TIME_AND_MATERIALS: "Régie (temps et matériel)",
@@ -100,6 +103,8 @@ export type ClientSummary = {
 export type ProjectSummary = {
   id: string;
   name: string;
+  /** Stable reference written in imported invoice metadata (`project_ref`), if any. */
+  billingReference: string | null;
   clientId: string | null;
   clientName: string | null;
   billingModel: BillingModel;
@@ -144,6 +149,10 @@ export type ClientUpdateInput = z.input<typeof clientUpdateSchema>;
 
 const projectFields = z.object({
   name: z.string().trim().min(1, NAME_MESSAGE).max(120, NAME_MAX_MESSAGE),
+  billingReference: optionalText(
+    BILLING_REFERENCE_MAX,
+    `La référence de facturation est limitée à ${BILLING_REFERENCE_MAX} caractères.`,
+  ),
   clientId: optionalId,
   billingModel: z.enum(BILLING_MODELS, "Choisissez un modèle de facturation."),
   status: z.enum(PROJECT_STATUSES, "Statut inconnu."),
@@ -214,6 +223,7 @@ export function toProjectFormInitialValues(project: ProjectSummary) {
   return {
     id: project.id,
     name: project.name,
+    billingReference: project.billingReference ?? "",
     clientId: project.clientId ?? "",
     billingModel: project.billingModel,
     status: project.status,

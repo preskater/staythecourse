@@ -10,6 +10,7 @@ import type {
 } from "@/modules/integrations/billing-adapter";
 import { listStripeWindowTotals, stripeAdapter } from "@/modules/integrations/stripe";
 import { recordBillingSync } from "./billing-connections.repository";
+import { applyBillingInvoiceMatches } from "./billing-matching.repository";
 import {
   sumBillingCash,
   upsertBillingCustomers,
@@ -54,6 +55,8 @@ export type BillingImportResult = {
   invoices: BillingListingResult;
   payments: BillingListingResult;
   refunds: BillingListingResult;
+  /** Exact matches applied automatically after the upserts (M16-03). */
+  matched: { metadataMatched: number; parentMatched: number };
   reconciliation: ReconciliationResult;
 };
 
@@ -166,6 +169,8 @@ export async function importStripeBilling(
       fetchedAt,
     });
 
+    const matched = await applyBillingInvoiceMatches(input.workspaceId);
+
     let reconciliation: ReconciliationResult = { status: "INCOMPLETE", currencies: [] };
     if (paymentsOutcome.stoppedBy === null && refundsOutcome.stoppedBy === null) {
       const reported = await windowTotals({
@@ -205,6 +210,7 @@ export async function importStripeBilling(
         nextCursor: refundsOutcome.nextCursor,
         stoppedBy: refundsOutcome.stoppedBy,
       },
+      matched,
       reconciliation,
     };
 
@@ -231,6 +237,8 @@ export async function importStripeBilling(
       payments: paymentsImported,
       refunds: refundsImported,
       stoppedBy: stoppedBy ?? "none",
+      metadataMatched: matched.metadataMatched,
+      parentMatched: matched.parentMatched,
       reconciliation: reconciliation.status,
     });
 

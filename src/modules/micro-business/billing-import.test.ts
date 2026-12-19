@@ -22,6 +22,8 @@ const invoices = new Map<string, Row>();
 const lines = new Map<string, Row>();
 const payments = new Map<string, Row>();
 const refunds = new Map<string, Row>();
+const projects: Row[] = [];
+const decisions: Row[] = [];
 const syncCalls: Row[] = [];
 let nextId = 1;
 
@@ -70,12 +72,41 @@ function groupBy(
   return [...sums].map(([currency, amount]) => ({ currency, _sum: { amount } }));
 }
 
+const matchesWhere = (row: Row, where: Record<string, unknown>) =>
+  Object.entries(where).every(([key, value]) => {
+    const field = row[key];
+    if (value === null) return field === null || field === undefined;
+    if (typeof value === "object" && value !== null && "in" in value) {
+      return (value as { in: unknown[] }).in.includes(field);
+    }
+    return field === value;
+  });
+
 const prisma = {
+  project: {
+    findMany: vi.fn(async (args: { where: Record<string, unknown> }) =>
+      projects.filter((row) => matchesWhere(row, args.where)),
+    ),
+  },
+  billingInvoiceMatchDecision: {
+    createMany: vi.fn(async (args: { data: Row[] }) => {
+      decisions.push(...args.data);
+      return { count: args.data.length };
+    }),
+  },
   billingCustomer: {
     upsert: vi.fn(async (args: Parameters<typeof upsertRow>[1]) => upsertRow(customers, args)),
   },
   billingInvoice: {
     upsert: vi.fn(async (args: Parameters<typeof upsertRow>[1]) => upsertRow(invoices, args)),
+    findMany: vi.fn(async (args: { where: Record<string, unknown> }) =>
+      [...invoices.values()].filter((row) => matchesWhere(row, args.where)),
+    ),
+    updateMany: vi.fn(async (args: { where: Record<string, unknown>; data: Row }) => {
+      const hit = [...invoices.values()].filter((row) => matchesWhere(row, args.where));
+      hit.forEach((row) => Object.assign(row, args.data));
+      return { count: hit.length };
+    }),
   },
   billingInvoiceLine: {
     deleteMany: vi.fn(async (args: { where: { invoiceId: string } }) => {
@@ -241,6 +272,8 @@ const baseInput = {
 
 beforeEach(() => {
   for (const table of [customers, invoices, lines, payments, refunds]) table.clear();
+  projects.length = 0;
+  decisions.length = 0;
   syncCalls.length = 0;
   auditMock.mockClear();
   vi.clearAllMocks();
@@ -259,6 +292,7 @@ describe("importStripeBilling", () => {
       invoices: { imported: 2, nextCursor: null, stoppedBy: null },
       payments: { imported: 2, nextCursor: null, stoppedBy: null },
       refunds: { imported: 2, nextCursor: null, stoppedBy: null },
+      matched: { metadataMatched: 0, parentMatched: 0 },
       reconciliation: {
         status: "RECONCILED",
         currencies: [
@@ -416,6 +450,46 @@ describe("importStripeBilling", () => {
     });
     expect(JSON.stringify(auditMock.mock.calls)).not.toContain(TOKEN);
     expect(JSON.stringify([...customers, ...invoices, ...payments, ...refunds])).not.toContain(TOKEN);
+  });
+
+  it("auto-assigns an exact metadata match after the upserts and records the decision", async () => {
+    projects.push({
+      id: "proj-1",
+      workspaceId: "ws-1",
+      name: "Projet Fictif",
+      billingReference: "PROJ-1",
+      clientId: null,
+      billingModel: "FIXED_PRICE",
+      status: "ACTIVE",
+      currency: "EUR",
+      startDate: null,
+      endDate: null,
+      notes: null,
+      archivedAt: null,
+      client: null,
+    });
+    const adapter = adapterFor({
+      invoices: async () =>
+        outcome([{ ...invoice, metadata: { project_ref: "PROJ-1" } }]),
+    });
+    const imported = await importStripeBilling(baseInput, {
+      adapter,
+      windowTotals: totals({ EUR: "95.00" }),
+      now: () => AT,
+    });
+
+    expect(imported.matched).toEqual({ metadataMatched: 1, parentMatched: 0 });
+    expect(invoices.get("conn-1|in_1")).toMatchObject({ projectId: "proj-1" });
+    expect(decisions).toEqual([
+      expect.objectContaining({
+        workspaceId: "ws-1",
+        invoiceId: invoices.get("conn-1|in_1")!.id,
+        projectId: "proj-1",
+        decision: "METADATA_MATCH",
+        actorId: null,
+        basis: { kind: "metadata", key: "project_ref", value: "PROJ-1" },
+      }),
+    ]);
   });
 
   it("handles an empty window without inventing rows", async () => {

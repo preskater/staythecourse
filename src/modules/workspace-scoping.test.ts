@@ -173,6 +173,7 @@ describe("real-estate", () => {
 describe("micro-business", () => {
   const projectWrite = {
     name: "Refonte",
+    billingReference: null,
     clientId: null,
     billingModel: "INTERNAL",
     status: "ACTIVE",

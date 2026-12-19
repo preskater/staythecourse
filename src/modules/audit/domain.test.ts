@@ -202,6 +202,8 @@ describe("AUDIT_ACTIONS", () => {
       "billing_connection.validate",
       "billing_connection.revoke",
       "billing.sync",
+      "billing_match.confirm",
+      "billing_match.dismiss",
       "backup.run",
       "restore.run",
     ]);

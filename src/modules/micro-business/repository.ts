@@ -89,6 +89,7 @@ type ClientRow = {
 const PROJECT_SELECT = {
   id: true,
   name: true,
+  billingReference: true,
   clientId: true,
   billingModel: true,
   status: true,
@@ -103,6 +104,7 @@ const PROJECT_SELECT = {
 type ProjectRow = {
   id: string;
   name: string;
+  billingReference?: string | null;
   clientId: string | null;
   billingModel: string;
   status: string;
@@ -138,6 +140,7 @@ function toProjectSummary(row: ProjectRow): ProjectSummary {
   return {
     id: row.id,
     name: row.name,
+    billingReference: row.billingReference ?? null,
     clientId: row.clientId,
     clientName: row.client?.name ?? null,
     billingModel: row.billingModel as BillingModel,
@@ -286,6 +289,7 @@ export async function findProject(
 
 export type ProjectWriteInput = {
   name: string;
+  billingReference: string | null;
   clientId: string | null;
   billingModel: BillingModel;
   status: ProjectStatus;
@@ -298,6 +302,7 @@ export type ProjectWriteInput = {
 function toProjectData(input: ProjectWriteInput) {
   return {
     name: input.name.trim(),
+    billingReference: input.billingReference?.trim() || null,
     clientId: input.clientId,
     billingModel: input.billingModel,
     status: input.status,

@@ -109,6 +109,13 @@ describe("project input", () => {
     expect(projectInputSchema.safeParse({ ...project, billingModel: "HOURLY" }).success).toBe(false);
     expect(projectInputSchema.safeParse({ ...project, status: "ARCHIVED" }).success).toBe(false);
   });
+
+  it("accepts an optional billing reference, trimmed and bounded", () => {
+    const parsed = projectInputSchema.safeParse({ ...project, billingReference: "  ACME-1  " });
+    expect(parsed.success && parsed.data.billingReference).toBe("ACME-1");
+    expect(projectInputSchema.safeParse({ ...project, billingReference: "" }).data?.billingReference).toBeNull();
+    expect(projectInputSchema.safeParse({ ...project, billingReference: "x".repeat(65) }).success).toBe(false);
+  });
 });
 
 describe("client input", () => {
@@ -174,6 +181,7 @@ describe("form initial values", () => {
   const projectSummary: ProjectSummary = {
     id: "project-1",
     name: "Refonte",
+    billingReference: null,
     clientId: null,
     clientName: null,
     billingModel: "INTERNAL",
@@ -205,6 +213,7 @@ describe("form initial values", () => {
 
   it("serialises dates to YYYY-MM-DD and missing values to empty strings", () => {
     expect(toProjectFormInitialValues(projectSummary)).toMatchObject({
+      billingReference: "",
       clientId: "",
       startDate: "2026-01-05",
       endDate: "",
