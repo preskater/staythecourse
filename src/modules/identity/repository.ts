@@ -1,6 +1,14 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { isUniqueConstraintError } from "@/lib/actions";
 import { getPrisma } from "@/lib/db";
-import { activeModules, DEFAULT_MODULES, type ModuleKey } from "@/modules/catalog/catalog";
+import { DEFAULT_MODULES, type ModuleKey } from "@/modules/catalog/catalog";
+import {
+  canAcceptSeat,
+  canReserveSeat,
+  DEFAULT_PLAN_KEY,
+  effectiveModules,
+  planFor,
+} from "@/modules/catalog/entitlements";
 import { invitationStatus } from "@/modules/identity/invitations";
 import {
   canChangeMemberRole,
@@ -120,16 +128,43 @@ export async function listMemberships(userId: string): Promise<ActiveWorkspace[]
           name: true,
           kind: true,
           modules: { select: { moduleKey: true, enabled: true } },
+          entitlement: { select: { planKey: true } },
         },
       },
     },
   });
 
-  return rows.map(({ role, workspace: { modules, ...workspace } }) => ({
+  return rows.map(({ role, workspace: { modules, entitlement, ...workspace } }) => ({
     ...workspace,
     role,
-    modules: activeModules(modules),
+    // Effective modules: technical activation AND commercial entitlement. The stored
+    // WorkspaceModule rows are never rewritten by a plan change.
+    modules: effectiveModules(modules, entitlement?.planKey ?? DEFAULT_PLAN_KEY),
   }));
+}
+
+/**
+ * Serialises seat-counting writes for one workspace inside a transaction: the row lock
+ * makes concurrent acceptances and invitations see each other's committed seats.
+ */
+async function lockWorkspaceForSeats(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "Workspace" WHERE "id" = ${workspaceId} FOR UPDATE`;
+}
+
+/** Reads the plan key inside a transaction; an absent entitlement row is `default`. */
+async function planKeyForWorkspace(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+): Promise<string> {
+  const entitlement = await tx.workspaceEntitlement.findUnique({
+    where: { workspaceId },
+    select: { planKey: true },
+  });
+
+  return entitlement?.planKey ?? DEFAULT_PLAN_KEY;
 }
 
 /**
@@ -197,7 +232,8 @@ export type WorkspaceMemberRecord = {
 export type CreateInvitationResult =
   | { status: "ok"; id: string; replaced: number }
   | { status: "forbidden" }
-  | { status: "already_member" };
+  | { status: "already_member" }
+  | { status: "seat_limit" };
 
 /**
  * Creates an invitation for one address, replacing any live link for that same
@@ -238,6 +274,32 @@ export async function createWorkspaceInvitation(input: {
 
     if (existingMember) {
       return { status: "already_member" as const };
+    }
+
+    // Seat entitlement: active members plus live pending invitations reserve capacity.
+    // The invite being replaced for this same address does not count twice.
+    await lockWorkspaceForSeats(tx, input.workspaceId);
+    const planKey = await planKeyForWorkspace(tx, input.workspaceId);
+    const plan = planFor(planKey);
+    if (!plan) {
+      return { status: "seat_limit" as const };
+    }
+    if (plan.seatLimit !== null) {
+      const [activeMembers, pendingInvitations] = await Promise.all([
+        tx.workspaceMember.count({ where: { workspaceId: input.workspaceId } }),
+        tx.workspaceInvitation.count({
+          where: {
+            workspaceId: input.workspaceId,
+            email: { not: email },
+            acceptedAt: null,
+            revokedAt: null,
+            expiresAt: { gt: now },
+          },
+        }),
+      ]);
+      if (!canReserveSeat(planKey, { activeMembers, pendingInvitations })) {
+        return { status: "seat_limit" as const };
+      }
     }
 
     const replaced = await tx.workspaceInvitation.updateMany({
@@ -369,7 +431,8 @@ export async function findWorkspaceInvitationByTokenHash(
 export type InvitationAcceptanceResult =
   | { status: "ok"; workspaceId: string }
   | { status: "invalid" }
-  | { status: "email_mismatch" };
+  | { status: "email_mismatch" }
+  | { status: "seat_limit" };
 
 /**
  * Binds an invitation to the signed-in account and creates its membership.
@@ -411,6 +474,29 @@ export async function acceptWorkspaceInvitation(input: {
       return { status: "email_mismatch" as const };
     }
 
+    await lockWorkspaceForSeats(tx, invitation.workspaceId);
+    const existingMembership = await tx.workspaceMember.findUnique({
+      where: {
+        workspaceId_userId: { workspaceId: invitation.workspaceId, userId: input.userId },
+      },
+      select: { id: true },
+    });
+    const planKey = await planKeyForWorkspace(tx, invitation.workspaceId);
+    const plan = planFor(planKey);
+    if (!existingMembership) {
+      if (!plan) {
+        return { status: "seat_limit" as const };
+      }
+      if (plan.seatLimit !== null) {
+        const activeMembers = await tx.workspaceMember.count({
+          where: { workspaceId: invitation.workspaceId },
+        });
+        if (!canAcceptSeat(planKey, { activeMembers, alreadyMember: false })) {
+          return { status: "seat_limit" as const };
+        }
+      }
+    }
+
     const accepted = await tx.workspaceInvitation.updateMany({
       where: {
         id: invitation.id,
@@ -442,7 +528,8 @@ export async function acceptWorkspaceInvitation(input: {
 export type InvitationRegistrationResult =
   | { status: "ok"; userId: string; workspaceId: string }
   | { status: "invalid" }
-  | { status: "account_exists" };
+  | { status: "account_exists" }
+  | { status: "seat_limit" };
 
 /**
  * Creates the invited account and accepts the invitation in one transaction.
@@ -483,6 +570,21 @@ export async function registerAndAcceptWorkspaceInvitation(input: {
 
       if (invitation.email !== email) {
         return { status: "invalid" as const };
+      }
+
+      await lockWorkspaceForSeats(tx, invitation.workspaceId);
+      const planKey = await planKeyForWorkspace(tx, invitation.workspaceId);
+      const plan = planFor(planKey);
+      if (!plan) {
+        return { status: "seat_limit" as const };
+      }
+      if (plan.seatLimit !== null) {
+        const activeMembers = await tx.workspaceMember.count({
+          where: { workspaceId: invitation.workspaceId },
+        });
+        if (!canAcceptSeat(planKey, { activeMembers, alreadyMember: false })) {
+          return { status: "seat_limit" as const };
+        }
       }
 
       const accepted = await tx.workspaceInvitation.updateMany({

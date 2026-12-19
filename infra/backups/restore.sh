@@ -4,11 +4,16 @@
 # Usage (from the repository root):
 #   ./infra/backups/restore.sh <dump-file> <target-database>
 #
-# Safety (M19-04):
+# Safety (M19-04, hardened):
 #   1. the dump's .sha256 sidecar is required and checked before anything else;
 #   2. the dump is restored with --exit-on-error into a temporary staging database
 #      and checked for tables and migrations there;
-#   3. only a successful staging restore replaces the target (drop then rename).
+#   3. only a successful staging restore replaces the target (drop then rename);
+#   4. RESTORE_CONFIRM_TARGET must equal the target database name, and system
+#      databases (postgres, template0, template1) are always refused;
+#   5. when the target already exists, it is dumped first to RESTORE_SAFETY_DIR
+#      (default BACKUP_DIR or infra/backups) with a .sha256 sidecar; if that dump
+#      fails the restore stops unless RESTORE_ALLOW_UNREADABLE_TARGET=true.
 # A missing/corrupt archive or a failed restore leaves the target database untouched
 # and removes the staging database. The target name is letters, digits and underscores.
 #
@@ -27,6 +32,18 @@ STAGING_CREATED=0
 
 if ! printf '%s' "${TARGET_DB}" | LC_ALL=C grep -Eq '^[A-Za-z_][A-Za-z0-9_]*$'; then
   echo "Invalid target database name: ${TARGET_DB} (letters, digits and underscores only)" >&2
+  exit 1
+fi
+
+case "${TARGET_DB}" in
+  postgres|template0|template1)
+    echo "Refusing to replace system database '${TARGET_DB}'." >&2
+    exit 1
+    ;;
+esac
+
+if [ "${RESTORE_CONFIRM_TARGET:-}" != "${TARGET_DB}" ]; then
+  echo "Refusing to replace '${TARGET_DB}': set RESTORE_CONFIRM_TARGET=${TARGET_DB} to confirm." >&2
   exit 1
 fi
 
@@ -70,6 +87,31 @@ cleanup() {
   fi
 }
 trap cleanup EXIT INT TERM
+
+# A restore replaces a database: keep the current target first, when it exists, so a
+# mistake or a recovery from a bad state still has a fresh dump to go back to.
+SAFETY_DIR="${RESTORE_SAFETY_DIR:-${BACKUP_DIR:-infra/backups}}"
+TARGET_EXISTS="$(db_exec psql --username="${DB_USER}" --dbname=postgres -tA \
+  -c "SELECT count(*) FROM pg_database WHERE datname = '${TARGET_DB}'" | tr -d '\r')"
+if [ "${TARGET_EXISTS}" = "1" ]; then
+  mkdir -p "${SAFETY_DIR}"
+  SAFETY_FILE="${SAFETY_DIR}/${TARGET_DB}-pre-restore-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  echo "Target '${TARGET_DB}' exists: writing pre-restore safety backup ${SAFETY_FILE}"
+  if db_exec pg_dump --username="${DB_USER}" --dbname="${TARGET_DB}" --format=custom --no-owner \
+    > "${SAFETY_FILE}.partial"; then
+    mv "${SAFETY_FILE}.partial" "${SAFETY_FILE}"
+    echo "$(sha256 "${SAFETY_FILE}")  $(basename "${SAFETY_FILE}")" > "${SAFETY_FILE}.sha256"
+    echo "Safety backup written: ${SAFETY_FILE}"
+  else
+    rm -f "${SAFETY_FILE}.partial"
+    if [ "${RESTORE_ALLOW_UNREADABLE_TARGET:-false}" = "true" ]; then
+      echo "WARNING: pre-restore safety backup failed; continuing because RESTORE_ALLOW_UNREADABLE_TARGET=true." >&2
+    else
+      echo "Restore failed: pre-restore safety backup of '${TARGET_DB}' failed. Target was not touched. Set RESTORE_ALLOW_UNREADABLE_TARGET=true to override." >&2
+      exit 1
+    fi
+  fi
+fi
 
 echo "Restoring ${DUMP_FILE} into staging database ${STAGING_DB} in ${DB_CONTAINER:-service ${DB_SERVICE}}"
 db_exec psql --username="${DB_USER}" --dbname=postgres -v ON_ERROR_STOP=1 \

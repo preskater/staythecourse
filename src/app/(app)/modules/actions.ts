@@ -47,6 +47,9 @@ export async function setModuleEnabledAction(values: unknown): Promise<ActionRes
     const missing = change.missing.map((key) => MODULE_CATALOG[key].label).join(", ");
     return rejectedResult("key", `Activez d'abord : ${missing}.`);
   }
+  if (change.status === "not_entitled") {
+    return rejectedResult("key", "Ce module n'est pas inclus dans l'offre de l'espace.");
+  }
 
   await recordAuditEventSafely({
     workspaceId: user.workspace.id,

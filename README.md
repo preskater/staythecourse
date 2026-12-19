@@ -525,6 +525,7 @@ the fictitious values. The ones that matter most:
 | `APP_BIND_HOST`, `APP_PORT` | Host interface and port published by the Compose application (`0.0.0.0:3000` by default). Use `APP_BIND_HOST=127.0.0.1` for local-only access. |
 | `APP_HOST`, `PROXY_PORT` | Address and host port served by the proxy when that proxy is enabled. |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT` | Credentials and host port of the local PostgreSQL container. |
+| `BACKUP_DIR`, `BACKUP_RETENTION_DAYS` | Folder read by diagnostics for the newest backup name and verification result; optional prune age for older dump sets (unset keeps all; see `.env.example`). |
 
 The server-only variables are validated by `src/lib/env.ts` on first use: a missing
 secret fails loudly with the variable names instead of surfacing later as an obscure
@@ -653,13 +654,14 @@ milestones, and the documentation links and anchors.
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request:
 install, generate the Prisma client, lint, type check, unit tests, apply the
-migrations on a fresh PostgreSQL service container, then build. Two extra jobs use
+migrations on a fresh PostgreSQL service container, then build. Three extra jobs use
 throwaway Docker containers and fictitious data only: the backup/restore cycle
-(`./infra/backups/test-backup-cycle.sh`) and the end-to-end profitability scenario
-(`./scripts/e2e/test-profitability-scenario.sh`, M19-05) covering exact profitability
-margins, cash forecast buckets, exports, roles, workspace isolation, provider failure
-cases and secret hygiene. The secrets it uses are fictitious values that only let the
-build run.
+(`./infra/backups/test-backup-cycle.sh`), the migration upgrade rehearsal over a
+pre-M19 database (`./scripts/migrations/test-migration-upgrade.sh`) and the end-to-end
+profitability scenario (`./scripts/e2e/test-profitability-scenario.sh`, M19-05)
+covering exact profitability margins, cash forecast buckets, exports, roles, workspace
+isolation, provider failure cases and secret hygiene. The secrets they use are
+fictitious values that only let the build run.
 
 ## Operations
 
@@ -684,9 +686,12 @@ scope](docs/reference/limitations.md). Architecture and design decisions stay in
 - Configure HTTPS through a reverse proxy; keep PostgreSQL off the public
   network.
 - Provide real secrets through the environment, never through an image layer.
-- Schedule `infra/backups/backup.sh`, store backups encrypted off the host, and
-  run `infra/backups/verify.sh` on each one. The full procedure, including a restore
-  rehearsal and a recovery sequence, is in
+- Install a scheduler for `infra/backups/scheduled-backup.sh` (systemd/cron examples
+  in `infra/backups/systemd/`), set `BACKUP_RETENTION_DAYS`, and use the
+  `BACKUP_POST_VERIFY_HOOK` or an external job to encrypt and copy backups off the
+  host; each backup is verified by the wrapper. The full procedure, including a restore
+  rehearsal (with `RESTORE_CONFIRM_TARGET` and the pre-restore safety dump) and a
+  recovery sequence, is in
   [`docs/operations/backup-restore.md`](docs/operations/backup-restore.md); script
   internals are in `infra/backups/README.md`.
 - Apply migrations and create the owner before the application starts: the

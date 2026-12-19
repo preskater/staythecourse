@@ -456,6 +456,7 @@ model Workspace {
 
   members     WorkspaceMember[]
   modules     WorkspaceModule[]
+  entitlement WorkspaceEntitlement?
   invitations WorkspaceInvitation[]
   onboarding  WorkspaceOnboarding?
 
@@ -534,6 +535,23 @@ model WorkspaceModule {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@id([workspaceId, moduleKey])
+}
+
+/// Commercial entitlement hook (M19-07): which non-priced plan applies to one workspace.
+///
+/// Absence of the row means `default` (all modules, unlimited seats). A plan only
+/// restricts the effective modules and seat count; it never writes `WorkspaceModule`, so
+/// technical activation stays decoupled and a plan change is reversible without losing
+/// the owner's choices. `planKey` is validated against the catalog in code.
+model WorkspaceEntitlement {
+  workspaceId String   @id
+  planKey     String   @default("default")
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([planKey])
 }
 
 /// One workspace's progress through the guided onboarding (M19-01).

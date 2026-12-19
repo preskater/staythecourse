@@ -33,6 +33,11 @@ vi.mock("@/modules/audit/repository", () => ({
   recordAuditEventSafely: (...args: unknown[]) => recordAuditEventSafelyMock(...args),
 }));
 
+const moduleAvailabilityMock = vi.fn();
+vi.mock("@/modules/catalog/repository", () => ({
+  readWorkspaceModuleAvailability: (...args: unknown[]) => moduleAvailabilityMock(...args),
+}));
+
 vi.mock("@/modules/integrations/repository", () => ({
   findConnectionForSync: (...args: unknown[]) => findConnectionForSyncMock(...args),
   listConnections: (...args: unknown[]) => listConnectionsMock(...args),
@@ -169,6 +174,7 @@ const DELIVERY_OUTCOME = {
 describe("synchroniseConnection run history", () => {
   beforeEach(() => {
     findConnectionForSyncMock.mockReset().mockResolvedValue(CONNECTION);
+    moduleAvailabilityMock.mockReset().mockResolvedValue("AVAILABLE");
     startSyncRunMock.mockReset().mockResolvedValue("run-1");
     finishSyncRunMock.mockReset().mockResolvedValue(undefined);
     markSyncSuccessMock.mockReset().mockResolvedValue(undefined);
@@ -692,4 +698,24 @@ describe("synchroniseConnection run history", () => {
     expect(result).toMatchObject({ status: "SKIPPED", reason: "NO_TOKEN" });
     expect(startSyncRunMock).not.toHaveBeenCalled();
   });
+
+  it.each(["MODULE_DISABLED", "NOT_ENTITLED"] as const)(
+    "skips a %s workspace before any provider call, run or write",
+    async (reason) => {
+      moduleAvailabilityMock.mockResolvedValue(reason);
+
+      const result = await synchroniseConnection("owner-1", "connection-1");
+
+      expect(result).toEqual({
+        connectionId: "connection-1",
+        provider: "GITHUB",
+        status: "SKIPPED",
+        reason,
+      });
+      expect(moduleAvailabilityMock).toHaveBeenCalledWith("owner-1", "development");
+      expect(startSyncRunMock).not.toHaveBeenCalled();
+      expect(listProjectsMock).not.toHaveBeenCalled();
+      expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MODULE_KEYS } from "@/modules/catalog/catalog";
 import type { WorkspaceRole } from "@/modules/identity/workspace";
 
 let role: WorkspaceRole = "OWNER";
@@ -9,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   applyModuleSelection: vi.fn(),
   recordStep: vi.fn(),
   skipRemainingSteps: vi.fn(),
+  readWorkspacePlan: vi.fn(),
   redirect: vi.fn(),
   revalidatePath: vi.fn(),
   recordAuditEventSafely: vi.fn(),
@@ -16,6 +18,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth/guard", () => ({
   requireUser: async () => ({ id: "user-1", workspace: { id: "ws-1", role } }),
+}));
+vi.mock("@/modules/catalog/repository", () => ({
+  readWorkspacePlan: mocks.readWorkspacePlan,
 }));
 vi.mock("@/modules/onboarding/repository", () => ({
   saveWorkspaceType: mocks.saveWorkspaceType,
@@ -70,6 +75,13 @@ beforeEach(() => {
   mocks.recordStep.mockResolvedValue("ok");
   mocks.skipRemainingSteps.mockResolvedValue(undefined);
   mocks.recordAuditEventSafely.mockResolvedValue(undefined);
+  mocks.readWorkspacePlan.mockResolvedValue({
+    planKey: "default",
+    label: "Complet",
+    allowedModules: [...MODULE_KEYS],
+    seatLimit: null,
+    known: true,
+  });
 });
 
 describe("authorisation", () => {
@@ -177,6 +189,24 @@ describe("saveModulesAction", () => {
 
     expect(url).toBe("/onboarding?step=MODULES&status=invalid");
     expect(mocks.applyModuleSelection).not.toHaveBeenCalled();
+  });
+
+  it("refuses a valid selection containing a module excluded by the plan", async () => {
+    mocks.readWorkspacePlan.mockResolvedValue({
+      planKey: "restricted",
+      label: "Restreint (exemple)",
+      allowedModules: ["budget", "real-estate", "development", "micro-business"],
+      seatLimit: 2,
+      known: true,
+    });
+
+    const url = await redirectedTo(() =>
+      saveModulesAction(modulesForm(["budget", "ai-costs"])),
+    );
+
+    expect(url).toBe("/onboarding?step=MODULES&status=not_entitled");
+    expect(mocks.applyModuleSelection).not.toHaveBeenCalled();
+    expect(mocks.recordStep).not.toHaveBeenCalled();
   });
 });
 

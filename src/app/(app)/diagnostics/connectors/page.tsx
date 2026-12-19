@@ -51,6 +51,8 @@ const SKIP_CODE_MESSAGES: Record<string, string> = {
   NOT_CONFIGURED: "La connexion bancaire n'est pas configurée sur ce serveur.",
   IDENTITY_UNREADABLE: "L'identité finAPI est illisible : reconnectez la banque.",
   NOT_CONNECTED: "Cette connexion n'est pas active.",
+  MODULE_DISABLED: "Le module de cette connexion est désactivé dans cet espace : relance ignorée.",
+  NOT_ENTITLED: "Le module de cette connexion n'est pas inclus dans l'offre de cet espace : relance ignorée.",
   SKIPPED: "Relance ignorée.",
 };
 

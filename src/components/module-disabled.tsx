@@ -21,8 +21,9 @@ export function ModuleDisabled({
     <>
       <PageHeader title={label} />
       <Notice tone="info">
-        Le module « {label} » n&apos;est pas actif dans l&apos;espace « {workspace.name} ».
-        Ses données sont conservées telles quelles et réapparaîtront dès sa réactivation.{" "}
+        Le module « {label} » n&apos;est pas actif dans l&apos;espace « {workspace.name} » : il est
+        désactivé ou non inclus dans l&apos;offre de cet espace. Ses données sont conservées
+        telles quelles et réapparaîtront dès sa réactivation.{" "}
         {hasPermission(workspace.role, "manage-modules") ? (
           <Link href="/modules" className="underline underline-offset-2">
             Gérer les modules

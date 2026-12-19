@@ -8,6 +8,7 @@ import {
   checkEncryptionKey,
   checkMigrations,
   checkVersion,
+  latestBackupFileName,
 } from "./checks";
 
 const NOW = new Date("2026-10-23T12:00:00.000Z");
@@ -110,22 +111,41 @@ describe("checkConnections", () => {
 });
 
 describe("checkBackups", () => {
+  const verified = { status: "verified" as const, checkedAt: new Date("2026-10-21T03:05:00Z") };
+
   it("reads the instant from the backup.sh file name only", () => {
     expect(backupInstant("dashboard-20261020T030000Z.dump")?.toISOString()).toBe("2026-10-20T03:00:00.000Z");
     expect(backupInstant("notes.txt")).toBeNull();
     expect(backupInstant("dashboard-20261340T030000Z.dump")).toBeNull();
   });
 
-  it("is ok for a recent backup, and picks the newest", () => {
-    const result = checkBackups(["dashboard-20260101T000000Z.dump", "dashboard-20261021T030000Z.dump", "README.md"], NOW);
+  it("is ok for a recent verified backup, and picks the newest", () => {
+    const result = checkBackups(
+      ["dashboard-20260101T000000Z.dump", "dashboard-20261021T030000Z.dump", "README.md"],
+      NOW,
+      verified,
+    );
     expect(result.status).toBe("ok");
     expect(result.message).toContain("il y a 2 jours");
+    expect(result.message).toContain("vérifiée");
+    expect(latestBackupFileName(["dashboard-20261001T000000Z.dump", "dashboard-20261021T030000Z.dump"])).toBe(
+      "dashboard-20261021T030000Z.dump",
+    );
+  });
+
+  it("warns when the newest backup is not verified and errors when its verification failed", () => {
+    const files = ["dashboard-20261021T030000Z.dump"];
+    expect(checkBackups(files, NOW, null).status).toBe("warning");
+    expect(checkBackups(files, NOW, null).message).toContain("pas vérifiée");
+    expect(checkBackups(files, NOW, { status: "unknown", checkedAt: null }).status).toBe("warning");
+    expect(checkBackups(files, NOW, { status: "failed", checkedAt: NOW }).status).toBe("error");
+    expect(checkBackups(files, NOW, { status: "failed", checkedAt: NOW }).message).toContain("échoué");
   });
 
   it("warns past the age limit, errors with none, warns when not visible", () => {
-    expect(checkBackups(["dashboard-20261001T000000Z.dump"], NOW).status).toBe("warning");
-    expect(checkBackups(["README.md"], NOW).status).toBe("error");
-    expect(checkBackups(null, NOW).status).toBe("warning");
+    expect(checkBackups(["dashboard-20261001T000000Z.dump"], NOW, verified).status).toBe("warning");
+    expect(checkBackups(["README.md"], NOW, verified).status).toBe("error");
+    expect(checkBackups(null, NOW, verified).status).toBe("warning");
   });
 });
 

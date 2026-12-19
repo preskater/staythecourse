@@ -151,6 +151,14 @@ const auditMock = vi.fn(async (entry: unknown) => {
   void entry;
 });
 vi.mock("@/modules/audit/repository", () => ({ recordAuditEventSafely: auditMock }));
+// Module gate (M19-07): runs with the module available unless a test overrides it.
+const moduleAvailabilityMock = vi.fn(async (...args: unknown[]) => {
+  void args;
+  return "AVAILABLE";
+});
+vi.mock("@/modules/catalog/repository", () => ({
+  readWorkspaceModuleAvailability: (...args: unknown[]) => moduleAvailabilityMock(...args),
+}));
 
 const { importStripeBilling } = await import("./billing-import");
 

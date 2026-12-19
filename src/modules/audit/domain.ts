@@ -121,6 +121,8 @@ export const AUDIT_ACTIONS = [
   // Guided onboarding (M19-01): workspace type and privacy acknowledgement.
   "workspace.kind_change",
   "onboarding.privacy_acknowledge",
+  // Commercial entitlement hook (M19-07): the assigned plan key, never a price.
+  "workspace.plan_change",
   // Provider connections and deferred reads.
   "integration.connect",
   "integration.sync",

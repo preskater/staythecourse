@@ -1,0 +1,14 @@
+[Unit]
+Description=Staythecourse verified PostgreSQL backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/staythecourse
+# Copy backup.env.example to /etc/staythecourse/backup.env (chmod 600) and adjust paths.
+EnvironmentFile=/etc/staythecourse/backup.env
+# Run as the user allowed to use Docker (or use a docker group); adapt as needed.
+# User=staythecourse
+ExecStart=/srv/staythecourse/infra/backups/scheduled-backup.sh
+Nice=10

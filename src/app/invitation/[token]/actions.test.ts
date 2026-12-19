@@ -208,6 +208,32 @@ describe("acceptInvitationAction", () => {
     expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
   });
 
+  it("reports the plan seat limit for registration and existing accounts without accepting", async () => {
+    registerAndAcceptMock.mockResolvedValue({ status: "seat_limit" });
+    const registration = await acceptInvitationAction({
+      token: TOKEN,
+      password: "Fictitious-Password-2026",
+    });
+    expect(registration).toEqual({
+      status: "error",
+      message: expect.stringContaining("limite de sièges"),
+    });
+
+    findOwnerByEmailMock.mockResolvedValue(existingOwner);
+    verifyPasswordMock.mockResolvedValue(true);
+    acceptInvitationMock.mockResolvedValue({ status: "seat_limit" });
+    const existing = await acceptInvitationAction({
+      token: TOKEN,
+      password: "Fictitious-Password-2026",
+    });
+    expect(existing).toEqual({
+      status: "error",
+      message: expect.stringContaining("limite de sièges"),
+    });
+    expect(signInMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
   it("keeps the accepted account usable when automatic sign-in fails", async () => {
     signInMock.mockRejectedValue(new TestAuthError("sign-in refused"));
 
@@ -292,5 +318,14 @@ describe("acceptInvitationAsSignedInAction", () => {
       `redirect:/invitation/${TOKEN}`,
     );
     expect(acceptInvitationMock).not.toHaveBeenCalled();
+  });
+
+  it("sends a seat-limited acceptance back to the page with the reason", async () => {
+    acceptInvitationMock.mockResolvedValue({ status: "seat_limit" });
+
+    await expect(acceptInvitationAsSignedInAction(formData(TOKEN))).rejects.toThrow(
+      `redirect:/invitation/${TOKEN}?status=seat_limit`,
+    );
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
   });
 });

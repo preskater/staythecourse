@@ -40,6 +40,8 @@ const SAFE_SKIP_CODES = new Set([
   "NO_MAPPING",
   "NOT_CONFIGURED",
   "IDENTITY_UNREADABLE",
+  "MODULE_DISABLED",
+  "NOT_ENTITLED",
 ]);
 
 function to(params: Record<string, string>): never {

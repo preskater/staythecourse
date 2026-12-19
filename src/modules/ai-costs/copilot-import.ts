@@ -1,4 +1,6 @@
 import { recordAuditEventSafely } from "@/modules/audit/repository";
+import type { ModuleSkipReason } from "@/modules/catalog/entitlements";
+import { readWorkspaceModuleAvailability } from "@/modules/catalog/repository";
 import { ProviderError } from "@/modules/integrations/adapter";
 import type { AiPageRequest, AiPageStop } from "@/modules/integrations/ai-adapter";
 import { listCopilotDays, readCopilotSeats } from "@/modules/integrations/copilot";
@@ -20,6 +22,8 @@ export type CopilotImportResult = {
   /** Where the next run resumes; `null` once the window is fully read. */
   nextCursor: string | null;
   stoppedBy: AiPageStop | null;
+  /** Present only when the workspace module is unavailable; no provider call was made. */
+  skippedReason?: ModuleSkipReason;
 };
 
 type Dependencies = {
@@ -44,6 +48,17 @@ export async function importCopilotUsage(
   },
   dependencies: Partial<Dependencies> = {},
 ): Promise<CopilotImportResult> {
+  const availability = await readWorkspaceModuleAvailability(input.workspaceId, "ai-costs");
+  if (availability !== "AVAILABLE") {
+    return {
+      daysImported: 0,
+      seatStatus: "INCOMPLETE",
+      nextCursor: null,
+      stoppedBy: null,
+      skippedReason: availability,
+    };
+  }
+
   const { readSeats, listDays, now } = { ...DEFAULT_DEPENDENCIES, ...dependencies };
   const audit = (outcome: "SUCCESS" | "FAILED", metadata: Record<string, string | number>) =>
     recordAuditEventSafely({

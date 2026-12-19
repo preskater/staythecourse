@@ -358,6 +358,17 @@ async function seed(): Promise<void> {
         updatedAt: FIXED_TIME,
       },
     });
+
+    await tx.workspaceEntitlement.upsert({
+      where: { workspaceId: personalWorkspaceId },
+      create: {
+        workspaceId: personalWorkspaceId,
+        planKey: "restricted",
+        createdAt: FIXED_TIME,
+        updatedAt: FIXED_TIME,
+      },
+      update: {},
+    });
   });
 
   console.log(
@@ -404,6 +415,11 @@ async function verify(): Promise<void> {
   assert(personalMember?.role === "OWNER", "personal membership missing");
   const personalMembers = await prisma.workspaceMember.count({ where: { workspaceId: personalWorkspaceId } });
   assert(personalMembers === 1, "personal workspace has an unexpected member");
+  const entitlement = await prisma.workspaceEntitlement.findUnique({
+    where: { workspaceId: personalWorkspaceId },
+    select: { planKey: true },
+  });
+  assert(entitlement?.planKey === "restricted", "workspace entitlement plan differs");
 
   const demoWorkspace = await prisma.workspace.findUnique({
     where: { id: DEMO_WORKSPACE_ID },

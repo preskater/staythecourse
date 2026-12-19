@@ -107,6 +107,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "workspace.member_role_change": "Rôle modifié",
   "workspace.ownership_transfer": "Propriété transférée",
   "workspace.kind_change": "Type d'espace modifié",
+  "workspace.plan_change": "Offre de l'espace modifiée",
   "onboarding.privacy_acknowledge": "Confidentialité confirmée",
   "integration.connect": "Connexion d'intégration",
   "integration.sync": "Synchronisation",

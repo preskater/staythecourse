@@ -15,6 +15,7 @@ import {
 import { createRetryingFetch, type RetryPolicy } from "@/modules/integrations/retry";
 import { syncGitLabTimeEntries } from "@/modules/integrations/time.repository";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
+import { readWorkspaceModuleAvailability } from "@/modules/catalog/repository";
 import {
   findConnectionForSync,
   finishSyncRun,
@@ -81,7 +82,7 @@ export type SyncRunResult =
       connectionId: string;
       provider: IntegrationProvider;
       status: "SKIPPED";
-      reason: "NO_TOKEN" | "NOT_FOUND";
+      reason: "NO_TOKEN" | "NOT_FOUND" | "MODULE_DISABLED" | "NOT_ENTITLED";
     }
   | {
       connectionId: string;
@@ -128,6 +129,18 @@ export async function synchroniseConnection(
       provider: "GITHUB",
       status: "SKIPPED",
       reason: "NOT_FOUND",
+    };
+  }
+
+  // Background entry point: a module disabled technically or excluded by the plan is
+  // skipped before any provider call, sync run or write.
+  const availability = await readWorkspaceModuleAvailability(workspaceId, "development");
+  if (availability !== "AVAILABLE") {
+    return {
+      connectionId: connection.id,
+      provider: connection.provider,
+      status: "SKIPPED",
+      reason: availability,
     };
   }
 

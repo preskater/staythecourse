@@ -31,7 +31,7 @@ subject requests and any legal assessment of their use of the product.
 
 | Module / family | Stored | Never stored |
 | --- | --- | --- |
-| Identity and workspace | Account name and e-mail, bcrypt password hash, workspace and memberships with roles, invitations (invited address, role, SHA-256 token digest, expiry/revocation/acceptance dates; the raw link is shown once), sessions (coarse client label `WEB`/`MOBILE`/`UNKNOWN`, created, last seen, revoked), onboarding step decisions and privacy acknowledgement instant. | Public sign-up; raw invitation token; raw JWT; IP address; full user agent; browser fingerprint; e-mail bodies (the application sends no e-mail). |
+| Identity and workspace | Account name and e-mail, bcrypt password hash, workspace and memberships with roles, workspace entitlement plan key (no pricing or payment data), invitations (invited address, role, SHA-256 token digest, expiry/revocation/acceptance dates; the raw link is shown once), sessions (coarse client label `WEB`/`MOBILE`/`UNKNOWN`, created, last seen, revoked), onboarding step decisions and privacy acknowledgement instant. | Public sign-up; raw invitation token; raw JWT; IP address; full user agent; browser fingerprint; e-mail bodies (the application sends no e-mail). |
 | Audit trail | Append-only `AuditEvent`: workspace, nullable actor, action code, coarse entity type/identifier, outcome, redacted metadata (counts, codes, calendar days, references). | Labels, amounts, passwords, tokens, e-mail addresses, full payloads; update or delete from the application. |
 | Budget | Accounts, categories, transactions (date, label, signed amount, currency, notes, external reference, transfer group, reconciled day), budgets, budget recommendation decisions and shared aggregates, salary settings/rates/work days, recurring definitions and occurrences, goals/contributions, alert rules and alert episodes (message inputs such as amounts, names and dates, stored as plain strings; the French sentence is recomputed at render). | Banking credentials; full bank identifiers; card numbers. Bank-imported transactions are ordinary budget rows (see the bank row below). |
 | Real estate | Properties (including address if entered), valuations, property loans, cashflows, dated events (optional informational amount), due-state derived at render. | Documents, attachments, deeds, photos; market prices or external benchmarks. |
@@ -128,7 +128,7 @@ dry-runnable and does not write an audit entry today (M18-06).
 | Bank connection / identity / tombstones | Until disconnected / deleted | Disconnect clears the encrypted identity and revokes at finAPI; imported transactions and tombstones stay. |
 | Onboarding acknowledgement | Kept as the consent record | Recording or skipping a step updates the onboarding row only. |
 | Demo workspace | Until `npm run demo:reset` | Reset deletes and rebuilds only `demo-workspace` with fictitious data. |
-| Backups | Operator's retention policy | The scripts create and verify dumps but do not prune, encrypt or ship them off-host; define a retention (for example 7 daily, 4 weekly, 12 monthly) and store copies encrypted off-host. |
+| Backups | Operator's retention policy | `backup.sh` can prune complete dump sets older than `BACKUP_RETENTION_DAYS` after writing a new dump (off by default; the newest is never pruned). The scripts still do not encrypt or ship dumps off-host: define a retention (for example 7 daily, 4 weekly, 12 monthly) and store copies encrypted off-host. A pre-restore safety dump written by `restore.sh` follows the same handling. |
 
 `npm run db:cleanup` prints deleted counts per policy. Its three policies
 (`cleanUpSyncRuns`, `cleanUpAuditEvents`, `cleanUpDeliveryHistory`) are the only
@@ -144,12 +144,17 @@ legal hold or audit entry for a purge (M18-06).
   another stack requires the same `INTEGRATION_ENCRYPTION_KEY` kept separately; a
   wrong key fails decryption without yielding a usable secret. Rotating the key makes
   older dumps' ciphertext unreadable — re-enter tokens or reconnect the bank.
-- `backup.sh` writes a checksum and metadata; `verify.sh` restores into a throwaway
-  container and checks required tables and counts; `restore.sh` verifies, stages into a
-  temporary database and only then replaces the target (a corrupt archive leaves the
-  target untouched). `test-backup-cycle.sh` exercises the cycle in CI.
+- `backup.sh` writes a checksum and metadata and optionally prunes old sets beyond
+  `BACKUP_RETENTION_DAYS`; `verify.sh` restores into a throwaway container, checks
+  required tables and counts and writes the `.verification.json` read by diagnostics;
+  `restore.sh` verifies, requires `RESTORE_CONFIRM_TARGET`, dumps an existing target to
+  a pre-restore safety file, stages into a temporary database and only then replaces
+  the target (a corrupt archive leaves the target untouched). `scheduled-backup.sh`
+  runs backup then verification and an optional post-verify hook; systemd/cron examples
+  live in `infra/backups/systemd/`. `test-backup-cycle.sh` exercises the cycle in CI.
 - A backup is only proven once verified. Verification proves restorability, not
-  freshness, off-host copies or retention. Follow the operator procedure in
+  freshness, off-host copies or retention; diagnostics reads only the newest dump's
+  small verification result and never opens the dump. Follow the operator procedure in
   [Backup and restore](../operations/backup-restore.md); record each backup/restore
   with `npm run audit:operation -- backup.run SUCCESS` (or `restore.run`).
 

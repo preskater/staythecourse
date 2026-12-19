@@ -230,6 +230,10 @@ function syncNoticeKey(result: BankSyncResult): string {
       return "sync_daily_limit";
     case "REFRESH_COOLDOWN":
       return "sync_refresh_cooldown";
+    case "MODULE_DISABLED":
+      return "sync_module_disabled";
+    case "NOT_ENTITLED":
+      return "sync_not_entitled";
   }
 }
 

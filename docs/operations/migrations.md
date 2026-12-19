@@ -46,10 +46,40 @@ npm run lint
 npm run typecheck
 npm run test
 npm run build
+
+# 4. Rehearse an upgrade over pre-M19 data on a throwaway database (CI runs it).
+./scripts/migrations/test-migration-upgrade.sh
 ```
 
 Commit the schema change and the migration folder together. Never edit a migration that
 has already been applied to a shared database: add a new one that corrects it.
+
+## Rehearse an upgrade over existing data
+
+`./scripts/migrations/test-migration-upgrade.sh` (CI job `migration-upgrade`) checks
+that the committed migrations apply over a populated older schema, not only on an empty
+database:
+
+1. It starts a throwaway PostgreSQL container (tmpfs, random host port).
+2. It copies `prisma/schema.prisma` and only the committed migrations up to
+   `20261214130000_add_cash_alert_kinds` (the last migration before M19) into a
+   temporary config, applies them, runs the seed and writes representative rows through
+   `prisma/migration-upgrade-fixture.ts seed` (budget account/category/transaction/
+   budget, vacant property, client/project/invoice, agent).
+3. It applies the current migrations with `prisma migrate deploy` against the same
+   database.
+4. It asserts the fixture rows, links, amounts and dates are unchanged, the stored
+   module selection was not rewritten, `WorkspaceEntitlement`/`WorkspaceOnboarding` exist
+   and stay empty, a second `migrate deploy` changes nothing, and
+   `prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma
+   --script --exit-code` reports no schema drift.
+
+It needs Docker and uses fictitious values only; without Docker it skips locally and
+fails in CI. When a future baseline migration supersedes the constant, update
+`BASELINE_LAST` and the fixture in the same change. It is a fast rehearsal for the
+committed migration set, not a substitute for restoring a real dump into a scratch
+database before a destructive production migration (see
+[workspace-scoping.md](../architecture/workspace-scoping.md#verify-on-a-copy-before-production)).
 
 ## Deploying
 

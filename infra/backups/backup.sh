@@ -24,8 +24,16 @@ DB_SERVICE="${DB_SERVICE:-db}"
 DB_NAME="${POSTGRES_DB:-dashboard}"
 DB_USER="${POSTGRES_USER:-dashboard}"
 OUTPUT_DIR="${1:-infra/backups}"
+RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-0}"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 OUTPUT_FILE="${OUTPUT_DIR}/dashboard-${TIMESTAMP}.dump"
+
+case "${RETENTION_DAYS}" in
+  ''|*[!0-9]*)
+    echo "Invalid BACKUP_RETENTION_DAYS: ${RETENTION_DAYS} (expected a non-negative integer)" >&2
+    exit 1
+    ;;
+esac
 
 db_exec() {
   if [ -n "${DB_CONTAINER:-}" ]; then
@@ -81,4 +89,27 @@ cat > "${OUTPUT_DIR}/dashboard-${TIMESTAMP}.json" <<EOF
 EOF
 
 echo "Backup written: ${OUTPUT_FILE} (${SIZE} bytes, sha256 ${CHECKSUM})"
+
+# Optional retention: prune old dump + sidecar sets by the timestamp in their file
+# name. The dump just written is never removed. Unset or 0 keeps every backup.
+if [ "${RETENTION_DAYS}" -gt 0 ]; then
+  CUTOFF_EPOCH=$(( $(date -u +%s) - RETENTION_DAYS * 86400 ))
+  CUTOFF="$(date -u -d "@${CUTOFF_EPOCH}" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -r "${CUTOFF_EPOCH}" +%Y%m%dT%H%M%SZ)"
+  for OLD_DUMP in "${OUTPUT_DIR}"/dashboard-*.dump; do
+    [ -f "${OLD_DUMP}" ] || continue
+    [ "${OLD_DUMP}" = "${OUTPUT_FILE}" ] && continue
+    OLD_TS="$(basename "${OLD_DUMP}")"
+    OLD_TS="${OLD_TS#dashboard-}"
+    OLD_TS="${OLD_TS%.dump}"
+    case "${OLD_TS}" in
+      [0-9]*T[0-9]*Z) ;;
+      *) continue ;;
+    esac
+    if awk -v old="${OLD_TS}" -v cutoff="${CUTOFF}" 'BEGIN { exit !(old < cutoff) }'; then
+      rm -f "${OLD_DUMP}" "${OLD_DUMP}.sha256" "${OLD_DUMP%.dump}.json" "${OLD_DUMP%.dump}.verification.json"
+      echo "Pruned backup older than ${RETENTION_DAYS} days: $(basename "${OLD_DUMP}")"
+    fi
+  done
+fi
+
 echo "It is not verified yet. Verify it with: ./infra/backups/verify.sh ${OUTPUT_FILE}"

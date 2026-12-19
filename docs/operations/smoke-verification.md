@@ -25,10 +25,21 @@ data (Docker required, about 20 seconds):
 ./infra/backups/test-backup-cycle.sh
 ```
 
-It applies the real migrations, seeds a fictitious owner, backs up, verifies, rehearses
-`restore.sh`, and checks that a truncated archive is rejected by its checksum and a
-corrupt archive with a recomputed checksum is rejected by the restore itself. CI runs
-the same script.
+It applies the real migrations, seeds a fictitious owner, backs up, verifies, checks
+retention pruning, exercises `scheduled-backup.sh` with its post-verify hook, rehearses
+`restore.sh` (including the confirmation requirement and pre-restore safety dump), and
+checks that a truncated archive is rejected by its checksum and a corrupt archive with
+a recomputed checksum is rejected by the restore itself. CI runs the same script.
+
+Then the migration upgrade rehearsal, which applies the pre-M19 baseline, seeds
+fictitious rows, deploys the current migrations over them and checks that nothing was
+lost and the schema has no drift (Docker required, about 20 seconds):
+
+```sh
+./scripts/migrations/test-migration-upgrade.sh
+```
+
+CI runs the same script in the `migration-upgrade` job.
 
 Then the end-to-end profitability scenario (M19-05), on its own throwaway stack with
 mocked provider transport and fictitious data only (Docker required, about two minutes):
@@ -158,7 +169,8 @@ Back up, verify, and rehearse the restore on the same throwaway container:
 DUMP="$(ls "$WORK"/backups/dashboard-*.dump)"
 ./infra/backups/verify.sh "$DUMP"
 
-DB_CONTAINER="$CONTAINER" ./infra/backups/restore.sh "$DUMP" dashboard_restore_check
+DB_CONTAINER="$CONTAINER" RESTORE_CONFIRM_TARGET=dashboard_restore_check \
+  ./infra/backups/restore.sh "$DUMP" dashboard_restore_check
 docker exec "$CONTAINER" psql -U dashboard -d dashboard_restore_check -tA \
   -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';"
 ```
@@ -186,7 +198,7 @@ removes it. Confirm `lsof -ti tcp:3100` prints nothing before reusing port 3100.
 | The seed creates the owner and sign-in works | A real provider token, a real sync, or provider quota behaviour |
 | The seed is re-runnable: a second run leaves one owner, one personal `OWNER` workspace and the selected module rows | Modules enabled or disabled from the interface afterwards, which the seed deliberately keeps |
 | Every route renders server-side with the session guard | The reverse proxy, TLS, DNS or the browsable origin |
-| Backup, verification and restore work with the real scripts | Off-host backup copies, scheduling or retention |
+| Backup, verification and restore work with the real scripts, including restore confirmation and the pre-restore safety dump | Off-host backup copies, dump encryption, installing a scheduler or a weekly/monthly retention rotation |
 | Diagnostics can read the database and the backup folder | Disk space, host health or external monitoring |
 
 Provider synchronisation is deliberately excluded: it needs a real token, and tokens

@@ -19,6 +19,10 @@ function healthy(overrides: Partial<Probes> = {}): Probes {
     appliedMigrations: async () => [{ name: "20260101_init", finished: true, rolledBack: false }],
     expectedMigrations: async () => ["20260101_init"],
     backupFiles: async () => ["dashboard-20261022T030000Z.dump"],
+    backupVerification: async () => ({
+      status: "verified",
+      checkedAt: new Date("2026-10-22T03:05:00Z"),
+    }),
     connections: async () => [
       {
         provider: "GITHUB",
