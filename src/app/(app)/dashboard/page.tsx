@@ -17,7 +17,10 @@ import { describeBudgetVariance } from "@/modules/budget/report";
 import { listAccounts, listCategories, listLabelHistory } from "@/modules/budget/repository";
 import { buildLabelSuggestions } from "@/modules/budget/suggestions";
 import { getDashboardOverview } from "@/modules/dashboard/queries";
+import { hasPermission } from "@/modules/identity/permissions";
 import { viewerOf } from "@/modules/identity/scope";
+import { onboardingProgress } from "@/modules/onboarding/domain";
+import { getOnboardingState } from "@/modules/onboarding/repository";
 import { QuickTransactionCard } from "../budget/quick-transaction-card";
 
 // Personal financial data must never be served from a static cache.
@@ -30,6 +33,11 @@ export default async function DashboardPage() {
 	// data of this visit, and the pass never writes to the ledger. The alert page runs the
 	// same pass, so both screens tell the same story.
 	await refreshAlerts(viewerOf(user));
+
+	// Only managers are prompted; a non-manager never needs the onboarding read.
+	const onboarding = hasPermission(user.workspace.role, "manage-modules")
+		? onboardingProgress((await getOnboardingState(user.workspace.id)).steps)
+		: null;
 
 	// Only the active modules are read and shown; the others leave no card behind.
 	const budgetActive = user.workspace.modules.includes("budget");
@@ -102,6 +110,18 @@ export default async function DashboardPage() {
 					)
 				}
 			/>
+
+			{onboarding && !onboarding.complete ? (
+				<Notice tone="info">
+					Assistant de démarrage : {onboarding.decided} étape
+					{onboarding.decided > 1 ? "s" : ""} sur {onboarding.total} décidée
+					{onboarding.decided > 1 ? "s" : ""}.{" "}
+					<Link href="/onboarding" className="underline underline-offset-2">
+						Reprendre l&apos;assistant
+					</Link>
+					.
+				</Notice>
+			) : null}
 
 			{alerts.active.length > 0 ? (
 				<section aria-labelledby="alertes-actives" className="flex flex-col gap-2">

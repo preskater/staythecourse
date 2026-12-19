@@ -118,6 +118,9 @@ export const AUDIT_ACTIONS = [
   "workspace.member_remove",
   "workspace.member_role_change",
   "workspace.ownership_transfer",
+  // Guided onboarding (M19-01): workspace type and privacy acknowledgement.
+  "workspace.kind_change",
+  "onboarding.privacy_acknowledge",
   // Provider connections and deferred reads.
   "integration.connect",
   "integration.sync",
@@ -187,6 +190,7 @@ export const AUDIT_ENTITY_TYPES = [
   "QUOTE",
   "QUOTE_SETTINGS",
   "MODULE",
+  "WORKSPACE",
   "ALERT_RULE",
   "AI_BUDGET",
   "AGENT_POLICY",

@@ -1,6 +1,6 @@
 import { Badge, Card, Notice, PageHeader } from "@/components/ui";
 import { requireUser } from "@/lib/auth/guard";
-import { MODULE_CATALOG, MODULE_KEYS, type ModuleKey } from "@/modules/catalog/catalog";
+import { MODULE_CATALOG, MODULE_KEYS, PAGE_MODULES, type ModuleKey } from "@/modules/catalog/catalog";
 import { hasPermission } from "@/modules/identity/permissions";
 import { ModuleToggle } from "./module-toggle";
 
@@ -28,7 +28,7 @@ export default async function ModulesPage() {
   const user = await requireUser();
   const { workspace } = user;
   const canManage = hasPermission(workspace.role, "manage-modules");
-  const modules = MODULE_KEYS.filter((key) => MODULE_CATALOG[key].nav);
+  const modules = PAGE_MODULES;
 
   return (
     <>

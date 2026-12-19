@@ -299,6 +299,21 @@ enum WorkspaceKind {
   COMPANY
 }
 
+/// Ordered steps of the guided onboarding (M19-01), stable identifiers stored as-is.
+enum OnboardingStep {
+  WORKSPACE_TYPE
+  MODULES
+  PRIVACY
+  SOURCES
+  PROJECT_MAPPING
+}
+
+/// Decision taken on one onboarding step: done or skipped. A missing row is "to do".
+enum OnboardingStepStatus {
+  DONE
+  SKIPPED
+}
+
 /// Highest first. Only OWNER exists until invitations land (M8-01).
 enum WorkspaceRole {
   OWNER
@@ -442,6 +457,7 @@ model Workspace {
   members     WorkspaceMember[]
   modules     WorkspaceModule[]
   invitations WorkspaceInvitation[]
+  onboarding  WorkspaceOnboarding?
 
   accounts                Account[]
   categories              Category[]
@@ -518,6 +534,34 @@ model WorkspaceModule {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@id([workspaceId, moduleKey])
+}
+
+/// One workspace's progress through the guided onboarding (M19-01).
+///
+/// The row only exists once the owner or an admin has saved something: its absence means
+/// "not started". The privacy acknowledgement is the only consent state; it is required
+/// before the source-connection step can be completed.
+model WorkspaceOnboarding {
+  workspaceId           String    @id
+  privacyAcknowledgedAt DateTime? @db.Timestamptz(3)
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  steps     OnboardingStepRecord[]
+}
+
+/// One decided onboarding step. Skipping writes only this row: no workspace data changes.
+model OnboardingStepRecord {
+  workspaceId String
+  step        OnboardingStep
+  status      OnboardingStepStatus
+  decidedAt   DateTime               @db.Timestamptz(3)
+  updatedAt   DateTime               @updatedAt @db.Timestamptz(3)
+
+  onboarding WorkspaceOnboarding @relation(fields: [workspaceId], references: [workspaceId], onDelete: Cascade)
+
+  @@id([workspaceId, step])
 }
 
 /// One user's access to one workspace. Without a row here, a user reaches nothing.

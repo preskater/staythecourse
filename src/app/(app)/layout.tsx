@@ -45,6 +45,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(hasPermission(user.workspace.role, "manage-members")
       ? [{ href: "/members", label: "Membres" }]
       : []),
+    { href: "/onboarding", label: "Assistant" },
     { href: "/modules", label: "Modules" },
     { href: "/account", label: "Compte" },
   ];
