@@ -96,6 +96,7 @@ function fakeAdapter(instanceUrl = ""): BillingProviderAdapter {
           amountDue: cents(raw.amount_due)!,
           issuedAt: at(raw.finalized_at),
           dueAt: at(raw.due_date),
+          metadata: (raw.metadata as Record<string, string>) ?? {},
           lines: (raw.lines as Raw[]).map((line) => ({
             externalId: line.id as string,
             description: (line.description as string) ?? null,
@@ -157,6 +158,7 @@ const ROWS: Record<string, (id: string) => Raw> = {
     amount_due: 0,
     finalized_at: CREATED,
     due_date: CREATED + 2_592_000,
+    metadata: { project_ref: "proj-1" },
     lines: [{ id: `${id}-l1`, description: "Développement", quantity: 3, amount: 120050 }],
   }),
   "/v1/payments": (id) => ({ id, invoice: "in_1", customer: "cus_1", status: "succeeded", amount: 120050, currency: "eur", created: CREATED }),
@@ -230,6 +232,7 @@ const INVOICE: BillingInvoice = {
   amountDue: "120.00",
   issuedAt: new Date("2026-10-01T00:00:00Z"),
   dueAt: null,
+  metadata: { project_ref: "proj-1" },
   lines: [{ externalId: "l1", description: null, quantity: null, amount: "120.00", periodStart: null, periodEnd: null }],
 };
 
@@ -272,6 +275,13 @@ describe("record validation", () => {
     expect(() => assertBillingInvoice({ ...INVOICE, status: "PAID_OUT" })).toThrow(/Facture/);
     expect(() => assertBillingInvoice({ ...INVOICE, currency: "eur" })).toThrow(/Facture/);
     expect(() => assertBillingInvoice({ ...INVOICE, lines: [{ externalId: "l1" }] as never })).toThrow(/Facture/);
+  });
+
+  it("requires metadata as a bounded map of strings", () => {
+    expect(() => assertBillingInvoice({ ...INVOICE, metadata: undefined })).toThrow(/Facture/);
+    expect(() => assertBillingInvoice({ ...INVOICE, metadata: { project_ref: 1 } as never })).toThrow(/Facture/);
+    expect(() => assertBillingInvoice({ ...INVOICE, metadata: { ["k".repeat(41)]: "v" } })).toThrow(/Facture/);
+    expect(() => assertBillingInvoice({ ...INVOICE, metadata: {} })).not.toThrow();
   });
 
   it("refuses records without a complete source", () => {

@@ -197,6 +197,11 @@ describe("AUDIT_ACTIONS", () => {
       "ai_connection.rotate",
       "ai_connection.validate",
       "ai_connection.revoke",
+      "billing_connection.connect",
+      "billing_connection.rotate",
+      "billing_connection.validate",
+      "billing_connection.revoke",
+      "billing.sync",
       "backup.run",
       "restore.run",
     ]);

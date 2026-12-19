@@ -11,9 +11,10 @@ from the application.
 | --- | --- | --- |
 | GitHub / GitLab token | Encrypted with AES-256-GCM in `IntegrationConnection.credentialsCiphertext` | Nothing, if replaced correctly: the next synchronisation uses it. |
 | AI provider key (OpenAI, Anthropic, OpenRouter, Cursor) | Encrypted with AES-256-GCM in `AiProviderConnection.credentialsCiphertext` | Nothing, if replaced from the page: the new key is tested before it overwrites the old one. |
+| Billing provider key (Stripe, M16-02) | Encrypted with AES-256-GCM in `BillingConnection.credentialsCiphertext` | Nothing, if replaced through `connectBillingProvider`: the new restricted key is tested before it overwrites the old one. Revoking erases the ciphertext. |
 | `FINAPI_CLIENT_SECRET` | `.env` or the deployment secret store; never in the database | Nothing local: the next token acquisition uses the new secret. Rotate it in the finAPI dashboard too. |
 | finAPI user identity | Encrypted with AES-256-GCM in `BankIdentity` | Unreadable if `INTEGRATION_ENCRYPTION_KEY` changes; the bank must be reconnected. |
-| `INTEGRATION_ENCRYPTION_KEY` | `.env` or the deployment secret store | Every stored provider token, AI provider key and finAPI identity becomes unreadable. |
+| `INTEGRATION_ENCRYPTION_KEY` | `.env` or the deployment secret store | Every stored provider token, AI provider key, billing provider key and finAPI identity becomes unreadable. |
 | `AUTH_SECRET` | `.env` or the deployment secret store | Every session (all devices are signed out). |
 | Owner password | bcrypt hash in the `User` row | Every session, including the current one. |
 
@@ -114,6 +115,26 @@ here.
 Each connection, replacement, test and revocation is in the **Journal d'audit**, with the
 provider and an error code, never the key.
 
+## Replacing or revoking a Stripe restricted key (M16-02)
+
+**No page yet.** These flows live in `src/modules/micro-business/billing-connections.ts`
+(owner or admin authorisation is the caller's job): `connectBillingProvider` validates
+the key through the adapter before storing it encrypted, `revalidateBillingConnection`
+re-tests a stored key, and `revokeBillingConnection` erases the ciphertext while keeping
+the row, so imported snapshots keep their connection. Every flow writes an audit entry
+(`billing_connection.*`) with the provider and a safe code, never the key.
+
+1. **Create a restricted key in the Stripe dashboard** with read-only permissions:
+   Customers, Invoices, Credit notes, Charges, Refunds and Balance transactions. Grant
+   no write permission: the adapter only sends `GET` requests.
+2. **Replace it** through `connectBillingProvider` with provider `STRIPE`. A refused key
+   is not stored; the previous key stays in place.
+3. **Revoke the old key in the Stripe dashboard** once the replacement is stored. The
+   application never deletes a key at Stripe.
+4. **To revoke here**, call `revokeBillingConnection`: the stored ciphertext is erased
+   immediately, and no import can use the connection again. Imported customers,
+   invoices, payments and refunds stay.
+
 ## Rotating `INTEGRATION_ENCRYPTION_KEY`
 
 **Mutating for provider tokens, AI provider keys and bank identities.** The key decrypts
@@ -142,7 +163,8 @@ under the new key while keeping the old key for the others is not supported.
 5. For **each** connection, replace the token as described above (same provider and
    instance URL, new or same token value) and run a synchronisation. AI provider keys
    read **Refusée** with « clé enregistrée illisible » after **Tester la clé**: replace
-   each one from `/ai-costs/connections`.
+   each one from `/ai-costs/connections`. Stored Stripe restricted keys read
+   `UNREADABLE` and must be replaced through `connectBillingProvider`.
 6. For **each bank connection**, disconnect it and connect the bank again; the imported
    transactions stay. Reauthorisation alone cannot work while the identity is unreadable.
 7. Destroy the old key once every connection has synchronised.
