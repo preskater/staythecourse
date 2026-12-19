@@ -10,7 +10,8 @@
 #
 # Next to each dump, two small files describe it (SO-04), without any data:
 #   dashboard-<timestamp>.dump.sha256  checksum, checked first by verify.sh
-#   dashboard-<timestamp>.json         timestamp, size, checksum, tool versions
+#   dashboard-<timestamp>.json         timestamp, size, checksum, tool versions,
+#                                      source table and migration counts (counts only)
 # A backup is only "verified" once ./infra/backups/verify.sh has restored it.
 #
 # DB_CONTAINER=<name> dumps from that container instead of the compose `db`
@@ -56,6 +57,11 @@ CHECKSUM="$(sha256 "${OUTPUT_FILE}")"
 SIZE="$(wc -c < "${OUTPUT_FILE}" | tr -d ' ')"
 PG_DUMP_VERSION="$(db_exec pg_dump --version | tr -d '\r"')"
 SERVER_VERSION="$(db_exec psql --username="${DB_USER}" --dbname="${DB_NAME}" -tA -c 'SHOW server_version' | tr -d '\r"')"
+# Coverage counts only (no data): verify.sh compares the restored database with them.
+TABLES="$(db_exec psql --username="${DB_USER}" --dbname="${DB_NAME}" -tA \
+  -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'" | tr -d '\r')"
+MIGRATIONS="$(db_exec psql --username="${DB_USER}" --dbname="${DB_NAME}" -tA \
+  -c "SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL" | tr -d '\r')"
 
 # Same format as `sha256sum`, so `sha256sum -c` works on it too.
 echo "${CHECKSUM}  $(basename "${OUTPUT_FILE}")" > "${OUTPUT_FILE}.sha256"
@@ -68,6 +74,8 @@ cat > "${OUTPUT_DIR}/dashboard-${TIMESTAMP}.json" <<EOF
   "sha256": "${CHECKSUM}",
   "pgDump": "${PG_DUMP_VERSION}",
   "serverVersion": "${SERVER_VERSION}",
+  "tables": ${TABLES},
+  "migrations": ${MIGRATIONS},
   "format": "custom"
 }
 EOF

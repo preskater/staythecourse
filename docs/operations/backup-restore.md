@@ -7,22 +7,55 @@ file format are documented in [infra/backups/README.md](../../infra/backups/READ
 A dump contains personal financial data. It is git-ignored, excluded from the Docker
 build context, and must never be committed, attached to a ticket or pasted into chat.
 
-The dump is the whole database, so it includes the bank tables added by M20:
-`BankConnection`, `BankIdentity`, `BankAuthorizationState`, `BankAccountLink` and
-`BankIgnoredTransaction`. Imported bank transactions are ordinary `Transaction` rows.
-The dump does **not** contain `INTEGRATION_ENCRYPTION_KEY`: restore it together with the
-database, or the encrypted finAPI identities (and provider tokens) are unreadable. A
-restore rehearsal should count these tables among the restored ones; the bank operator
-procedure is [Bank connections](./bank-connections.md).
+## What a backup covers
+
+`pg_dump` dumps the whole database, so every table of the current schema is in the
+archive. The restore drill (M19-04) explicitly covers:
+
+| Domain | Tables |
+| --- | --- |
+| Workspaces and access | `Workspace`, `WorkspaceMember`, `WorkspaceModule`, `WorkspaceOnboarding`, `OnboardingStepRecord` |
+| Budget and record scopes | `Account`, `Category`, `Transaction` (private and shared scopes), `Budget`, `BudgetRecommendation` |
+| Commercial and delivery | `Client`, `Project`, `RevenueDocument`, `RevenuePayment`, `CostEntry`, `CostAllocation` |
+| Agents | `Agent`, `AgentVersion`, `AgentRun`, `AgentPolicy`, `AgentPolicyOverride` (and the run–cost link `AgentRunCost`) |
+| Encrypted-secret metadata | `IntegrationConnection`, `AiProviderConnection`, `BillingConnection`, `BankConnection` + `BankIdentity` |
+| Bank tables (M20) | `BankConnection`, `BankIdentity`, `BankAuthorizationState`, `BankAccountLink`, `BankIgnoredTransaction`; imported bank transactions are ordinary `Transaction` rows |
+
+`verify.sh` checks that the critical list above exists in the restored database and
+compares the restored table and migration counts with the counts `backup.sh` recorded
+in the `.json` metadata. A dump that predates a required table fails coverage and must
+be brought up to date through the normal migration procedure rather than restored as
+the final state.
+
+### Key custody
+
+The dump never contains environment secrets: no `INTEGRATION_ENCRYPTION_KEY`,
+`AUTH_SECRET`, `FINAPI_*` credential, `SEED_OWNER_PASSWORD` or `DEMO_OWNER_PASSWORD`.
+Provider tokens and the finAPI identities are stored **encrypted** in the archive
+(AES-256-GCM ciphertext in `IntegrationConnection.credentialsCiphertext`,
+`AiProviderConnection.credentialsCiphertext`, `BillingConnection.credentialsCiphertext`,
+`BankIdentity.usernameCiphertext` / `passwordCiphertext`).
+
+- Restoring on a fresh stack requires the **same** `INTEGRATION_ENCRYPTION_KEY` that was
+  active when the backup was taken, injected through the service environment. Rows are
+  restored without it, but the ciphertext stays unreadable: each token or bank identity
+  must then be re-entered / the bank reconnected.
+- A wrong key fails decryption the same way; it never yields a usable secret.
+- Keep the key (and `AUTH_SECRET`) in a separate secret store or password manager,
+  never next to the dumps, never inside the backup directory or repository. Losing the
+  key does not make the dump unusable — it only makes every encrypted secret unusable.
+- Rotating the key breaks the readability of secrets in older dumps; re-enter the
+  tokens or reconnect the bank after restoring one, then consider taking a fresh verified
+  backup with the new key.
 
 ## What the scripts do
 
 | Script | Effect |
 | --- | --- |
-| `./infra/backups/backup.sh [output-directory]` | `pg_dump` in custom format, written on the host with a `.sha256` and a `.json` metadata file next to it. Default directory: `infra/backups`. |
-| `./infra/backups/verify.sh <dump-file>` | Checks the checksum, restores into a throwaway PostgreSQL container, and writes `<dump>.verification.json` with `"status": "verified"` or `"failed"`. |
-| `./infra/backups/restore.sh <dump-file> <target-database>` | Drops and recreates the target database, then restores the dump into it. |
-| `./infra/backups/test-backup-cycle.sh` | Automated end-to-end test of the three scripts on a throwaway stack (CI runs it). |
+| `./infra/backups/backup.sh [output-directory]` | `pg_dump` in custom format, written on the host with a `.sha256` and a `.json` metadata file next to it (including source table and migration counts). Default directory: `infra/backups`. |
+| `./infra/backups/verify.sh <dump-file>` | Checks the checksum, restores into a throwaway PostgreSQL container, checks the required tables and the metadata counts, and writes `<dump>.verification.json` with `"status": "verified"` or `"failed"`. |
+| `./infra/backups/restore.sh <dump-file> <target-database>` | Verifies the `.sha256`, restores into a staging database with `--exit-on-error`, checks tables/migrations there, and only then replaces the target. Corrupt archives and failed restores leave the target untouched. |
+| `./infra/backups/test-backup-cycle.sh` | Automated end-to-end test of the three scripts on a throwaway stack (CI runs it), with the new-world fixture, exact scope/amount/secret verification and corrupt-archive failure paths. |
 
 `backup.sh` and `restore.sh` target the compose `db` service by default. Set
 `DB_CONTAINER=<name>` to target a throwaway container instead; that is how the restore
@@ -71,6 +104,8 @@ result names the reason:
 | `pg_restore failed` | The archive cannot be loaded even though its checksum is valid. | Take a new backup; compare the `pgDump` and `serverVersion` in the `.json`. |
 | `no _prisma_migrations table` | The dump is not a dashboard database. | Check which database was dumped. |
 | `the backup contains a failed migration` | The source database had an unresolved failed migration. | Fix the migration first (see [Migration deployment](./migrations.md)). |
+| `missing required table: <name>` | The restored schema lacks one of the critical tables (old or incomplete dump). | Take a backup from a migrated database; restore an old dump only through the migration procedure. |
+| `restored table count differs from backup metadata` / `restored migration count differs from backup metadata` | The restore did not reproduce the source schema exactly. | Retake the backup; if it repeats, check `pg_dump`/server versions. |
 
 ## Rehearse a restore on a throwaway container
 
@@ -96,8 +131,18 @@ docker rm -f "$CONTAINER"
 ```
 
 Compare the two counts with `tables` and `migrations` in the dump's
-`.verification.json`. The automated `test-backup-cycle.sh` does the same comparison and
-also checks that corrupt archives are rejected.
+`.verification.json`. `restore.sh` already verifies the checksum and restores into a
+staging database first: a corrupt archive creates no change in the target, which is
+replaced only after the staged restore and its sanity checks succeed.
+
+The automated `test-backup-cycle.sh` runs the same steps with a new-world fixture
+(private/shared budget rows, a budget recommendation, projects/invoices/costs/
+allocations, an agent with version/run/policy/override, and encrypted-secret metadata
+for integration, AI, billing and bank). After `restore.sh` it verifies exact scopes and
+amounts, workspace isolation, the agent run–cost link, and that every restored
+ciphertext decrypts with the same `INTEGRATION_ENCRYPTION_KEY` while a wrong key fails.
+It also checks that corrupt archives are rejected by both `verify.sh` and `restore.sh`
+without touching the target database.
 
 ## Recover a deployment
 
@@ -150,11 +195,16 @@ sequence before starting.
 
 | Symptom | Cause and action |
 | --- | --- |
-| `database "…" is being accessed by other users` | The app or another client is connected. Stop `app` and retry. |
+| `database "…" is being accessed by other users` | The app or another client is connected. Stop `app` and retry; the target was not dropped and the staging database was removed. |
 | `Dump file not found` | Wrong path; scripts run from the repository root. |
+| `Checksum file not found` / `Checksum mismatch` | The `.sha256` sidecar is missing or the archive changed. The target was not touched; take or fetch a complete verified backup. |
+| `Restore failed: the archive cannot be loaded` | Valid checksum over a corrupt archive; the staging restore failed and the target was not touched. Take a new backup. |
+| `Restore failed: no _prisma_migrations table` / `failed migration` | The archive is not a migrated dashboard database (or carries a failed migration). Target untouched. |
+| `Invalid target database name` | Use letters, digits and underscores only. |
 | `role "…" does not exist` | `POSTGRES_USER` does not match the database role. Export the right value. |
 | `pg_restore: error: unsupported version` | The dump was produced by a newer PostgreSQL major. Use a matching image / `POSTGRES_IMAGE`, see the upgrade notes in [infra/backups/README.md](../../infra/backups/README.md). |
 | Restore succeeds but pages error | The dump predates a migration; step 5 must run `migrate`. Check `/diagnostics`. |
+| Provider/bank tokens unreadable after restore | The restored environment uses a different or missing `INTEGRATION_ENCRYPTION_KEY`. Rows are intact; re-enter tokens or reconnect the bank, see Key custody above. |
 
 ## What is still manual
 
@@ -163,5 +213,10 @@ sequence before starting.
 - **Off-host storage.** Dumps currently stay on the same disk as the database. Copy them
   encrypted to another host or object storage, and define a retention policy (for
   example 7 daily, 4 weekly, 12 monthly).
+- **Key custody.** `INTEGRATION_ENCRYPTION_KEY` and `AUTH_SECRET` live in the deployment
+  environment or a secret store, never beside a dump; restoring encrypted metadata on a
+  fresh stack depends on having the same key available separately.
+- **Encryption at rest of the dump itself.** The archive is a logical dump containing
+  personal financial data; it relies on the storage's encryption and access control.
 - **Restore tests.** Run a rehearsal on a schedule, not only once. An untested backup is
   a hope.

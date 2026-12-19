@@ -5,13 +5,18 @@
 #   ./infra/backups/test-backup-cycle.sh
 #
 # 1. Starts a throwaway PostgreSQL (in-memory, bound to 127.0.0.1 on a random port),
-#    applies the real migrations and seeds FICTITIOUS data. It never touches the
-#    dashboard database or its volume.
-# 2. backup.sh dumps it into a temporary directory; verify.sh must accept it.
+#    applies the real migrations and seeds FICTITIOUS data: the seed, the demo
+#    workspace dataset and the new-world fixture (scopes, amounts, agents,
+#    recommendation, encrypted-secret metadata). It never touches the dashboard
+#    database or its volume.
+# 2. backup.sh dumps it into a temporary directory; verify.sh must accept it, compare
+#    counts with the backup metadata, and the metadata must carry no key or secret.
 # 3. restore.sh must load the same dump into another database of the throwaway
-#    container, with the table and migration counts verify.sh reported.
-# 4. Failure paths: a truncated copy must fail on its checksum, and a truncated copy
-#    whose checksum was recomputed must fail on the restore itself.
+#    container, with the table and migration counts verify.sh reported, and the
+#    fixture verify must reproduce every scope, amount, link and ciphertext.
+# 4. Failure paths: verify.sh rejects a truncated archive and a truncated archive whose
+#    checksum was recomputed; restore.sh rejects a wrongly checksummed, checksum-less or
+#    corrupt archive without touching the target database or leaving a staging database.
 # Everything is removed at the end. No dump ever leaves the temporary directory.
 #
 # Without Docker the test is skipped locally, but fails in CI (CI=true).
@@ -69,8 +74,13 @@ export AUTH_SECRET="backup-cycle-test-fictitious-secret-0123456789"
 export INTEGRATION_ENCRYPTION_KEY="YmFja3VwLWN5Y2xlLXRlc3QtZmljdGl0aW91cy1rZXk="
 export SEED_OWNER_EMAIL="owner@example.test"
 export SEED_OWNER_PASSWORD="Fictitious-Password-2026"
+export DEMO_OWNER_EMAIL="demo@example.test"
+export DEMO_OWNER_PASSWORD="Demo-Locally-2026"
+export DEMO_OWNER_NAME="Compte démo"
 npx prisma migrate deploy > /dev/null
 npx prisma db seed > /dev/null
+npx tsx prisma/demo-reset.ts > /dev/null
+npx tsx prisma/backup-fixture.ts seed
 
 step "Backup and verification of a healthy dump"
 DB_CONTAINER="${SOURCE}" ./infra/backups/backup.sh "${WORK}" > /dev/null
@@ -79,6 +89,18 @@ DUMP="$(ls "${WORK}"/dashboard-*.dump)"
 [ -f "${DUMP%.dump}.json" ] || { echo "FAIL: no metadata written" >&2; exit 1; }
 ./infra/backups/verify.sh "${DUMP}"
 grep -q '"status": "verified"' "${DUMP%.dump}.verification.json" || { echo "FAIL: healthy dump not marked verified" >&2; exit 1; }
+grep -q '"tables": [1-9]' "${DUMP%.dump}.json" || { echo "FAIL: backup metadata has no source table count" >&2; exit 1; }
+grep -q '"migrations": [1-9]' "${DUMP%.dump}.json" || { echo "FAIL: backup metadata has no source migration count" >&2; exit 1; }
+# Metadata, checksum and verification files never carry the key or a secret plaintext.
+for METAFILE in "${DUMP%.dump}.json" "${DUMP%.dump}.verification.json" "${DUMP}.sha256"; do
+  if grep -q "${INTEGRATION_ENCRYPTION_KEY}" "${METAFILE}"; then
+    echo "FAIL: ${METAFILE} contains the encryption key" >&2; exit 1
+  fi
+  if grep -q 'fictitious-' "${METAFILE}"; then
+    echo "FAIL: ${METAFILE} contains a fixture secret" >&2; exit 1
+  fi
+done
+echo "ok: metadata counts present and no key or secret plaintext in the small files"
 
 step "Restore rehearsal with restore.sh into the throwaway database"
 # DB_CONTAINER keeps the rehearsal off the compose `db` service: the dump is
@@ -95,7 +117,13 @@ EXPECTED_TABLES="$(sed -n 's/.*"tables": \([0-9]*\).*/\1/p' "${DUMP%.dump}.verif
 EXPECTED_MIGRATIONS="$(sed -n 's/.*"migrations": \([0-9]*\).*/\1/p' "${DUMP%.dump}.verification.json")"
 [ "${RESTORED_TABLES}" = "${EXPECTED_TABLES}" ] || { echo "FAIL: restore.sh restored ${RESTORED_TABLES} tables, expected ${EXPECTED_TABLES}" >&2; exit 1; }
 [ "${RESTORED_MIGRATIONS}" = "${EXPECTED_MIGRATIONS}" ] || { echo "FAIL: restore.sh restored ${RESTORED_MIGRATIONS} migrations, expected ${EXPECTED_MIGRATIONS}" >&2; exit 1; }
+STAGING_LEFT="$(docker exec "${SOURCE}" psql -U dashboard -d postgres -tA -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'restore_staging_%'" | tr -d '\r')"
+[ "${STAGING_LEFT}" = "0" ] || { echo "FAIL: restore.sh left ${STAGING_LEFT} staging database(s)" >&2; exit 1; }
 echo "ok: restore.sh restored ${RESTORED_TABLES} tables and ${RESTORED_MIGRATIONS} migrations"
+
+step "Content verification of the restored database (scopes, amounts, links, secrets)"
+RESTORED_URL="postgresql://dashboard:dashboard@127.0.0.1:${PORT}/${RESTORED_DB}?schema=public"
+DATABASE_URL="${RESTORED_URL}" npx tsx prisma/backup-fixture.ts verify
 
 step "Failure path: truncated archive, original checksum"
 SIZE="$(wc -c < "${DUMP}" | tr -d ' ')"
@@ -113,6 +141,33 @@ else
   shasum -a 256 "${RESTAMPED}" > "${RESTAMPED}.sha256"
 fi
 expect_failure "a corrupt archive with a valid checksum" "${RESTAMPED}" "pg_restore failed"
+
+step "Failure paths: restore.sh rejects corrupt archives without touching the target"
+expect_restore_failure() {
+  # $1 label, $2 dump, $3 expected message fragment
+  if DB_CONTAINER="${SOURCE}" POSTGRES_USER=dashboard \
+    ./infra/backups/restore.sh "$2" "${RESTORED_DB}" > "${WORK}/restore-out.txt" 2>&1; then
+    echo "FAIL: restore.sh accepted $1" >&2
+    exit 1
+  fi
+  grep -q "$3" "${WORK}/restore-out.txt" || { echo "FAIL: $1 failed for an unexpected reason:" >&2; cat "${WORK}/restore-out.txt" >&2; exit 1; }
+  SENTINEL="$(count_in_restored "SELECT count(*) FROM \"Transaction\" WHERE id = 'fixture-tx-private' AND scope = 'PRIVATE' AND \"amount\" = -123.45")"
+  [ "${SENTINEL}" = "1" ] || { echo "FAIL: $1 modified the target database" >&2; exit 1; }
+  STAGING_LEFT="$(docker exec "${SOURCE}" psql -U dashboard -d postgres -tA -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'restore_staging_%'" | tr -d '\r')"
+  [ "${STAGING_LEFT}" = "0" ] || { echo "FAIL: $1 left ${STAGING_LEFT} staging database(s)" >&2; exit 1; }
+  echo "ok: $1 rejected by restore.sh without touching the target ($3)"
+}
+
+# Truncated archive with the original checksum: refused before any database change.
+expect_restore_failure "a truncated archive with a mismatched checksum" "${CORRUPT}" "Checksum mismatch"
+
+# No checksum sidecar: refused (backup.sh always writes one).
+NO_SUM="${WORK}/dashboard-no-checksum.dump"
+cp "${DUMP}" "${NO_SUM}"
+expect_restore_failure "an archive without a checksum file" "${NO_SUM}" "Checksum file not found"
+
+# Valid checksum over a corrupt archive: staging restore fails, target untouched.
+expect_restore_failure "a corrupt archive with a valid checksum" "${RESTAMPED}" "Restore failed"
 
 echo
 echo "Backup cycle test passed."
