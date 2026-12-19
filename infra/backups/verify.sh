@@ -10,7 +10,8 @@
 #      unique name, no published port, no volume (data in memory), removed at the end
 #      even on failure. It never talks to the real database;
 #   3. the restored database has tables, a _prisma_migrations history and no failed
-#      migration.
+#      migration, the critical new-world tables exist, and its table/migration counts
+#      match the backup metadata when those counts are recorded.
 #
 # The outcome is written to dashboard-<timestamp>.verification.json, "verified" or
 # "failed" with the reason, and the exit status is non-zero on failure. Only counts
@@ -107,6 +108,27 @@ MIGRATIONS="$(psql_value "SELECT count(*) FROM _prisma_migrations WHERE finished
 FAILED="$(psql_value "SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL")"
 [ "${MIGRATIONS}" -gt 0 ] || fail "the migration history is empty"
 [ "${FAILED}" = "0" ] || fail "the backup contains a failed migration"
+
+# Coverage of the new world (M19-04): fixed names, never read from the dump's content.
+REQUIRED_TABLES="Workspace WorkspaceMember WorkspaceModule WorkspaceOnboarding OnboardingStepRecord Account Category Transaction Budget BudgetRecommendation Client Project RevenueDocument RevenuePayment CostEntry CostAllocation Agent AgentVersion AgentRun AgentPolicy AgentPolicyOverride IntegrationConnection AiProviderConnection BillingConnection BankConnection BankIdentity"
+for REQUIRED_TABLE in ${REQUIRED_TABLES}; do
+  PRESENT="$(psql_value "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name = '${REQUIRED_TABLE}'")"
+  [ "${PRESENT}" = "1" ] || fail "missing required table: ${REQUIRED_TABLE}"
+done
+
+# The source counts recorded by backup.sh must survive the round trip (when present;
+# an older backup without them skips this comparison).
+METADATA_FILE="${DUMP_FILE%.dump}.json"
+if [ -f "${METADATA_FILE}" ]; then
+  EXPECTED_TABLES="$(sed -n 's/^ *"tables": *\([0-9][0-9]*\).*/\1/p' "${METADATA_FILE}" | head -1)"
+  EXPECTED_MIGRATIONS="$(sed -n 's/^ *"migrations": *\([0-9][0-9]*\).*/\1/p' "${METADATA_FILE}" | head -1)"
+  if [ -n "${EXPECTED_TABLES}" ]; then
+    [ "${TABLES}" = "${EXPECTED_TABLES}" ] || fail "restored table count differs from backup metadata"
+  fi
+  if [ -n "${EXPECTED_MIGRATIONS}" ]; then
+    [ "${MIGRATIONS}" = "${EXPECTED_MIGRATIONS}" ] || fail "restored migration count differs from backup metadata"
+  fi
+fi
 
 # Exact row count over every table (counts only, no content).
 ROWS="$(psql_value "SELECT coalesce(sum((xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint), 0) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")"
