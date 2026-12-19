@@ -21,9 +21,9 @@ the pages that consume it.
 | `loans` | Workspace loan registry, rendered as the budget page's Prêts tab: purpose, lender, principal, rate, term, interest-only deferral, insurance and a manual balance snapshot. Its instalments are projected month by month from the recorded terms (`schedule.ts`) and feed the « Prévisions » tab as read-only échéances. Exact decimals, one currency per loan, no conversion, no stored amortisation schedule (M21-02), no account link (M21-03) and no provider call. Archived loans stay in history but leave selection forms; they still appear in the forecast while payments remain due. | `domain.ts`, `schedule.ts`, `repository.ts`, `service.ts` |
 | `real-estate` | Properties, cashflow entries, due dates, the double-counting rule, financing, property events and property indicators. | `domain.ts`, `events.ts`, `kpis.ts`, `repository.ts` |
 | `micro-business` | Clients and projects of a commercial workspace: billing model, status, reference currency, key dates, archive/restore. Revenue documents (invoices, credit notes) and their settling movements (payments, refunds, write-offs), with the derived statement per invoice.  Repository-to-project mappings (M14-01, `mapping.ts`): a repository, label, milestone, branch or folder resolves to one project, most specific level first (folder → branch → label → milestone → repository, longest folder wins); two projects at the deciding level is "ambiguous" and goes to the review queue of `/micro-business/mapping`, like unmapped activity — never attributed by guess. Billing provider import (M16-02, `billing-connections.ts`, `billing-import.ts`, `billing.repository.ts`): Stripe read-only restricted key tested before encrypted storage (AES-256-GCM), revoked by erasing the ciphertext; customers, invoices with all lines and credit notes, payments and refunds stored as provider snapshots upserted by `(connectionId, externalId)`, separate from `RevenueDocument` until project matching (M16-03). Invoice metadata stays server-side; credit notes are `CREDIT_NOTE` documents naming the invoice they reduce; refunds are positive magnitudes. Reconciliation compares stored succeeded payments minus succeeded refunds per currency with Stripe balance transactions of types `charge`/`refund` for the same creation window (tolerance 0.01), `INCOMPLETE` when either side was cut. Invoice-to-project matching (M16-03, `billing-matching.ts`, `billing-matching.repository.ts`): an imported document whose metadata `project_ref` equals a project's `billingReference` exactly is auto-assigned (`METADATA_MATCH`, archived projects included); a credit note follows its assigned parent invoice (`PARENT_INVOICE`); everything else is reviewed on `/micro-business/matching` with deterministic ranked suggestions (normalised client name exact +50, project name phrase in invoice lines +30, matching currency +10, issue day inside project dates +10; HIGH ≥ 70, MEDIUM ≥ 40; archived and non-billable projects excluded). Confirm and dismiss require a manager, record append-only decisions with their basis, are audited (`billing_match.*`), and suggestions never auto-commit. Cash forecast (M16-04, `cash-forecast.ts`, `cash-forecast.repository.ts`): 90-day horizon in three 30-day buckets (J0–J29, J30–J59, J60–J89), per currency, never converted. Constated inflows are outstanding manual invoices and imported `OPEN` invoices (imported due instants become calendar days in the workspace time zone; a missing due date is listed separately, never dropped). Estimated inflows are accepted quotes TTC at issue date + signed term; estimated outflows are recurring `BusinessExpense` occurrences (expense, obligation, reserve). Best collects at due date with signed work; Base shifts invoices by the base delay with signed work; Worst shifts by the worst delay without signed work. Delays come from fully paid manual invoices (mean/max, at least 3 samples) or explicit URL assumptions (`term`, `base`, `worst`; invalid values ignored with a notice); otherwise labelled defaults (30/30/60 days) apply. Page `/micro-business/treasury`; no bank balance is read; warnings flag manual+imported invoice coexistence and accepted quotes possibly already invoiced; assumptions are reproducible links, not persisted. Cash alerts (M16-05, `alerts.ts`): `OVERDUE_INVOICE` (manual/imported outstanding past due beyond grace), `PAYMENT_DELAY_PATTERN` (rounded mean delay of ≥ 3 settled manual invoices), `CLIENT_CONCENTRATION` (largest known client's share of outstanding receivables per currency, ≥ 2 clients, unknown clients excluded), `RUNWAY_DETERIORATION` (BASE 90-day coverage days below threshold, no bank balance), `UPCOMING_OBLIGATION` (recurring charge/obligation/reserve occurrences within the look-ahead window); all use the shared alert lifecycle/fingerprints and stay quiet on missing data. | `domain.ts`, `revenue.ts`, `mapping.ts`, `mapping.repository.ts`, `billing-connections.ts`, `billing-import.ts`, `billing.repository.ts`, `billing-matching.ts`, `billing-matching.repository.ts`, `cash-forecast.ts`, `cash-forecast.repository.ts`, `alerts.ts`, `repository.ts` |
-| `ai-costs` | Exact cost entries (amount, currency, mandatory actuality, immutable source reference, billing period), their allocation across project/client/repository/developer/agent/issue/PR/environment/tag dimensions, and frozen exchange-rate snapshots used to normalise an amount into another currency (M9-04). Conservation is exact in cents; finalized entries are immutable. No provider call yet. | `domain.ts`, `actuality.ts`, `source.ts`, `money.ts`, `amount.ts`, `dimensions.ts`, `allocation.ts`, `ledger.ts`, `exchange.ts`, `overview.ts`, `explorer.ts`, `repository.ts` |
+| `ai-costs` | Exact cost entries (amount, currency, mandatory actuality, immutable source reference, billing period), their allocation across project/client/repository/developer/agent/issue/PR/environment/tag dimensions, and frozen exchange-rate snapshots used to normalise an amount into another currency (M9-04). Conservation is exact in cents; finalized entries are immutable. Provider adapters, encrypted connections and import functions exist; imports are not yet wired to a page or scheduler (the CSV import page is shipped). | `domain.ts`, `actuality.ts`, `source.ts`, `money.ts`, `amount.ts`, `dimensions.ts`, `allocation.ts`, `ledger.ts`, `exchange.ts`, `overview.ts`, `explorer.ts`, `repository.ts` |
 | `profitability` | Project profitability (M15-01): one pure, versioned calculation (`rules.ts`, rules `v1`) of recognised revenue, direct cost, overhead spread by revenue, contribution margin and project result, per currency, never converted. Every result carries its rule version; costs are attributed once (allocations first, remainder to the entry's project) and conserve per currency. `service.ts` is the single entry point and requires `read-internal-rates`. No page yet (M15-03). | `rules.ts`, `repository.ts`, `service.ts` |
-| `integrations` | Read-only GitHub and GitLab connections, provider adapters, snapshots, GitHub delivery history (M14-02). | `domain.ts`, `adapter.ts`, `github.ts`, `github-delivery.ts`, `github-delivery.query.ts`, `gitlab.ts`, `repository.ts` |
+| `integrations` | Read-only GitHub and GitLab connections, provider adapters, snapshots, issues/milestones, CI runs and usage, delivery history (GitHub M14-02, GitLab M14-03), time entries and the engineering report. | `domain.ts`, `adapter.ts`, `github.ts`, `github-delivery.ts`, `github-delivery.query.ts`, `gitlab.ts`, `engineering.ts`, `repository.ts` |
 | `bank` | Read-only bank connections through finAPI Access and hosted Web Form 2.0 (M20-02 to M20-06): client and user tokens, connection lifecycle, single-use authorisation state, revocation, workspace-scoped account links, an idempotent insert-only transaction import with tombstones, an atomic per-connection run lock, manual/scheduled triggers with provider limits and persisted counters. No bank credential or full IBAN is stored; personal workspaces are owner-only. Scheduling is an external job. | `config.ts`, `finapi-client.ts`, `domain.ts`, `connection-service.ts`, `sync.ts`, `repository.ts` |
 | `alerts` | Deterministic warning engine: rule configuration, one bounded evaluation pass, episode lifecycle (fingerprint suppression, dismissal). Rules sit next to their data: `budget/alerts.ts`, `integrations/alerts.ts`, `real-estate/alerts.ts`. | `domain.ts`, `lifecycle.ts`, `refresh.ts`, `repository.ts` |
 | `search` | Global search across the owner's own entities and provider snapshots, one bounded and grouped result set per query. | `domain.ts`, `repository.ts` |
@@ -418,516 +418,12 @@ asked for: a cascade here would silently change what a property is worth.
 
 ## Documented indicator definitions
 
-- `income` — sum of `INCOME` amounts, plus the positive `TRANSFER` amounts.
-- `expenses` — negated sum of `EXPENSE` amounts, so it reads as a positive
-  number; reimbursements reduce it. Negative `TRANSFER` amounts are added here.
-- `transfers` — absolute volume of `TRANSFER` amounts. A **subset** indicator: those
-  amounts are already counted in `income` or in `expenses`, never on top of them, and the
-  volume equals the sum of what they added to the two sides.
-- `net` — `income - expenses`, transfers included. A transfer moves money for real, so it
-  counts by its sign: recording both legs of one internal transfer leaves the net
-  unchanged, while a single leg (money sent to savings, whose destination is not tracked)
-  lowers it.
-- Budget follow-up (budget page, « Suivi » tab) — planned versus actual for one month,
-  per category and currency. It reuses the rules above rather than defining its own, so
-  a figure here always equals the same figure elsewhere:
-  - *planned* — the budget amount, a positive magnitude whatever the category's kind.
-  - *actual* — transactions dated in the month (operation date, exclusive upper bound),
-    attached to the category and carrying the row's currency only. An `EXPENSE` is
-    reported positive, an `INCOME` positive, so both read in the plan's direction; a
-    refund (a positive amount on an `EXPENSE`) reduces the actual, and refunds exceeding
-    the spending legitimately give a negative actual. Transfers have no category by design
-    and never appear; uncategorised transactions are ignored.
-  - *remaining* — planned − actual. Negative on a spending budget reads « Dépassé »; an
-    income goal reads « Objectif atteint » or « Sous l'objectif », never "over budget".
-  - *totals* — the rows of one currency and one kind added up: one total for the month's
-    spending envelopes, one for its income goals. A kind is never summed into another (an
-    envelope and a goal do not read in the same direction) and no total crosses
-    currencies. The Suivi tab writes them under the table, the dashboard shows them as
-    cards whose colour follows the same reading as the badges; a month without budget has
-    no total at all, rather than a zero.
-  - Months without transactions keep their budget rows with a zero actual, and no figure
-    is ever converted between currencies: a transaction in another currency does not feed
-    the row.
-- Salary simulation (budget page, « Salaire » tab) — a planning view whose figures are
-  only written into the accounts through the explicit booking button. A day clicked once
-  is `PLANNED`, clicked twice `WORKED`, a third click removes it; the two states are
-  disjoint, so no day counts twice:
-  - *hourly rate* — month-scoped (`SalaryRate` change points): a rate saved for a month
-    applies from that month on, until the next entry. A month before the first entry has
-    no rate at all — its simulation and its booking are refused rather than computed
-    from an invented default. The day length and the currency are global simulator
-    options (`SalarySetting`, one row per owner).
-  - *planned* — sum of the hours of `PLANNED` days × the month's hourly rate.
-  - *worked* — sum of the hours of `WORKED` days × the month's hourly rate.
-  - *total simulated* — planned + worked.
-  - *equivalents* — day = rate × configured hours per day; week = day × 5 working days;
-    month = week × 52/12. Displayed for information only, never stored.
-  - *booking* — one INCOME transaction per month, labelled « Salaire {mois} », category
-    « Salaire » (created when missing), amount = the month's **simulated** amount
-    (planned and worked days, each counted once, at the month's rate) — the very figure
-    the Prévisions tab displays, so a month can be recorded as soon as it is planned.
-    The unique `(account, externalRef = salary:YYYY-MM)` refuses a second booking of the
-    month.
-- Recurring forecasts (budget page, « Prévisions » tab) — a planning view kept apart
-  from the ledger on purpose. Definitions and occurrences live in their own tables and
-  feed **no actual total**: `computeMonthlyTotals`, the budget follow-up and the charts
-  read `Transaction` rows, so a forecast moves a figure only on the day an occurrence is
-  confirmed — and that confirmation writes an ordinary transaction (same validation,
-  same aggregation rules, dated on the occurrence day). « Passée » and « Écartée » are
-  decisions with a date, not hidden deletes, and both create no transaction. All dates
-  are calendar days (`DATE`, UTC midnight) like every operation date; "today" and the
-  default month follow the same UTC calendar (`currentMonthKey`), so a late occurrence
-  is flagged against the convention every monthly window already uses. The same tab
-  shows the month's **salary prévision** — computed on the fly from the simulator's
-  calendar, never stored — as the first row of the échéances, with its registration in
-  the row; recording it calls the same booking action as the Salaire tab, so the two
-  tabs can never disagree. The tab also shows the month's **loan instalments** in their
-  own read-only table: one row per payment, dated from the loan's first due date (payment
-  day clamped to the month's last day, exactly like a series), with the nature
-  (« Amortissement » or « Intérêts seuls (différé) »), the monthly instalment, the
-  insurance and their sum. A loan with no recorded first due date is listed with the
-  reason instead of silently disappearing, and a loan whose recorded balance is zero is
-  settled, so its series stops instead of inventing instalments. Nothing here is
-  confirmable: a loan carries no account yet (M21-03), so no échéance and no transaction
-  can be written — and a series
-  that already covers the same payment would count twice, which the table says. A missing
-  rate, term or insurance leaves the corresponding part unknown, never zero: the amount
-  is then partial and the row names the missing part. The **6-month scheduler** below the
-  list projects the same rules forward: each month's per-currency row completes the
-  series' occurrences with the month's salary — the simulation of its clicked days, or
-  the amount already booked — and with the loan instalments, shown separately under
-  « Dont prêt », so an upcoming month's expected net includes the wage and the loans. A
-  month with no clicked day contributes no salary amount (never a zero), the scheduler
-  never materialises anything, and like every forecast figure these projections stay out
-  of actual totals.
-  Each row also carries a per-currency **simulated balance**: the recorded cumulative
-  strictly before the window, advanced month by month by everything dated in that month
-  — recorded operations (a booked salary included: it is a real transaction) and pending
-  movements (planned occurrences, simulated salary, loan instalments) — so no movement is
-  counted twice and a month never includes money dated later. A currency with no recorded operation at all
-  reads « — »: a balance that was never recorded is not a zero.
-  Above the list, the tab sums the month into per-currency
-  **prévisionnel** figures — expected income, expected expenses and the expected net —
-  counting pending and confirmed movements (a prévision that came true is still part
-  of what the month was expected to be), including the loan instalments, and excluding
-  passed and dismissed ones. Like every forecast figure, these totals never feed an
-  actual total: only recorded transactions do.
-- Financial goals (budget page, « Objectifs » tab) — progress of a savings or repayment
-  target, always shown as an amount **and** a percentage, with the currency explicit on
-  every figure. The rules are fixed here so the table can be read without guessing:
-  - *current* — the manual amount plus the logged contributions when the goal carries
-    them; otherwise the recorded balance of the linked account (the signed sum of its
-    transactions). A manual goal with neither an amount nor a contribution, or a goal
-    whose linked account has no recorded transaction, reads **unknown** with the
-    reason displayed — never 0: "nothing recorded" is not "nothing saved". A real
-    0,00 € (an account whose movements net to zero) is shown as 0,00 €.
-  - *remaining* — target − current; negative when the goal is exceeded, so an over-target
-    goal stays visible as such.
-  - *percentage* — current ÷ target × 100, rounded **half-up to one decimal**
-    (`Decimal.ROUND_HALF_UP`). Above 100 % for an exceeded goal; a non-positive current
-    reads 0 %, the overdraft being told by the amounts rather than by a negative
-    percentage.
-  - *months left* — whole calendar months between the current month and the target month
-    (UTC). The target month itself counts as zero: the deadline falls this month.
-  - *monthly contribution* — remaining ÷ months left, rounded **half-up on cents**; with
-    zero months left it is the whole remaining amount (the deadline is now), and it is
-    not defined once the target date has passed or the goal is reached — the table states
-    the reason instead of a figure. The division is guarded, never a division by zero.
-- Savings threshold (budget page, « Objectifs » tab, above the goals) — the cushion a
-  savings account should hold, computed, never stored:
-  - *window* — **six calendar months starting with the current one** (`savingsWindow`):
-    the money must cover what is still ahead, including the month being lived through.
-    Each month counts whole, whatever the day of the month.
-  - *expected expenses* — the recurring EXPENSE definitions of the Prévisions tab,
-    summed month by month through `occurrenceDatesForMonth` (the series' day of month,
-    clamped to shorter months, nothing before the start or after the end). Income
-    series are ignored; nothing is averaged or extrapolated.
-  - *currency* — one threshold per currency, resolved through each series' account (the
-    same rule as the Prévisions tab). Currencies are never converted.
-  - *savings* — the accounts typed `SAVINGS` of that currency; their **recorded**
-    balances are added up. No account is not a figure, and an account with no recorded
-    transaction reads **unknown**, never zero — progress and shortfall stay blank until
-    something is recorded.
-  - *progress* — savings ÷ threshold × 100, half-up to one decimal; *shortfall* —
-    threshold − savings, negative when the cushion exceeds the threshold. A real zero
-    balance stays a known zero: 0 % and the whole threshold to constitute.
-  - *runway* — how many months of expected expenses the recorded balance covers,
-    `savings × 6 ÷ threshold`, half-up to one decimal: 6,0 months means the full
-    cushion is there. A non-positive balance reads 0 — the debt is told by the amount —
-    and an unknown balance leaves the figure blank like the rest.
-- Comparison of periods (budget page, « Analyse » tab) — the displayed month against
-  the previous month and the same month one year earlier, per currency, using the same
-  `income` / `expenses` / `net` definitions as the totals cards above (transfers
-  included by their sign):
-  - a side with **no transaction at all** in that currency is not a zero month: it reads
-    « — » and no delta is computed against it;
-  - *net delta* — current net − previous net, signed (positive = the month improved);
-  - *net percent* — the delta divided by the **absolute value** of the previous net, one
-    decimal, so its sign follows the delta; `null` — displayed as no percentage — when
-    the previous net is exactly zero, because dividing by zero has no honest rate;
-  - the per-category detail of the displayed side of the ledger compares the three
-    periods category by category; a category absent from a month that was read entirely
-    is a real zero for that month, never "unknown";
-  - when any of the three period reads reaches its row bound, the whole comparison is
-    hidden with an explanation rather than shown partial: a truncated month would read
-    as a calmer month.
-- Rolling category averages (budget page, « Budgets » tab) — the display-only suggestion
-  used to help set an envelope: over the **three months before the displayed one** (a
-  running month is not an average yet), `computeCategoryAverages` sums each category's
-  actual — expenses positive, refunds reducing, income as received, per currency — and
-  divides by the **fixed** window length, empty months included, because "what does this
-  category cost per month" is the question a budget answers. `activeMonths` says how
-  many of the three actually hold rows. Transfers and uncategorised rows are skipped
-  (there is no category key to attach them to), the average is rounded half-up on cents,
-  and when the read reaches its bound the column shows "—" instead of a partial history.
-  The suggestion list opens the budget form pre-filled with the average — nothing is
-  stored until the form is submitted.
-- Projected balance (budget page, « Comptes » tab) — the end-of-month estimate per
-  account: **recorded balance + the month's pending occurrences** (the échéances the
-  Prévisions tab materialised and the owner has not decided yet; an already-confirmed
-  one is a real transaction and sits inside the balance already). The simulated salary is
-  deliberately not added: until it is booked, no account owns it, and guessing one would
-  be inventing data. On a past month the figure reads as "what was still to be processed".
-  An account with no recorded transaction keeps an **unknown** starting balance: its
-  projection stays "—" while the pending net is still told — nothing is made up from it.
-- Expense simulation (budget page, « Simuler une dépense ») — a **read-only** scenario
-  built from the same rows as the Prévisions and Suivi tabs. It writes no transaction
-  and changes no threshold.
-  - The total is the sum of the payments; it is never typed separately. A scenario may
-    split one expense into several dated payments, possibly on different accounts.
-  - A payment may omit its account. The engine then suggests a split: checking, cash
-    and card accounts before other accounts, and savings last; within one family, the
-    largest projected balance first. It tries to preserve the configured low-balance
-    threshold, then keeps balances positive, and only in a last pass accepts going
-    below the floor. Accounts without a recorded operation and archived accounts are
-    never used; an amount no account can receive stays explicitly unallocated.
-  - The window starts at the current month and always covers the current month plus the
-    next six. A past or future payment widens it, three months follow the last payment,
-    and 24 months is the hard bound.
-  - *Balance before scenario* — opening balance + recorded operations + pending
-    forecasts dated in the month. *Balance after scenario* — the same, plus the
-    simulated payments. A confirmed forecast is already a recorded transaction and is
-    never counted twice.
-  - The salary simulation is a **currency-level** forecast: it advances the global
-    balance but no account balance until it is booked.
-  - *Account point low* — the minimum projected balance of an account over the window.
-    *Global point low* — the same for the sum of the currency's accounts.
-  - The floor is resolved per account, in this order: the account's own
-    `lowBalanceThreshold` (Comptes tab), then a positive global `LOW_BALANCE` rule
-    when it applies to the account's currency and is at least the suggestion, then a
-    **suggestion of one month of expenses** — the average of the last three complete
-    months, or the current month's still-pending expenses when they are higher. The
-    analysis labels the source on every account. The suggestion is simulation-only;
-    the alert engine uses the account setting or the global rule, and an account setting
-    remains active even when the global rule is disabled.
-  - A negative balance is flagged even without a positive floor. A breach already
-    present before the scenario is distinguished from one the scenario causes.
-  - An account with no recorded operation keeps an **unknown** balance, never zero.
-    Currencies are never converted; a scenario is single-currency.
-  - With a category selected, the budget impact reuses the Suivi rules (expenses
-    positive, refunds reducing, transfers and uncategorised rows excluded) and, when
-    the rule is enabled, applies the `BUDGET_THRESHOLD` percentage as the preventive
-    alert line. A month without a budget is « no budget », not a zero envelope.
-- Property totals — each cashflow entry counts once. When an entry is linked to
-  a transaction, the transaction is the only source of the amount. Amounts are never
-  converted: the totals are expressed in the property's own currency
-  (`selectCashflowTotalsCurrency`), an entry in another currency is excluded and
-  counted (`foreignCurrencyCashflows`) rather than summed, and the sale indicator reads
-  the net invested capital as **unknown** as soon as one entry was excluded — a total
-  covering one currency is not the property's whole result.
-- Property financing (real-estate page, « Financement » card) — the loans of a property,
-  shown beside the operating figures and **never added to them**:
-  - *monthly cost* — the sum of each loan's monthly payment + insurance, per currency;
-    « inconnu » when no loan of that currency records either, never a zero;
-  - *outstanding debt* — the sum of the recorded `outstandingBalance` snapshots, per
-    currency; a loan whose balance was never recorded is excluded from the total and
-    counted apart (its debt is unknown, not zero);
-  - *rate* — an annual percentage, positive; the two-decimal amount parser is reused, so
-    a missing rate reads « inconnu »;
-  - the operating totals of the property (`income`, `expenses`, `net`) are untouched by
-    any loan: financing is a separate ledger of cost, not a movement of the property's
-    cashflow.
-- Property valuation and sale indicator (property detail, `/real-estate/{id}`) — a
-  projection built only from the owner's recorded amounts. It forecasts no market
-  price and is not investment advice. Prices use the property's own reference
-  currency; cashflow entries keep theirs, and no figure is ever converted.
-  - *net invested capital* — acquisition price + cumulative operating expenses −
-    cumulative operating income (rents already deducted, financing excluded). It reads
-    **unknown** when the acquisition price is missing or when the cashflow totals are
-    in another currency than the prices; never a zero.
-  - *outstanding debt* — the recorded loan balances in the property's price currency.
-    A property without loans has a known debt of 0. One loan without a recorded balance,
-    or in another currency, makes the total unknown: partial sums understate the debt,
-    and conversion would invent a rate.
-  - *break-even sale price* — net invested capital + outstanding debt, **excluding
-    selling costs** (unknown before the sale). Selling at this price would repay the
-    capital left in the property and its debt.
-  - *target sale price* — break-even price + target margin × net invested capital. The
-    margin is stored per property (`targetGainRate`, 10 % by default, 0–100 %). A
-    non-positive net invested capital uses a zero base, so the target is the break-even
-    price instead of a lower figure derived from a negative base.
-  - *estimated equity* — the latest append-only valuation − outstanding debt, only
-    when both figures are known in the same currency. With no valuation, an unknown
-    debt, or a currency mismatch it reads **unknown**, never zero. *Estimated gain* —
-    estimated equity − net invested capital, before selling costs. A dated entry is
-    required for the legacy single-value form; history rows carry their own valued-on
-    date, amount, explicit currency and optional source note. New rows are append-only
-    so prior valuations remain auditable; currencies are never converted.
-  - *gap to target* — target price − estimated value; positive means the target is still
-    ahead. The status is one of: sold, no estimate, unknown (a missing input), below
-    target, target reached — printed literally, never inferred from a zero.
-  - *recorded sale* — a sale is a dated event, not a deletion: the property keeps its
-    cashflows, loans and history. *net proceeds* = sale price − selling costs −
-    outstanding debt; *gain* = net proceeds − net invested capital. The three sale
-    fields are asked together (costs may be 0), so a sale recorded through this flow
-    always carries its price; a legacy date saved without one reads « prix non
-    renseigné » and can be completed from the detail page. A gain that cannot be
-    computed reads unknown with its reason.
-  - *history* — purchase, cashflows (settled date, else due date, else creation date),
-    loan starts, valuation and sale, most recent first. A cashflow linked to a
-    transaction carries the **transaction's** amount, like the totals, so the history
-    and the figures can never disagree.
-- Property performance indicators (property detail, « Indicateurs de performance »,
-  RE-03) — `computePropertyKpis`, a pure function of the property's cashflow entries,
-  loans and one explicit window. No market benchmark is read and nothing is extrapolated.
-  - *window* — always twelve whole months, so a sum over the window is an annual figure
-    and a yield needs no annualisation. Two windows are offered: the twelve last months
-    (`?period=trailing`, the default, current month included) and a calendar year
-    (`?period=YYYY`, offered only when something is dated in it). A malformed, pre-1970
-    or future value falls back to the rolling window instead of failing the page. The
-    bounds are `start` inclusive and `end` exclusive, so one entry belongs to exactly one
-    window.
-  - *dating* — an entry is placed by its settlement date, else its due date, else its
-    creation date (`cashflowEntryDate`), the rule the history already uses, so the two
-    can never place one entry in different periods.
-  - *currency* — the reference currency is the property's price currency. An entry in
-    another currency is excluded and counted, never converted; the yields read unknown as
-    soon as the window holds one, because the sums would then describe only part of the
-    rent. Loan currencies follow the same rule.
-  - *rental income* — the INCOME entries dated in the window; *operating expenses* — the
-    EXPENSE entries, reported as a positive number. A transaction-linked entry is resolved
-    once (`resolveCashflowAmount`), exactly like the property totals, so no money is
-    counted twice. An entry with neither an amount nor a transaction is excluded and
-    counted rather than failing the card.
-  - *NOI* — rental income − operating expenses.
-  - *financing cost* — monthly payment + insurance of each loan, multiplied by the months
-    the loan is active inside the window (monthly granularity: a loan started mid-month
-    costs a full month). A loan repaid before the window costs nothing; a loan without a
-    start date is counted over the whole window and says so. A loan in another currency,
-    or one recording neither payment nor insurance, makes the cost **unknown** — never a
-    partial sum, never a zero. Financing is read from the loan records only: a loan
-    instalment must not be entered as a property cashflow.
-  - *cash flow after financing* — NOI − financing cost; unknown as soon as the financing
-    cost is.
-  - *gross yield* — rental income ÷ acquisition price, in percent; *net yield* — NOI ÷
-    acquisition price. The denominator is the acquisition price, never a valuation, and
-    the numerator is not annualised: both read unknown when the acquisition price is
-    missing, when the window is the calendar year still running (a partial year is not
-    extrapolated), when the window holds no cashflow, or when it holds a foreign-currency
-    one.
-  - *occupancy* — the property's declared `PropertyOccupancy`, shown beside the one signal
-    that is measurable today: the number of months with at least one recorded rent. There
-    is no lease table, so neither the declared status nor the absence of rent is turned
-    into an occupancy *rate*.
-  - *no data* — a window without a single cashflow computes no figure at all and the card
-    says so, instead of printing a grid of zeros. A property with recorded expenses but no
-    rent does show a real rental income of 0, with its months-with-rent count beside it.
-- GitHub issues — only **open** issues and pull requests are kept, and only the
-  fields needed to act: title, link, author, **assignees**, **milestone**, comment
-  count, labels, dates. No description, no comment body, no source code: reading them
-  stays at the provider.
-  - `recent` — opened less than 14 days ago, whatever the kind.
-  - `unanswered` — an *issue* (not a pull request) open for at least 3 days with
-    zero comments. This is the signal that goes unnoticed in a busy repository.
-  - `pullRequests` — open pull requests, counted apart: they are review work, not
-    reports.
-  - `stale` — an issue open for at least 90 days. Reported, never judged: a
-    long-lived issue may be a deliberate plan.
-  - `oldestOpen` — the oldest open issue, with its age in whole days.
-  A closed issue leaves the list at the next synchronisation, which is what keeps
-  it a to-do list rather than an archive.
-- Issues per repository — `summariseByRepository` counts each repository's open
-  issues, pull requests, new entries and unanswered entries, and is never truncated:
-  the flat list is capped for readability, a repository is not. Focusing one
-  repository (`?repo=owner/name`) recomputes every indicator on that repository
-  alone, so the figures always describe the rows displayed beside them. The wording is
-  literal: the list is rendered by the explorer below.
-- Issue explorer — filters combine as an intersection (`filterIssues`): repository,
-  kind, assignee (including "personne"), label, milestone (including "aucun"), flag
-  (`sans réponse`, `ouverte récemment`, `ancienne`, `sans assigné`), title search, and
-  sort (recent, oldest, comments, activity). The flags reuse the very predicates that
-  draw the badges, so a filter and a badge can never disagree. The controls are built
-  from the values actually present in the data, and a value that no longer exists is
-  ignored rather than applied: a filter that matches nothing while its select shows
-  "Tous" would be a screen that lies.
-- Milestones — `listMilestones` keeps the provider's counters and due date, plus the
-  number of issues followed here and how many of those have no assignee. The card names
-  both figures because they differ: the provider counts everything attached to the
-  milestone, this dashboard counts what it stores. `describeMilestoneDue` never calls a
-  closed milestone late — its due date is history, not a warning.
-- Work queue (integrations page, « File d'attente », DA-01) — the actionable view: what
-  needs a decision now, computed **only from the issues and milestones already stored**
-  (`buildWorkQueue`, a pure function of the rows and a clock). It reuses the very
-  predicates the explorer and the badges use, so a queue rule and a badge can never
-  disagree, and it reads the **same filtered set** as the explorer, so both views
-  describe the same selection. An issue may appear in several buckets — each is a
-  distinct reason to act. Each bucket is sorted by « Ouverte depuis », smallest lapse
-  first (most recently opened first), by default; the column headers (Sujet, Assigné à,
-  Ouverte depuis) switch the column and direction through `?queueSort=<column>.<asc|desc>`.
-  Ties fall back to repository and number, so the order is stable; an unassigned item
-  sorts as an empty name:
-  - *Sans réponse* — an issue open for at least 3 days with zero comments
-    (`isUnanswered`, the same rule as the "Sans réponse" badge).
-  - *Pull requests anciennes* — an open pull request at least 14 days old
-    (`DEFAULT_OLD_PULL_REQUEST_DAYS`). Reported, never judged: an old PR may be a
-    deliberate wait.
-  - *Issues sans jalon* — an issue with no milestone (a pull request is not listed here:
-    the rule is about issues).
-  - *Sans étiquette* — a row with no label at all: no nature, no priority signalled.
-  - *Travaux bloqués* — a row whose labels include one of `BLOCKED_LABELS` (« blocked »,
-    « bloqué », « on hold », « waiting », « en attente »…), matched case-insensitively.
-    The convention is a documented constant, not a per-owner setting.
-  - *Jalons à échéance* — open milestones that are overdue or due within
-    `DEFAULT_MILESTONE_DUE_SOON_DAYS` (7) days, split into the two, soonest first. A
-    closed or undated milestone never appears, exactly as `describeMilestoneDue` reads it.
-  **Review state is deliberately absent.** Whether a pull request awaits review (draft
-  flag, requested reviewers, review decision) is not in the issues payload this
-  integration reads; obtaining it would need a separate bounded `/pulls` call. DA-01
-  makes no such call: the queue signals old pull requests by their age and says so in
-  the card, rather than inventing a review state it cannot know. An issue with no
-  milestone or no label is a real state, never a zero; a milestone without a due date is
-  never "due soon".
-- Activity metrics (integrations page, « Indicateurs d'activité », DA-02) —
-  `buildActivityMetrics`, a pure function of the stored snapshots and a reference
-  instant `now` (the render time): the same rows and the same `now` give the same
-  figures. They read **every stored row**, not the explorer's filtered selection. The
-  card only appears once a connection has synchronised at least once, and it names the
-  last read. They describe a backlog and are never a measure of people.
-  - *Pull requests ouvertes* — the number of stored `PULL_REQUEST` rows, i.e. open at the
-    last synchronisation. Unavailable (not zero) when no connection reads pull requests
-    (GitLab does not today).
-  - *Âge médian des PR ouvertes* — the median of `floor((now − openedAt) / 1 day)` over
-    those rows; the mean of the two middle values for an even count. No open pull
-    request means no median ("—"), not an age of zero.
-  - *Dépôts inactifs* — a stored project whose last provider-reported activity is at
-    least `DEFAULT_INACTIVE_DAYS` (30) whole days before `now`. The window is that
-    threshold. The source differs per provider and is not the same signal: GitHub
-    `pushed_at` (last push, any branch), GitLab `last_activity_at` (also moved by issue
-    and merge request activity). A project without a usable date is listed as
-    *inconnue*, never counted as inactive or active. The table lists inactive and
-    undated repositories, sorted by « Dernière activité », smallest lapse first, by
-    default; its headers switch to the repository name or the other direction through
-    `?activitySort=<column>.<asc|desc>`. An undated repository always sorts last: an
-    unknown date is not "the oldest".
-  - *Avancement des jalons ouverts* — over open milestones only, the provider's closed
-    counters divided by its open + closed counters (the same counters as the milestones
-    card, which cover items not followed here). No item attached to any open milestone
-    means no figure ("—"), not 0 % or 100 %.
-  - *Délai ouverture → fusion* and *débit d'issues* — **unavailable, by decision.**
-    Snapshots keep open issues and pull requests only, and a row that disappears may
-    have been closed, merged, transferred or have left the bounded fetch; there is no
-    `mergedAt` and no closed history to compute either honestly. Providing them needs
-    an additive, bounded fetch of recently closed items (new fields or a table, a
-    migration and more provider quota) — a separate ticket, not part of DA-02.
-- Repository health (integrations page, « Santé des dépôts », DA-05) —
-  `buildRepositoryHealth`, pure functions over the stored projects and milestones and a
-  reference instant. Each indicator states its rule on screen and lists the repositories
-  it flags, linked to the provider; there is no global score and nothing implies a
-  write. A repository is **flagged**, **fine** or **not evaluated** (with the reason) for
-  each indicator, and "not evaluated" is never counted as fine:
-  - *Dépôts inactifs* — the activity metrics rule, reused rather than restated
-    (`projectLastActivity`, `DEFAULT_INACTIVE_DAYS` = 30), listed from the shortest to
-    the longest inactivity, so the repositories that just went quiet lead. Every other
-    indicator lists its repositories by name.
-  - *Backlog d'issues* — the provider's open issue counter is at least
-    `DEFAULT_BACKLOG_THRESHOLD` (25). The provider counter is used rather than stored
-    rows because issues are only stored for the bounded selection, and only on GitHub.
-    GitHub's counter includes pull requests, and the text says so. GitLab lists
-    projects with `simple=true`, which carries no counter, so the indicator is not
-    evaluated there. DA-02 defines no issue backlog figure (only pull request counts),
-    so there was none to reuse.
-  - *Jalons en retard* — at least one open milestone past its due date, read exactly as
-    `describeMilestoneDue` reads it (a closed or undated milestone is never late). Only
-    evaluated where milestones are read: GitHub, and repositories inside the bounded
-    selection, computed with the adapter's own `selectRepositoriesToScan` per connection.
-  - *Sans description* / *Sans topics* — the repository has no description, or no topic.
-  - *Métadonnées manquantes* — no default branch, which usually means an empty
-    repository.
-
-  Repositories an indicator cannot judge are grouped by reason (`groupUnavailable`):
-  each reason is stated once, followed by the repositories it concerns, rather than
-  repeated after every one of them.
-
-  **Storage decision:** description and topics were not stored. They are already in
-  the project listing both providers return, so they are kept in the existing
-  `ProjectSnapshot.metrics` JSON as `hasDescription` (boolean) and `topicCount`
-  (number) — no migration, no extra request, and only the *presence* of a description,
-  never its text. A key the payload did not carry is stored as `null`; a snapshot taken
-  before this change has no key at all; both render "not evaluated", and the next
-  synchronisation fills them. GitLab falls back to `tag_list` on instances older than
-  `topics`.
-- Budget charts — two, each answering a question the monthly table cannot. Both reuse
-  the aggregation rules above instead of defining their own, so a number in a chart
-  always equals the same number in a table:
-  - *Trend over 12 months* — one point per month ending on the selected month, income
-    above the axis and expenses below, with the monthly net printed above each column.
-    Transfers count by their sign, like the totals above. Months without data are drawn as
-    zeros rather than skipped, so a gap reads as "nothing recorded" and the time axis keeps
-    its scale.
-  - *Where the money goes* — the selected month per category, largest first, with each
-    share of the total. `EXPENSE` by default, `INCOME` through `?breakdown=INCOME`. A
-    refund reduces its category, exactly as it reduces the monthly total, so a category
-    can legitimately be negative. Transactions without a category keep their own
-    "Sans catégorie" line, and transfers a "Transferts entre comptes" line rather than
-    being merged with them: a transfer has no category by design. Dropping either would
-    make the bars fail to add up. The
-    smallest categories are merged into one "Autres" line once the row budget is
-    reached, and the total stays exact.
-- Prévisions chart — *the month's balance, day after day* (« Prévisions » tab), **three
-  lines** on one axis:
-  - *solde enregistré* — the currency's balance strictly before the month, advanced by each
-    recorded operation;
-  - *échéances du mois* — the month's undecided movements as their own cumulative from zero
-    (their weight so far, not a balance), loan instalments included;
-  - *simulé cumulé* — **report simulé** + recorded + échéances, i.e. the simulated balance
-    the six-month schedule shows, accumulated day by day.
-
-  The **report simulé** is what the simulation had already counted and the ledger never
-  received: the previous month's undecided échéances, its simulated (unbooked) salary and
-  its loan instalments (a loan has no account, so nothing records them there).
-  Without it the simulated line would restart from the recorded balance every month and
-  silently drop the month before; a decided occurrence or a booked salary is a recorded
-  operation and is therefore never carried a second time. It covers the **immediately
-  preceding month** only — bounded and predictable; chaining further back would need a
-  documented start of the simulation. The **six-month schedule starts from the same
-  carried report**, so the chart's last point and the schedule's row for that month give
-  the same simulated balance (`projection.test.ts` guards the invariant).
-
-  The gap between the recorded line and the simulé cumulé is exactly what waits for a
-  decision, so a projection is never drawn as money. A movement dated outside the month is
-  refused rather than drawn on another day; one point per calendar day, empty days
-  included; the start, the carried report, both month-end figures, the échéances total and
-  the lowest point of the simulé cumulé are printed under the drawing. The legend is
-  interactive: each line can be hidden on its own (hiding two isolates the third), the axis
-  rescales to the lines still shown, and the tooltip lists only those; « Tout afficher »
-  restores all three. Hidden state is per chart and never stored. A currency nothing
-  was ever recorded in has no balance to draw (a currency with in-month operations only
-  starts at zero, like the six-month schedule); a truncated window read hides the chart
-  instead of showing a partial curve. The series is built by `buildDailyBalance`
-  (`modules/budget/evolution.ts`).
-
-The Prévisions chart is the one **client-side** chart: it uses the shadcn/ui chart
-primitives (`components/ui/chart.tsx`) on top of Recharts, with a step line per series,
-tooltips and a legend. The trade-off, accepted deliberately: it adds a client bundle and
-hydration where the rest of the dashboard has none, in exchange for a conventional,
-interactive chart. The numbers it draws are still computed on `Decimal` server-side and
-sent as plain numbers; only formatting happens in the browser, and the exact figures
-remain printed under the drawing. The two other budget charts (trend, category breakdown)
-stay plain server-rendered SVG with no dependency.
-
-An indicator is only displayed once its definition is written down, which is
-what this section is for.
+Every published indicator, KPI, alert rule and allocation policy, with its formula and
+the module that implements it, lives in
+[Formulas and allocation policies](../reference/formulas.md). An indicator is only
+displayed once its definition is written down there. Budget, real-estate and
+integration figures are grouped under `Documented indicator definitions`; alert rules,
+newer modules and allocation policies follow on the same page.
 
 ## Alert engine (BP-05)
 
@@ -948,56 +444,9 @@ episodes). Nothing runs in the background, and a read that could be partial — 
 month series hitting its row bound — makes the rules that depend on it stay quiet
 rather than accuse on half-read data.
 
-**What triggers, exactly** (boundaries included):
-
-- *Low balance* — the recorded balance of an account is **strictly below** the
-  threshold (exactly at the threshold is not below it). An account with no recorded
-  transaction is not at zero: its balance is unknown and the rule leaves it alone. A
-  zero threshold applies in every currency (zero reads the same everywhere) and flags
-  overdrawn accounts; a positive threshold only compares accounts in its own currency,
-  because nothing is ever converted.
-- *Budget overrun* — an **expense** row of the Suivi report is exceeded (`actual >
-  planned`) and the overrun reaches the configured margin: the margin is compared on
-  the exact percentage of the planned amount (default 0 → any overrun). Income targets
-  are never "overrun". Refunds, transfers and uncategorised lines follow the Suivi
-  rules, and rows in another currency are never mixed in.
-- *Budget threshold* — the preventive companion of the overrun, never a second voice on
-  the same situation: an expense row has reached the configured share of its planned
-  amount (default 80 %) **without being exceeded yet** (`overrun ≤ 0`, so exactly 100 %
-  still counts). The moment the first euro goes over, the threshold episode resolves and
-  the overrun alert opens. A refund-dominated envelope (negative actual) never fires it,
-  a month read in part stays silent like the overrun rule, and an untouched envelope does
-  not fire even a zero threshold.
-- *Unusual expense* — a single **expense** of the current month reaches or exceeds the
-  threshold, in its currency. This is a fixed amount threshold, not an anomaly score.
-  Transactions carrying an `externalRef` (a confirmed prévision, a salary booking) are
-  excluded: machine-booked lines are expected by construction.
-- *Stale integration* — the last successful synchronisation is older than the
-  configured number of days (exactly the threshold old is not stale). A connection
-  that never synchronised is not "stale": its data is missing, and the Integrations
-  page already says so.
-- *Overdue event* — a property cashflow has a due date in the past and is not settled
-  (`isCashflowOverdue`, the same reading the real-estate page shows), and it is late by
-  **more** than the grace period (grace 0 → the day after the due date). An unresolved
-  entry still counts; its reason then says "montant inconnu" instead of a figure.
-- *Overdue invoice* — an outstanding receivable (manual invoice or imported `OPEN`
-  invoice) has a due day and is late by **more** days than the grace (default 0 → day
-  after the due date). One alert per invoice and source; a missing due date is quiet.
-- *Payment delay pattern* — at least 3 fully paid manual invoices with a due date:
-  delay = max(0, last payment day − due day); the rounded half-up mean reaching the
-  configured days (default 15) fires. Stripe payments are not linked to invoices, so
-  they do not contribute.
-- *Client concentration* — per currency, the largest known client's share of
-  outstanding receivables (manual + imported OPEN): `largest / total × 100`, fires at or
-  above the configured percent (default 50). Unknown-client invoices are excluded; at
-  least 2 clients and a positive total are required; ties break by client name then key.
-- *Runway deterioration* — per currency from the M16-04 BASE 90-day forecast:
-  `runwayDays = 90 × (constated + estimated inflows) / estimated outflows`; fires when
-  outflows > 0 and runwayDays is **strictly below** the configured days (default 30).
-  No bank balance is read; a currency without planned outflows is quiet.
-- *Upcoming obligation* — every `BusinessExpense` occurrence (charge, obligation or
-  reserve) due from today through today + configured days inclusive (default 14; 0 =
-  today only); one alert per occurrence and date, resolved once the date has passed.
+The rules that trigger each alert, their thresholds and their boundaries are defined
+in [Alert rules](../reference/formulas.md#alert-rules). The lifecycle below is shared by
+every rule.
 
 **Duplicates and the lifecycle.** Each alert carries a fingerprint — rule + entity +
 period — unique per owner, which is what suppresses duplicates: re-evaluating the same
@@ -1115,8 +564,8 @@ Manual checks (fictitious data only):
 
 ## CSV import of bank statements
 
-The « Importer un CSV » page (`/budget/import`) is the deliberate manual alternative to a
-bank connector, which stays out of scope. The file **never leaves the browser**: it is
+The « Importer un CSV » page (`/budget/import`) is the deliberate manual alternative
+and fallback to the bank connector. The file **never leaves the browser**: it is
 read with `File.text()` and parsed locally by the pure helpers of
 `src/modules/budget/import.ts` (RFC 4180 essentials — quoted fields, escaped quotes,
 CR/LF, BOM, delimiter detection), the owner maps the columns on a preview, and only the
@@ -1360,8 +809,8 @@ history: a run replaces them, so they are not subject to this retention.
 ### Issues: an explicitly bounded run
 
 A run also fetches the open issues and pull requests of the tracked repositories,
-for the providers that expose them (GitHub; see the GitLab adapter for why it is
-deliberately excluded). Issues cost one request per repository, so the run is
+for the providers that expose them (GitHub and GitLab; GitLab merge requests are read
+as delivery history, M14-03). Issues cost one request per repository, so the run is
 bounded on purpose: repositories are ordered by recent activity and only the most
 recently pushed ones are queried, with a fixed page size each. A repository that
 was not read is reported as such after a manual run — never as "nothing is open".
@@ -1424,8 +873,8 @@ Invalidation:
 - *Repository no longer tracked* — its entries are dropped at the next run.
 
 Not conditional: the project listing (paginated and sorted by last update, so a page's
-validator says nothing about the next page, and pruning projects needs every page),
-and GitLab (only its project listing is read).
+validator says nothing about the next page, and pruning projects needs every page).
+GitLab issue and milestone requests use the same cache mechanism with their own URLs.
 
 Cache validators are not secrets — they are opaque tags of public-to-the-token
 responses — but they are still read and written server-side only, scoped through the
@@ -1470,8 +919,8 @@ without it. Three repository states are kept apart and none of them reads as gre
 *not read* (`ciCheckedAt` null: outside the bounded selection). A repository outside
 the selection on a later run keeps its last read, displayed with the last read date.
 
-**GitLab pipelines are not read** in this first pass: the GitLab adapter returns
-`supported: false`, and the card says how many GitLab projects that leaves out.
+**GitLab pipelines** are read by the GitLab adapter (M14-03) and stored in the same
+`CiRunSnapshot`; the same latest-run-per-workflow card applies to them.
 
 Retention (DR-05): CI runs are current state, not history. Each read replaces the
 runs of that repository with the page just fetched, a refused read drops them, and
@@ -1502,7 +951,9 @@ Errors: a refusal or a GraphQL error on one repository (`NOT_FOUND`, `UNAUTHORIZ
 counts as failed, so the run reads as partial. A spent quota (HTTP 403/429 or GraphQL
 `RATE_LIMITED`) stops the run. Storage is idempotent: rows are keyed by
 `(connection, externalId)` and a pull request's children are replaced with it in one
-transaction. GitLab returns `supported: false` until M14-03.
+transaction. GitLab delivery data (merge requests, pipelines, deployments and timelogs)
+is read by the GitLab adapter and described under **GitLab delivery, CI and time**
+(M14-03).
 
 Retention: this is history, unlike CI runs and open issues. `npm run db:cleanup`
 deletes pull requests whose last provider update is older than **395 days** (13
@@ -1784,92 +1235,30 @@ record who retried. Reconnection is a link to the existing setup page, where rep
 a credential is already audited. Redirects carry only a fixed status and an allowlisted
 skip code. Responses are `force-dynamic` and never cached.
 
-## Not implemented in this base
+## Known limitations
 
-- No bank connector, no payment, no accounting or tax advice. The CSV import is
-  manual and deliberate; nothing polls a bank.
-- No writing to GitHub or GitLab.
-- Transactions are editable **in place** on the operations table (Enter saves, Escape
-  cancels; notes stay in the full form) and creatable, duplicatable and deletable;
-  budgets, goals and recurring series can be edited and deleted; accounts can be
-  renamed, retyped, archived and restored; categories can be renamed, merged and
-  deleted, each with its usage counts shown first. Properties and cashflow entries
-  still cannot be edited or deleted from the interface.
-- No document/attachment storage.
-- The `ai-costs` module persists cost entries and allocations. Its only page is the
-  read-only overview `/ai-costs` (M12-01): spend per currency and actuality for the
-  current calendar month (an entry counts in the month its period starts in), cycle
-  progress and per-source freshness. Budget, forecast, requests, token classes and
-  cache rate read "not connected" until M12-03, M12-04 and the M11 adapters land.
-  The `?tab=explorer` view (M12-02) filters the ledger by provider, project, client,
-  developer, repository, agent, environment and period (URL-driven, AND-combined,
-  unknown values ignored), groups by one dimension and pages the source entries (50
-  per page). It filters on the entry's own dimensions, so its unfiltered total over
-  the cycle equals the overview's; allocations are not attributed yet (M9-03), and the
-  ledger has no model or API-key column to filter on.
-  The `?tab=budgets` view (M12-03) stores monthly AI caps (`AiBudget`) for the whole
-  workspace or one provider, project, client, developer or agent, each in one
-  currency (never converted). Two alert kinds reuse the alert engine:
-  `AI_BUDGET_THRESHOLD` (preventive, default 80 %) and `AI_BUDGET_OVERRUN`, which takes
-  over past the cap and resolves the threshold episode. A budget with no entry in its
-  scope this month stays quiet. Budget and alert-rule changes are audited
-  (`ai_budget.create`, `ai_budget.delete`, `alert_rules.save`). There is no per-model
-  budget (no model column) and no spend cut-off.
-  The `?tab=subscriptions` view (M12-05) is the subscription register
-  (`AiSubscription`): provider, plan, seats × seat price, cadence (monthly, quarterly,
-  yearly, the recurring forecasts' calendar rules), included allowance, owner and an
-  optional allocation policy (seat, percentage or revenue — the kinds that need no
-  typed measure). Each due renewal is booked once (`AiSubscriptionRenewal`, unique per
-  date) as a DERIVED entry tagged `subscription`, covering the paid period, then split
-  by the policy. Booking runs when the page renders and after a save; it is
-  idempotent. Cancelling stamps `cancelledOn` (first unbilled day) and keeps every
-  booked renewal. The tab shows the core formula per currency: metered usage (entries
-  without the tag) + subscriptions (tagged entries). Overage is metered spend of the
-  same provider and currency over the current period beyond the allowance; no metered
-  entry reads "no data". Editing a subscription is not supported: cancel and declare a
-  new one.
-  The overview's billing-cycle forecast (M12-04, `forecast.ts`) is always labelled
-  estimated, per currency and never converted: metered spend to date + daily rate ×
-  remaining days + subscription renewals booked this cycle + renewals the register
-  schedules before its end. The daily rate is the metered spend of the last 14 days
-  (today included, by entry period start) divided by 14; fewer than 5 days with metered
-  spend in that window reads "insufficient data" and shows no total. Metered usage
-  follows the calendar month for every provider (the ledger has no per-provider invoice
-  cycle); subscriptions renew on their own day, a renewal on the month's last day
-  counting in that month. The forecast card lists every assumption.
-  There is no cost entry UI, no import, no provider synchronisation, no exchange-rate conversion and no
-  profitability calculation yet. Finalization is per entry, not a separate
-  period-closing record: every entry of a period must be finalized to close it.
-- GitHub Copilot (M11-08, `src/modules/integrations/copilot.ts`) is read with a classic
-  `read:org` token (fine-grained: "View Organization Copilot Metrics"; the seat
-  endpoints also need organization owner rights). It stores, per organization and UTC
-  day, the seat breakdown (`CopilotSeatSnapshot`, reconciled exactly with a count of
-  GitHub's seat list) and the `organization-1-day` usage report (`CopilotUsageDay`,
-  including third-party agents with GitHub's stable `agentId`). Reports are NDJSON
-  files behind signed links, fetched without the token; they exist from 2025-12-12 and
-  land about two UTC days late, and a day without a report stays absent. No member
-  login is stored and no figure is shown per member. Copilot exposes no price, so the
-  adapter implements no `listCosts`: its cost comes from the GitHub invoice. The
-  "GitHub Copilot" card on `/ai-costs` labels every figure as activity, never
-  productivity. No scheduled synchronisation calls `importCopilotUsage` yet, and the
-  token is passed per call until M11-05 stores it.
-- The `micro-business` module ships clients and projects only: no revenue entry,
-  invoice, credit note, payment, rate card or business expense exists yet (M10-02 and
-  later). No client or project is deleted, only archived.
-- Billing provider imports (M16-02) have no page or scheduled synchronisation yet;
-  invoice-to-project matching (M16-03) has its Rapprochement page, but imported snapshots
-  are still not written into `RevenueDocument` automatically. There is no legacy billing
-  CSV import, no reassignment action after a decision, and a metadata change after an
-  automatic match is not re-evaluated. Stripe charges and refunds carry no invoice link
-  in the pinned API version: `invoiceExternalId` stays `null`, never guessed from
-  metadata.
-- The 30/60/90-day cash forecast (M16-04) reads no bank balance (no bank connection by
-  scope) and its assumptions are kept in the URL, not persisted. Stripe payments cannot
-  contribute to the observed payment delay (no invoice link and no paid date is stored).
-  Manual and imported invoices are not deduplicated, nor are accepted quotes and
-  invoices; the page warns when those sources coexist. Cash planning alerts (M16-05) are
-  evaluated on the same on-demand refresh as the other alert rules, not in the
-  background; runway is based on the forecast's inflows/outflows rather than a bank
-  balance, and concentration ignores invoices without an identified client.
-- The integrations page triggers a synchronisation on demand; no scheduler entry
-  point (cron unit, platform job) ships with the repository yet.
+The product is a steering companion, not accounting software: no statutory accounting,
+no tax advice, no payment initiation, no write to GitHub/GitLab, no document storage.
+The complete, maintained list of known gaps (per module and per open issue) is
+[Limitations and non-accounting scope](../reference/limitations.md); the reference
+pages under [`docs/reference/`](../reference/README.md) cover permissions, retention and
+privacy, reconciliation, formulas and allocation policies. In particular:
+
+- No scheduler ships in the web process: synchronisations, bank sync, backups and
+  `db:cleanup` are manual or triggered by an external scheduler.
+- Provider imports for AI costs and Stripe exist as modules with tests, but no page or
+  scheduled job triggers them yet; the shipped import page for AI costs is the manual
+  CSV import. Repository-to-project matching and the invoice-to-project matching page
+  are available for stored data.
+- Profitability rule v1 exists as a service only (no page, M15-03); no forecast at
+  completion (M15-02), portfolio view (M15-07) or auto-booking of AI/labour costs into
+  the ledger.
+- Fine-grained permissions (M18-01), configurable retention (M18-06), full
+  export/deletion workflows (M18-05), telemetry privacy controls (M18-03) and a unified
+  reconciliation center (M18-04) are open.
+- Property cashflow entries can be created from the interface but not yet edited or
+  deleted; properties, loans and events can be deleted.
+- Bank sync needs an external scheduler and has only been validated against the finAPI
+  sandbox; transfers between two linked accounts import as two rows.
+- Quote payment accounts store the seller's own IBAN/BIC to print quotes; the bank
+  module never stores a full IBAN.

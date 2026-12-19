@@ -148,7 +148,7 @@ For each change:
 3. Test business rules: negative amounts, reimbursements, transfers, months without data, cut-off dates, non-rented properties and import duplicates.
 4. Test unauthorised access and provider connection/synchronisation failures.
 5. Run the lint, test, type-check and build commands actually defined in the repository. If they do not exist, report it rather than claiming to have run them.
-6. Update the documentation and `.env.example` when a variable or a deployment step changes.
+6. Update the documentation and `.env.example` when a variable or a deployment step changes. When a formula, permission, retention rule, reconciliation rule or privacy behaviour changes, update the matching page in `docs/reference/` in the same change.
 
 For any financial feature, include at least one test verifying a calculation or a business rule. For any external integration, provide at least one nominal case and one error case.
 

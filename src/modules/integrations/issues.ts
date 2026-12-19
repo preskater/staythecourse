@@ -5,7 +5,7 @@ import type { IssueKind } from "./domain";
  *
  * The purpose is not to display more numbers but to answer "what should I look at
  * today?". Every indicator below is therefore defined here, and nowhere else:
- * an undocumented indicator is not verifiable (see `docs/architecture/overview.md`).
+ * an undocumented indicator is not verifiable (see `docs/reference/formulas.md`).
  *
  * - `recent`       — opened within `recentDays` (14 by default). New work arriving.
  * - `unanswered`   — open for at least `unansweredDays` (3) with **zero** comments.

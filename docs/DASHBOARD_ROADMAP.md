@@ -306,7 +306,7 @@ Calculate and display, where data is available:
 - occupancy;
 - cash flow after financing.
 
-Definitions must be documented in `docs/architecture/overview.md`.
+Definitions must be documented in `docs/reference/formulas.md`.
 
 ### Acceptance criteria
 

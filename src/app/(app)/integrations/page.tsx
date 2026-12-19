@@ -446,7 +446,7 @@ export default async function IntegrationsPage({
             title="Historique des synchronisations"
             collapsible
             defaultOpen={false}
-            description="Les 50 derniers passages, du plus récent au plus ancien. La politique de conservation est documentée dans docs/architecture/overview.md."
+            description="Les 50 derniers passages, du plus récent au plus ancien. La politique de conservation est documentée dans docs/reference/retention-and-privacy.md."
           >
             <TableShell caption="Historique des synchronisations">
               <thead>

@@ -71,7 +71,7 @@ export type PropertyCashflowDetail = CashflowEntry & {
 
 /**
  * Margin applied above the break-even sale price when a property records none.
- * Documented in `docs/architecture/overview.md`; stored per property so the owner
+ * Documented in `docs/reference/formulas.md`; stored per property so the owner
  * can change it without touching the code.
  */
 export const DEFAULT_TARGET_GAIN_RATE = new Decimal(10);

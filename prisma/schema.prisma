@@ -2035,7 +2035,7 @@ model CiMinuteRate {
 ///   refusals operate on. Both mean "not read": their data is unknown, never zero.
 ///
 /// Only a safe summary is stored, never a token, a response body or a provider URL
-/// carrying credentials. Retention is documented in `docs/architecture/overview.md`
+/// carrying credentials. Retention is documented in `docs/reference/retention-and-privacy.md`
 /// and applied by `npm run db:cleanup`.
 /// A pull request touched within the delivery window (M14-02), kept as history.
 ///
@@ -2600,7 +2600,7 @@ model AllocationPolicyVersion {
 /// the entry survives the actor's deletion instead of disappearing with them.
 ///
 /// The action codes live in code (`AUDIT_ACTIONS`), like module keys: adding one needs
-/// no migration. Retention is documented in `docs/architecture/overview.md`.
+/// no migration. Retention is documented in `docs/reference/retention-and-privacy.md`.
 model AuditEvent {
   id          String   @id @default(cuid())
   workspaceId String

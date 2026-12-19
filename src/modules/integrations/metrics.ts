@@ -8,7 +8,7 @@ import { isMilestoneOpen, type MilestoneLike } from "./milestones";
  *
  * Bounded, documented figures computed **only from stored snapshots** and a reference
  * instant: given the same rows and the same `now`, the result is identical. Every
- * definition is written in `docs/architecture/overview.md` before being displayed.
+ * definition is written in `docs/reference/formulas.md` before being displayed.
  *
  * The snapshots only keep *open* issues and pull requests (a closed row disappears at
  * the next synchronisation). Two metrics need closed history and are therefore

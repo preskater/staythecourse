@@ -19,7 +19,7 @@ import {
  * Nothing is stored — the figure is recomputed from the recurring series (Prévisions
  * tab) at every visit, so it follows reality as soon as a series changes. The rules,
  * constants and edge cases live in `src/modules/budget/savings.ts` and are documented
- * in `docs/architecture/overview.md`.
+ * in `docs/reference/formulas.md`.
  */
 export async function SavingsThresholdCard({ viewer }: { viewer: Viewer }) {
   const [entries, accounts, balanceTotals] = await Promise.all([
