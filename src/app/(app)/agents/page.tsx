@@ -12,6 +12,9 @@ import {
 import { ModuleDisabled } from "@/components/module-disabled";
 import { requireUser } from "@/lib/auth/guard";
 import { hasModule } from "@/modules/catalog/catalog";
+import { hasPermission } from "@/modules/identity/permissions";
+import { viewerOf } from "@/modules/identity/scope";
+import { RoutingSection } from "./routing-section";
 import {
   buildAgentPerformance,
   MAX_METRIC_RUNS,
@@ -120,6 +123,11 @@ export default async function AgentsPage() {
         Les liens vers une pull request indiquent une association, jamais une causalité : une pull
         request peut être liée à plusieurs runs et à plusieurs agents.
       </Notice>
+
+      <RoutingSection
+        viewer={viewerOf(user)}
+        canWrite={hasPermission(user.workspace.role, "write")}
+      />
 
       {report.truncated ? (
         <Notice tone="warning">

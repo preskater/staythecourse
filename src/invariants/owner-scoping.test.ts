@@ -131,6 +131,28 @@ const AI_SPEND_RECOMMENDATION_FIXTURE = {
   evidence: {},
 };
 
+const MODEL_ROUTING_RECOMMENDATION_FIXTURE = {
+  kind: "MODEL_ROUTING",
+  subjectKey: "IMPLEMENTATION|EUR|anthropic/expensive|openai/cheap",
+  periodKey: "2026-01",
+  formulaVersion: 1,
+  confidence: "LOW",
+  taskType: "IMPLEMENTATION",
+  currency: "EUR",
+  from: { provider: "anthropic", model: "expensive" },
+  to: { provider: "openai", model: "cheap" },
+  proposedAction: {
+    type: "MODEL_ROUTING",
+    taskType: "IMPLEMENTATION",
+    from: { provider: "anthropic", model: "expensive" },
+    to: { provider: "openai", model: "cheap" },
+    currency: "EUR",
+    fromCostPerSuccess: "10.00",
+    toCostPerSuccess: "5.00",
+  },
+  evidence: {},
+};
+
 const NOT_OWNER_SCOPED: Record<string, string> = {
   // Identity: these find *who* the owner is, before any owner exists in the request.
   "identity.findOwnerByEmail": "sign-in lookup by email",
@@ -363,6 +385,18 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
       OWNER,
       { dimension: "workspace", dimensionValue: "", currency: "EUR" },
       { from: date, to: date },
+    ],
+    applyModelRoutingRecommendationDecision: [
+      VIEWER,
+      { recommendation: MODEL_ROUTING_RECOMMENDATION_FIXTURE },
+    ],
+    dismissModelRoutingRecommendationDecision: [
+      VIEWER,
+      { recommendation: MODEL_ROUTING_RECOMMENDATION_FIXTURE },
+    ],
+    snoozeModelRoutingRecommendationDecision: [
+      VIEWER,
+      { recommendation: MODEL_ROUTING_RECOMMENDATION_FIXTURE, snoozedUntil: date },
     ],
     readForecastInputs: [OWNER, { start: date, end: date, today: date }],
     readCostExplorer: [

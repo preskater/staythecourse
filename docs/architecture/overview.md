@@ -928,7 +928,7 @@ stay plain server-rendered SVG with no dependency.
 An indicator is only displayed once its definition is written down, which is
 what this section is for.
 
-### Recommendation framework (M17-01 / M17-02)
+### Recommendation framework (M17-01 / M17-02 / M17-03)
 
 A recommendation is an **explainable proposal**, never a silent financial mutation.
 Generators are deterministic and pure, compute on read, and document their evidence
@@ -996,6 +996,23 @@ rule (`workspace` all; `developer` ownerId match; provider/project/client/agent
 unattributed → 0). Proposal = `scheduled recurring + upper-median baseline` (seasonal
 target-month upper median when supported), rounded half-up; skipped when not positive or
 equal to the current cap. Nothing is converted across currencies.
+
+**Model routing — `MODEL_ROUTING`, formula version 1.** Runs are attributed to the
+primary `(provider, model)` declared by their agent version's `modelPolicy`; a run
+actually served by a fallback is attributed to primary because runs do not record the
+serving model. Equivalent task classes are pooled per `taskType` and primary model across
+agents and versions (`UNKNOWN` task classes excluded; costs never converted). Acceptance
+is `ACCEPTED` over known outcomes (`PARTIAL` is not accepted); cost per success per
+currency is the median of each successful run's summed linked cost entries. Both models
+need at least 5 known outcomes and 5 successful runs with known cost in the same
+currency; the proposed cheaper model must keep acceptance within 5 percentage points of
+the current one and lower the median cost per success by at least 10 % (exact boundary
+comparisons, positive baseline). For each eligible model the cheapest qualifying target
+is proposed. Accepting records the decision only — no agent configuration changes.
+Accepted recommendations observe runs of the proposed model ingested at or after
+acceptance; once both samples reach 5 it records `CONFIRMED` or `NOT_CONFIRMED` against
+the stored baseline, labelled as an observation, not causality. The bounded run read
+still selects no `initiator` or content.
 
 **Outcome** is recorded once per accepted recommendation by the kind's evaluator, when
 the target month is closed (the month key is before the current one). For budget

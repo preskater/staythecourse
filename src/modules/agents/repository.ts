@@ -1,6 +1,11 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { isUniqueConstraintError } from "@/lib/actions";
 import { getPrisma } from "@/lib/db";
+import type { Viewer } from "@/modules/identity/scope";
+import {
+  RecommendationAlreadyDecidedError,
+  writeOpenRecommendationDecision,
+} from "@/modules/recommendations/repository";
 import {
   agentConfigFingerprint,
   InvalidAgentConfigError,
@@ -11,7 +16,16 @@ import {
   type AgentConfigInput,
   type AgentStatus,
   type ModelPolicy,
+  type ModelRef,
 } from "./config";
+import { MAX_METRIC_RUNS } from "./metrics";
+import type { AgentRunResult } from "./run";
+import {
+  MODEL_ROUTING_KIND,
+  type ModelRoutingRecommendation,
+  type RoutingRunInput,
+} from "./routing";
+import type { AgentRunOutcome, AgentTaskType } from "./taxonomy";
 
 /**
  * Agent persistence (M13-01), workspace-scoped (M7-04).
@@ -279,4 +293,203 @@ export async function updateAgentDetails(
 
     throw error;
   }
+}
+
+/* Model-routing recommendations (M17-03). */
+
+/** Reads a version's declared primary model; a malformed stored policy yields null. */
+function primaryModelOf(modelPolicy: unknown): ModelRef | null {
+  try {
+    const config = validateAgentConfig({
+      modelPolicy: modelPolicy as AgentConfigInput["modelPolicy"],
+      tools: [],
+      ownerId: "routing",
+      repositoryScopes: [],
+    });
+    return config.modelPolicy.primary;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The bounded run history the routing detector reads: newest ingestion first, with the
+ * version's declared primary model, result, outcome, ingestion instant and linked costs.
+ * `initiator` and every content field are deliberately not selected.
+ */
+export async function listRoutingRuns(
+  workspaceId: string,
+): Promise<{ runs: RoutingRunInput[]; truncated: boolean }> {
+  const rows = await getPrisma().agentRun.findMany({
+    where: { workspaceId },
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    take: MAX_METRIC_RUNS + 1,
+    select: {
+      id: true,
+      taskType: true,
+      result: true,
+      outcome: true,
+      createdAt: true,
+      agentVersion: {
+        select: {
+          version: true,
+          modelPolicy: true,
+          agent: { select: { id: true, name: true } },
+        },
+      },
+      costs: { select: { costEntry: { select: { amount: true, currency: true } } } },
+    },
+  });
+  const truncated = rows.length > MAX_METRIC_RUNS;
+  const kept = truncated ? rows.slice(0, MAX_METRIC_RUNS) : rows;
+
+  const runs: RoutingRunInput[] = [];
+  for (const row of kept) {
+    const primary = primaryModelOf(row.agentVersion.modelPolicy);
+    if (!primary) {
+      continue;
+    }
+    runs.push({
+      runId: row.id,
+      taskType: row.taskType as AgentTaskType,
+      result: row.result as AgentRunResult | null,
+      outcome: row.outcome as AgentRunOutcome,
+      createdAt: row.createdAt,
+      provider: primary.provider,
+      model: primary.model,
+      agentId: row.agentVersion.agent.id,
+      agentName: row.agentVersion.agent.name,
+      version: row.agentVersion.version,
+      costs: row.costs.map(({ costEntry }) => ({
+        amount: costEntry.amount,
+        currency: costEntry.currency,
+      })),
+    });
+  }
+
+  return { runs, truncated };
+}
+
+export type RoutingDecisionResult =
+  | { status: "ok"; recommendationId: string }
+  | { status: "already" };
+
+/**
+ * Accepts a model-routing recommendation: records the decision only. No agent
+ * configuration is changed — the non-goal forbids automatic routing changes.
+ */
+export async function applyModelRoutingRecommendationDecision(
+  viewer: Viewer,
+  input: { recommendation: ModelRoutingRecommendation },
+): Promise<RoutingDecisionResult> {
+  let recommendationId = "";
+  try {
+    await getPrisma().$transaction(async (tx) => {
+      recommendationId = await writeOpenRecommendationDecision(
+        tx,
+        viewer,
+        input.recommendation,
+        { status: "ACCEPTED", snoozedUntil: null },
+      );
+    });
+    return { status: "ok", recommendationId };
+  } catch (error) {
+    if (
+      error instanceof RecommendationAlreadyDecidedError ||
+      isUniqueConstraintError(error)
+    ) {
+      return { status: "already" };
+    }
+    throw error;
+  }
+}
+
+/** Dismisses a model-routing recommendation; records the decision only. */
+export async function dismissModelRoutingRecommendationDecision(
+  viewer: Viewer,
+  input: { recommendation: ModelRoutingRecommendation },
+): Promise<RoutingDecisionResult> {
+  let recommendationId = "";
+  try {
+    await getPrisma().$transaction(async (tx) => {
+      recommendationId = await writeOpenRecommendationDecision(
+        tx,
+        viewer,
+        input.recommendation,
+        { status: "DISMISSED", snoozedUntil: null },
+      );
+    });
+    return { status: "ok", recommendationId };
+  } catch (error) {
+    if (
+      error instanceof RecommendationAlreadyDecidedError ||
+      isUniqueConstraintError(error)
+    ) {
+      return { status: "already" };
+    }
+    throw error;
+  }
+}
+
+/** Defers a model-routing recommendation until `snoozedUntil`. */
+export async function snoozeModelRoutingRecommendationDecision(
+  viewer: Viewer,
+  input: { recommendation: ModelRoutingRecommendation; snoozedUntil: Date },
+): Promise<RoutingDecisionResult> {
+  let recommendationId = "";
+  try {
+    await getPrisma().$transaction(async (tx) => {
+      recommendationId = await writeOpenRecommendationDecision(
+        tx,
+        viewer,
+        input.recommendation,
+        { status: "SNOOZED", snoozedUntil: input.snoozedUntil },
+      );
+    });
+    return { status: "ok", recommendationId };
+  } catch (error) {
+    if (
+      error instanceof RecommendationAlreadyDecidedError ||
+      isUniqueConstraintError(error)
+    ) {
+      return { status: "already" };
+    }
+    throw error;
+  }
+}
+
+export type RoutingUndoResult =
+  | { status: "ok" }
+  | { status: "not_found" }
+  | { status: "not_accepted" };
+
+/**
+ * Undoes a routing acceptance: nothing was mutated, so the proposal simply re-opens
+ * (`UNDONE`). Only the latest accepted decision can be undone.
+ */
+export async function undoModelRoutingRecommendationDecision(
+  viewer: Viewer,
+  recommendationId: string,
+): Promise<RoutingUndoResult> {
+  return getPrisma().$transaction(async (tx) => {
+    const row = await tx.recommendation.findFirst({
+      where: {
+        id: recommendationId,
+        workspaceId: viewer.workspaceId,
+        kind: MODEL_ROUTING_KIND,
+      },
+      select: { id: true, status: true },
+    });
+    if (!row) {
+      return { status: "not_found" };
+    }
+    if (row.status !== "ACCEPTED") {
+      return { status: "not_accepted" };
+    }
+    const { count } = await tx.recommendation.updateMany({
+      where: { id: row.id, workspaceId: viewer.workspaceId, status: "ACCEPTED" },
+      data: { status: "UNDONE", undoneAt: new Date(), userId: viewer.userId },
+    });
+    return count === 1 ? { status: "ok" } : { status: "not_accepted" };
+  });
 }
