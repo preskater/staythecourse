@@ -6,12 +6,16 @@ import type { QuoteRecord } from "./quotes";
 import type { RevenueDocumentRecord } from "./revenue";
 
 const findImportedInvoices = vi.fn();
+const findCustomers = vi.fn();
 const listRevenueDocuments = vi.fn();
 const listQuotes = vi.fn();
 const listBusinessExpenses = vi.fn();
 
 vi.mock("@/lib/db", () => ({
-  getPrisma: () => ({ billingInvoice: { findMany: (...args: unknown[]) => findImportedInvoices(...args) } }),
+  getPrisma: () => ({
+    billingInvoice: { findMany: (...args: unknown[]) => findImportedInvoices(...args) },
+    billingCustomer: { findMany: (...args: unknown[]) => findCustomers(...args) },
+  }),
 }));
 vi.mock("./repository", () => ({
   listRevenueDocuments: (...args: unknown[]) => listRevenueDocuments(...args),
@@ -91,6 +95,7 @@ const expense: BusinessExpenseRecord = {
 beforeEach(() => {
   vi.clearAllMocks();
   findImportedInvoices.mockResolvedValue([]);
+  findCustomers.mockResolvedValue([]);
   listRevenueDocuments.mockResolvedValue([]);
   listQuotes.mockResolvedValue([]);
   listBusinessExpenses.mockResolvedValue([]);
@@ -124,22 +129,31 @@ describe("loadCashForecastData", () => {
     findImportedInvoices.mockResolvedValue([
       {
         id: "imp-1",
+        connectionId: "conn-1",
         externalId: "in_1",
         number: "F-2026-01",
         currency: "eur",
         amountDue: dec("50.00"),
         // 23:30 UTC on the 15th is the 16th in Paris (CEST).
         dueAt: new Date("2026-10-15T23:30:00Z"),
+        customerExternalId: "cus_1",
+        project: null,
       },
       {
         id: "imp-2",
+        connectionId: "conn-1",
         externalId: "in_2",
         number: null,
         currency: "USD",
         amountDue: dec("25.00"),
         dueAt: null,
+        customerExternalId: null,
+        project: null,
       },
-      { id: "imp-3", externalId: "in_3", number: "F-3", currency: "EUR", amountDue: dec("0"), dueAt: null },
+      { id: "imp-3", connectionId: "conn-1", externalId: "in_3", number: "F-3", currency: "EUR", amountDue: dec("0"), dueAt: null, customerExternalId: null, project: null },
+    ]);
+    findCustomers.mockResolvedValue([
+      { connectionId: "conn-1", externalId: "cus_1", name: "Studio Stripe" },
     ]);
     listQuotes.mockResolvedValue([
       quoteRecord(),
@@ -165,6 +179,8 @@ describe("loadCashForecastData", () => {
         amount: dec("50"),
         currency: "EUR",
         dueDay: d("2026-10-16"),
+        clientKey: "customer:conn-1:cus_1",
+        clientName: "Studio Stripe",
       },
       {
         id: "partial",
@@ -173,6 +189,8 @@ describe("loadCashForecastData", () => {
         amount: dec("60"),
         currency: "EUR",
         dueDay: d("2026-10-10"),
+        clientKey: "client:c-1",
+        clientName: "Studio Lumen",
       },
       {
         id: "imp-2",
@@ -181,6 +199,8 @@ describe("loadCashForecastData", () => {
         amount: dec("25"),
         currency: "USD",
         dueDay: null,
+        clientKey: null,
+        clientName: null,
       },
     ]);
     expect(data.historyDelays).toEqual([0, 9]);
@@ -200,16 +220,24 @@ describe("loadCashForecastData", () => {
     findImportedInvoices.mockResolvedValue([
       {
         id: "imp-1",
+        connectionId: "conn-1",
         externalId: "in_1",
         number: null,
         currency: "EUR",
         amountDue: dec("10"),
         dueAt: new Date("2026-10-15T23:30:00Z"),
+        customerExternalId: null,
+        project: { clientId: "c-9", client: { name: "Projet Client" } },
       },
     ]);
 
     const paris = await loadCashForecastData("ws-1", { asOf: AS_OF, timeZone: "Europe/Paris" });
     expect(toDateOnlyString(paris.receivables[0].dueDay!)).toBe("2026-10-16");
+    expect(paris.receivables[0]).toMatchObject({
+      clientKey: "client:c-9",
+      clientName: "Projet Client",
+    });
+    expect(findCustomers).not.toHaveBeenCalled();
 
     const utc = await loadCashForecastData("ws-1", { asOf: AS_OF, timeZone: "UTC" });
     expect(toDateOnlyString(utc.receivables[0].dueDay!)).toBe("2026-10-15");

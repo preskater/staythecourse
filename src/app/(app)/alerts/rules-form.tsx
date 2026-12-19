@@ -345,6 +345,184 @@ export function RulesForm({ defaults }: { defaults: AlertRulesFormValues }) {
         </div>
       </fieldset>
 
+      <fieldset className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+        <legend className="px-1 text-sm font-medium">{ALERT_KIND_LABELS.OVERDUE_INVOICE}</legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+          {ALERT_RULE_DESCRIPTIONS.OVERDUE_INVOICE}
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              {...form.register("overdueInvoice.enabled")}
+            />
+            Surveillance active
+          </label>
+
+          <Field
+            label="Grâce (jours)"
+            htmlFor="alert-overdue-invoice-days"
+            error={errors.overdueInvoice?.thresholdDays?.message}
+            hint="Vide : 0 (dès le lendemain de l'échéance)."
+          >
+            <input
+              id="alert-overdue-invoice-days"
+              className={inputClass}
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="0"
+              {...form.register("overdueInvoice.thresholdDays")}
+            />
+          </Field>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+        <legend className="px-1 text-sm font-medium">
+          {ALERT_KIND_LABELS.PAYMENT_DELAY_PATTERN}
+        </legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+          {ALERT_RULE_DESCRIPTIONS.PAYMENT_DELAY_PATTERN}
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              {...form.register("paymentDelayPattern.enabled")}
+            />
+            Surveillance active
+          </label>
+
+          <Field
+            label="Retard moyen (jours)"
+            htmlFor="alert-payment-delay-days"
+            error={errors.paymentDelayPattern?.thresholdDays?.message}
+            hint="Vide : 15 jours. Minimum : 1."
+          >
+            <input
+              id="alert-payment-delay-days"
+              className={inputClass}
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="15"
+              {...form.register("paymentDelayPattern.thresholdDays")}
+            />
+          </Field>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+        <legend className="px-1 text-sm font-medium">
+          {ALERT_KIND_LABELS.CLIENT_CONCENTRATION}
+        </legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+          {ALERT_RULE_DESCRIPTIONS.CLIENT_CONCENTRATION}
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              {...form.register("clientConcentration.enabled")}
+            />
+            Surveillance active
+          </label>
+
+          <Field
+            label="Part maximale d'un client (%)"
+            htmlFor="alert-concentration-percent"
+            error={errors.clientConcentration?.thresholdPercent?.message}
+            hint="Vide : 50 %. Entre 1 et 100."
+          >
+            <input
+              id="alert-concentration-percent"
+              className={inputClass}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="50"
+              {...form.register("clientConcentration.thresholdPercent")}
+            />
+          </Field>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+        <legend className="px-1 text-sm font-medium">
+          {ALERT_KIND_LABELS.RUNWAY_DETERIORATION}
+        </legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+          {ALERT_RULE_DESCRIPTIONS.RUNWAY_DETERIORATION}
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              {...form.register("runwayDeterioration.enabled")}
+            />
+            Surveillance active
+          </label>
+
+          <Field
+            label="Couverture minimale (jours)"
+            htmlFor="alert-runway-days"
+            error={errors.runwayDeterioration?.thresholdDays?.message}
+            hint="Vide : 30 jours. Minimum : 1."
+          >
+            <input
+              id="alert-runway-days"
+              className={inputClass}
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="30"
+              {...form.register("runwayDeterioration.thresholdDays")}
+            />
+          </Field>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+        <legend className="px-1 text-sm font-medium">
+          {ALERT_KIND_LABELS.UPCOMING_OBLIGATION}
+        </legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+          {ALERT_RULE_DESCRIPTIONS.UPCOMING_OBLIGATION}
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              {...form.register("upcomingObligation.enabled")}
+            />
+            Surveillance active
+          </label>
+
+          <Field
+            label="Préavis (jours)"
+            htmlFor="alert-upcoming-obligation-days"
+            error={errors.upcomingObligation?.thresholdDays?.message}
+            hint="Vide : 14 jours. 0 = aujourd'hui uniquement."
+          >
+            <input
+              id="alert-upcoming-obligation-days"
+              className={inputClass}
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="14"
+              {...form.register("upcomingObligation.thresholdDays")}
+            />
+          </Field>
+        </div>
+      </fieldset>
+
       <div className="flex flex-wrap items-center gap-2">
         <SubmitButton label="Enregistrer les règles" pending={isSubmitting} />
       </div>

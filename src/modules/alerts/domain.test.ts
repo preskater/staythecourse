@@ -4,12 +4,17 @@ import {
   ALERT_KINDS,
   alertRulesInputSchema,
   budgetOverrunFingerprint,
+  clientConcentrationFingerprint,
   describeAlert,
   lowBalanceFingerprint,
   overdueEventFingerprint,
+  overdueInvoiceFingerprint,
+  paymentDelayPatternFingerprint,
   resolveAlertRules,
+  runwayDeteriorationFingerprint,
   staleIntegrationFingerprint,
   toAlertRulesFormValues,
+  upcomingObligationFingerprint,
   unusualExpenseFingerprint,
 } from "./domain";
 
@@ -22,6 +27,16 @@ describe("fingerprints", () => {
     expect(unusualExpenseFingerprint("tx-1")).toBe("unusual-expense:tx-1");
     expect(staleIntegrationFingerprint("connection-1")).toBe("stale-integration:connection-1");
     expect(overdueEventFingerprint("cashflow-1")).toBe("overdue-event:cashflow-1");
+    expect(overdueInvoiceFingerprint("MANUAL", "inv-1")).toBe("overdue-invoice:manual:inv-1");
+    expect(overdueInvoiceFingerprint("IMPORTED", "inv-2")).toBe("overdue-invoice:imported:inv-2");
+    expect(paymentDelayPatternFingerprint()).toBe("payment-delay-pattern");
+    expect(clientConcentrationFingerprint("EUR", "client:a")).toBe(
+      "client-concentration:EUR:client:a",
+    );
+    expect(runwayDeteriorationFingerprint("USD")).toBe("runway-deterioration:USD");
+    expect(upcomingObligationFingerprint("expense-1", "2026-10-15")).toBe(
+      "upcoming-obligation:expense-1:2026-10-15",
+    );
   });
 
   it("gives the same overrun a new identity every month", () => {
@@ -161,6 +176,97 @@ describe("describeAlert", () => {
   });
 });
 
+describe("describeAlert — cash planning kinds", () => {
+  it("describes an overdue invoice with grace and amount", () => {
+    const described = describeAlert({
+      kind: "OVERDUE_INVOICE",
+      inputs: {
+        invoiceId: "inv-1",
+        source: "MANUAL",
+        reference: "Facture Refonte du 2026-08-15",
+        clientName: "Studio Lumen",
+        currency: "EUR",
+        outstanding: "120.50",
+        dueDate: "2026-09-20",
+        daysLate: "11",
+        thresholdDays: "2",
+      },
+    });
+    expect(described.title).toBe("Facture en retard");
+    expect(described.reason).toContain("Facture Refonte du 2026-08-15 (Studio Lumen)");
+    expect(described.reason).toContain("11 jours");
+    expect(described.reason).toContain("grâce de 2 jours");
+    expect(described.reason).toContain("120,50");
+    expect(described.tone).toBe("negative");
+  });
+
+  it("describes a payment delay pattern and a client concentration", () => {
+    const delay = describeAlert({
+      kind: "PAYMENT_DELAY_PATTERN",
+      inputs: { sampleCount: "4", meanDelayDays: "18", thresholdDays: "15" },
+    });
+    expect(delay.reason).toContain("4 facture(s)");
+    expect(delay.reason).toContain("18 jours");
+    expect(delay.reason).toContain("15 jours");
+
+    const concentration = describeAlert({
+      kind: "CLIENT_CONCENTRATION",
+      inputs: {
+        currency: "EUR",
+        clientName: "Alpha",
+        sharePercent: "62.50",
+        largestAmount: "500.00",
+        totalOutstanding: "800.00",
+        clientCount: "3",
+        thresholdPercent: "50",
+      },
+    });
+    expect(concentration.reason).toContain("« Alpha »");
+    expect(concentration.reason).toContain("62,5 %");
+    expect(concentration.reason).toContain("800,00");
+    expect(concentration.reason).toContain("3 clients");
+    expect(concentration.tone).toBe("warning");
+  });
+
+  it("describes runway deterioration and formats imported currencies safely", () => {
+    const runway = describeAlert({
+      kind: "RUNWAY_DETERIORATION",
+      inputs: {
+        currency: "JPY",
+        horizonDays: "90",
+        inflows: "3000",
+        outflows: "9000",
+        runwayDays: "30.0",
+        thresholdDays: "45",
+      },
+    });
+    expect(runway.reason).toContain("90 jours");
+    expect(runway.reason).toContain("30 jours couverts");
+    expect(runway.reason).toContain("45 jours");
+    expect(runway.reason).toMatch(/3\s000/);
+  });
+
+  it("describes an upcoming obligation with its kind, date and due-today wording", () => {
+    const described = describeAlert({
+      kind: "UPCOMING_OBLIGATION",
+      inputs: {
+        expenseId: "exp-1",
+        label: "TVA",
+        kind: "OBLIGATION",
+        currency: "EUR",
+        amount: "1200.00",
+        dueDate: "2026-10-15",
+        daysUntil: "0",
+        thresholdDays: "14",
+      },
+    });
+    expect(described.title).toBe("Obligation à venir");
+    expect(described.reason).toContain("Obligation « TVA »");
+    expect(described.reason).toContain("aujourd'hui");
+    expect(described.reason).toMatch(/1\s200,00/);
+  });
+});
+
 describe("resolveAlertRules", () => {
   it("returns the defaults, in canonical order, before any configuration is saved", () => {
     const rules = resolveAlertRules([]);
@@ -180,6 +286,11 @@ describe("resolveAlertRules", () => {
 
     expect(rules[4].thresholdDays).toBe(1);
     expect(rules[5].thresholdDays).toBe(0);
+    expect(rules.find((rule) => rule.kind === "OVERDUE_INVOICE")?.thresholdDays).toBe(0);
+    expect(rules.find((rule) => rule.kind === "PAYMENT_DELAY_PATTERN")?.thresholdDays).toBe(15);
+    expect(rules.find((rule) => rule.kind === "CLIENT_CONCENTRATION")?.thresholdPercent?.toString()).toBe("50");
+    expect(rules.find((rule) => rule.kind === "RUNWAY_DETERIORATION")?.thresholdDays).toBe(30);
+    expect(rules.find((rule) => rule.kind === "UPCOMING_OBLIGATION")?.thresholdDays).toBe(14);
   });
 
   it("lets a stored row override the defaults, field by field", () => {
@@ -222,6 +333,11 @@ const VALID_FORM = {
   overdueEvent: { enabled: true, thresholdDays: "0" },
   aiBudgetOverrun: { enabled: true, thresholdPercent: "5" },
   aiBudgetThreshold: { enabled: true, thresholdPercent: "75" },
+  overdueInvoice: { enabled: true, thresholdDays: "2" },
+  paymentDelayPattern: { enabled: true, thresholdDays: "15" },
+  clientConcentration: { enabled: true, thresholdPercent: "50" },
+  runwayDeterioration: { enabled: true, thresholdDays: "30" },
+  upcomingObligation: { enabled: true, thresholdDays: "14" },
 };
 
 describe("alertRulesInputSchema", () => {
@@ -247,6 +363,11 @@ describe("alertRulesInputSchema", () => {
       overdueEvent: { enabled: false, thresholdDays: "" },
       aiBudgetOverrun: { enabled: false, thresholdPercent: "" },
       aiBudgetThreshold: { enabled: true, thresholdPercent: "" },
+      overdueInvoice: { enabled: true, thresholdDays: "" },
+      paymentDelayPattern: { enabled: false, thresholdDays: "" },
+      clientConcentration: { enabled: false, thresholdPercent: "" },
+      runwayDeterioration: { enabled: false, thresholdDays: "" },
+      upcomingObligation: { enabled: true, thresholdDays: "" },
     });
 
     expect(parsed.success).toBe(true);
@@ -336,6 +457,16 @@ describe("alertRulesInputSchema", () => {
 
     expect(parsed.success).toBe(false);
   });
+
+  it("validates the cash alert thresholds", () => {
+    expect(alertRulesInputSchema.safeParse({ ...VALID_FORM, overdueInvoice: { enabled: true, thresholdDays: "0" } }).success).toBe(true);
+    expect(alertRulesInputSchema.safeParse({ ...VALID_FORM, paymentDelayPattern: { enabled: true, thresholdDays: "0" } }).success).toBe(false);
+    expect(alertRulesInputSchema.safeParse({ ...VALID_FORM, runwayDeterioration: { enabled: true, thresholdDays: "0" } }).success).toBe(false);
+    expect(alertRulesInputSchema.safeParse({ ...VALID_FORM, clientConcentration: { enabled: true, thresholdPercent: "0" } }).success).toBe(false);
+    expect(alertRulesInputSchema.safeParse({ ...VALID_FORM, clientConcentration: { enabled: true, thresholdPercent: "101" } }).success).toBe(false);
+    expect(alertRulesInputSchema.safeParse({ ...VALID_FORM, clientConcentration: { enabled: true, thresholdPercent: "100" } }).success).toBe(true);
+    expect(alertRulesInputSchema.safeParse({ ...VALID_FORM, upcomingObligation: { enabled: true, thresholdDays: "0" } }).success).toBe(true);
+  });
 });
 
 describe("toAlertRulesFormValues", () => {
@@ -347,6 +478,11 @@ describe("toAlertRulesFormValues", () => {
     expect(values.unusualExpense.thresholdCurrency).toBe("EUR");
     expect(values.staleIntegration.thresholdDays).toBe("1");
     expect(values.overdueEvent.thresholdDays).toBe("0");
+    expect(values.overdueInvoice).toEqual({ enabled: true, thresholdDays: "0" });
+    expect(values.paymentDelayPattern).toEqual({ enabled: true, thresholdDays: "15" });
+    expect(values.clientConcentration).toEqual({ enabled: true, thresholdPercent: "50" });
+    expect(values.runwayDeterioration).toEqual({ enabled: true, thresholdDays: "30" });
+    expect(values.upcomingObligation).toEqual({ enabled: true, thresholdDays: "14" });
 
     // The strings feed the same schema the action validates with.
     expect(alertRulesInputSchema.safeParse(values).success).toBe(true);

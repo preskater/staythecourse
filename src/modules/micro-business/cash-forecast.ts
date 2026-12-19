@@ -65,6 +65,10 @@ export type ForecastReceivable = {
   currency: string;
   /** Calendar day at UTC midnight; `null` when the provider gave no due date. */
   dueDay: Date | null;
+  /** Stable client identity for concentration alerts; `null` when unknown. */
+  clientKey: string | null;
+  /** Client display name; `null` when unknown. */
+  clientName: string | null;
 };
 
 export type ForecastSignedQuote = {

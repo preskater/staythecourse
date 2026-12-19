@@ -276,9 +276,14 @@ function ruleRowData(rule: AlertRuleConfig): {
     case "BUDGET_THRESHOLD":
     case "AI_BUDGET_OVERRUN":
     case "AI_BUDGET_THRESHOLD":
+    case "CLIENT_CONCENTRATION":
       return { ...empty, thresholdPercent: rule.thresholdPercent?.toFixed(2) ?? null };
     case "STALE_INTEGRATION":
     case "OVERDUE_EVENT":
+    case "OVERDUE_INVOICE":
+    case "PAYMENT_DELAY_PATTERN":
+    case "RUNWAY_DETERIORATION":
+    case "UPCOMING_OBLIGATION":
       return { ...empty, thresholdDays: rule.thresholdDays };
   }
 }

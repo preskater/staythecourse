@@ -43,6 +43,11 @@ export const ALERT_KINDS = [
   "OVERDUE_EVENT",
   "AI_BUDGET_OVERRUN",
   "AI_BUDGET_THRESHOLD",
+  "OVERDUE_INVOICE",
+  "PAYMENT_DELAY_PATTERN",
+  "CLIENT_CONCENTRATION",
+  "RUNWAY_DETERIORATION",
+  "UPCOMING_OBLIGATION",
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
@@ -59,6 +64,11 @@ export const ALERT_KIND_MODULES: Record<AlertKind, ModuleKey> = {
   OVERDUE_EVENT: "real-estate",
   AI_BUDGET_OVERRUN: "ai-costs",
   AI_BUDGET_THRESHOLD: "ai-costs",
+  OVERDUE_INVOICE: "micro-business",
+  PAYMENT_DELAY_PATTERN: "micro-business",
+  CLIENT_CONCENTRATION: "micro-business",
+  RUNWAY_DETERIORATION: "micro-business",
+  UPCOMING_OBLIGATION: "micro-business",
 };
 
 export function isAlertVisible(kind: AlertKind, modules: readonly ModuleKey[]): boolean {
@@ -74,6 +84,11 @@ export const ALERT_KIND_LABELS: Record<AlertKind, string> = {
   OVERDUE_EVENT: "Échéance dépassée",
   AI_BUDGET_OVERRUN: "Dépassement de budget IA",
   AI_BUDGET_THRESHOLD: "Seuil de budget IA atteint",
+  OVERDUE_INVOICE: "Facture en retard",
+  PAYMENT_DELAY_PATTERN: "Retards de paiement récurrents",
+  CLIENT_CONCENTRATION: "Concentration client",
+  RUNWAY_DETERIORATION: "Détérioration de la trésorerie",
+  UPCOMING_OBLIGATION: "Obligation à venir",
 };
 
 /** The lifecycle. Kept in sync with the `AlertStatus` enum in the schema. */
@@ -139,6 +154,26 @@ export function overdueEventFingerprint(cashflowId: string): string {
   return `overdue-event:${cashflowId}`;
 }
 
+export function overdueInvoiceFingerprint(source: "MANUAL" | "IMPORTED", invoiceId: string): string {
+  return `overdue-invoice:${source.toLowerCase()}:${invoiceId}`;
+}
+
+export function paymentDelayPatternFingerprint(): string {
+  return "payment-delay-pattern";
+}
+
+export function clientConcentrationFingerprint(currency: string, clientKey: string): string {
+  return `client-concentration:${currency}:${clientKey}`;
+}
+
+export function runwayDeteriorationFingerprint(currency: string): string {
+  return `runway-deterioration:${currency}`;
+}
+
+export function upcomingObligationFingerprint(expenseId: string, dueDate: string): string {
+  return `upcoming-obligation:${expenseId}:${dueDate}`;
+}
+
 /*
  * Reason rendering, from the stored inputs only.
  */
@@ -167,11 +202,22 @@ function decimalString(value: string): Decimal | null {
 
 function money(value: string, currency: string): string | null {
   const parsed = decimalString(value);
+  if (parsed === null) return null;
 
   try {
-    return parsed === null ? null : formatMoney({ amount: parsed, currency: assertCurrency(currency) });
+    return formatMoney({ amount: parsed, currency: assertCurrency(currency) });
   } catch {
-    return null;
+    // Imported billing currencies may be outside the budget list (JPY, KWD...). The
+    // exact decimal and currency code still render honestly, never as unreadable.
+    const code = currency.toUpperCase();
+    if (!/^[A-Z]{3}$/.test(code)) return null;
+    try {
+      return new Intl.NumberFormat("fr-FR", { style: "currency", currency: code }).format(
+        parsed.toNumber(),
+      );
+    } catch {
+      return `${parsed.toFixed()} ${code}`;
+    }
   }
 }
 
@@ -423,6 +469,149 @@ function describeAiBudgetThreshold(inputs: z.infer<typeof AI_BUDGET_THRESHOLD_IN
   };
 }
 
+const OVERDUE_INVOICE_INPUTS = z.object({
+  invoiceId: z.string(),
+  source: z.string(),
+  reference: z.string(),
+  clientName: z.string().nullable(),
+  currency: z.string(),
+  outstanding: z.string(),
+  dueDate: z.string(),
+  daysLate: z.string(),
+  thresholdDays: z.string(),
+});
+
+function describeOverdueInvoice(inputs: z.infer<typeof OVERDUE_INVOICE_INPUTS>): DescribedAlert {
+  const outstanding = money(inputs.outstanding, inputs.currency);
+  if (outstanding === null) return unreadable(ALERT_KIND_LABELS.OVERDUE_INVOICE);
+
+  let dueDateLabel = inputs.dueDate;
+  try {
+    dueDateLabel = formatDateOnly(parseDateOnly(inputs.dueDate));
+  } catch {
+    // Display-only fallback.
+  }
+  const client = inputs.clientName ? ` (${inputs.clientName})` : "";
+  const grace =
+    inputs.thresholdDays === "0"
+      ? ""
+      : ` ; grâce de ${daysLabel(inputs.thresholdDays)} appliquée`;
+
+  return {
+    title: ALERT_KIND_LABELS.OVERDUE_INVOICE,
+    reason: `${inputs.reference}${client} : échéance du ${dueDateLabel}, dépassée de ${daysLabel(inputs.daysLate)}${grace} — ${outstanding} encore dû.`,
+    tone: "negative",
+  };
+}
+
+const PAYMENT_DELAY_PATTERN_INPUTS = z.object({
+  sampleCount: z.string(),
+  meanDelayDays: z.string(),
+  thresholdDays: z.string(),
+});
+
+function describePaymentDelayPattern(
+  inputs: z.infer<typeof PAYMENT_DELAY_PATTERN_INPUTS>,
+): DescribedAlert {
+  return {
+    title: ALERT_KIND_LABELS.PAYMENT_DELAY_PATTERN,
+    reason: `Factures soldées : ${inputs.sampleCount} facture(s), retard moyen de ${daysLabel(inputs.meanDelayDays)} (moyenne arrondie), au seuil configuré de ${daysLabel(inputs.thresholdDays)}.`,
+    tone: "warning",
+  };
+}
+
+const CLIENT_CONCENTRATION_INPUTS = z.object({
+  currency: z.string(),
+  clientName: z.string().nullable(),
+  sharePercent: z.string(),
+  largestAmount: z.string(),
+  totalOutstanding: z.string(),
+  clientCount: z.string(),
+  thresholdPercent: z.string(),
+});
+
+function describeClientConcentration(
+  inputs: z.infer<typeof CLIENT_CONCENTRATION_INPUTS>,
+): DescribedAlert {
+  const largest = money(inputs.largestAmount, inputs.currency);
+  const total = money(inputs.totalOutstanding, inputs.currency);
+  if (largest === null || total === null) {
+    return unreadable(ALERT_KIND_LABELS.CLIENT_CONCENTRATION);
+  }
+
+  const client = inputs.clientName ? `« ${inputs.clientName} »` : "Un client non nommé";
+  return {
+    title: ALERT_KIND_LABELS.CLIENT_CONCENTRATION,
+    reason: `Créances en ${inputs.currency} : ${client} représente ${frenchNumber(inputs.sharePercent)} % du total en attente (${largest} sur ${total}, ${inputs.clientCount} clients). Seuil configuré : ${frenchNumber(inputs.thresholdPercent)} %.`,
+    tone: "warning",
+  };
+}
+
+const RUNWAY_DETERIORATION_INPUTS = z.object({
+  currency: z.string(),
+  horizonDays: z.string(),
+  inflows: z.string(),
+  outflows: z.string(),
+  runwayDays: z.string(),
+  thresholdDays: z.string(),
+});
+
+function describeRunwayDeterioration(
+  inputs: z.infer<typeof RUNWAY_DETERIORATION_INPUTS>,
+): DescribedAlert {
+  const inflows = money(inputs.inflows, inputs.currency);
+  const outflows = money(inputs.outflows, inputs.currency);
+  if (inflows === null || outflows === null) {
+    return unreadable(ALERT_KIND_LABELS.RUNWAY_DETERIORATION);
+  }
+
+  return {
+    title: ALERT_KIND_LABELS.RUNWAY_DETERIORATION,
+    reason: `Trésorerie prévisionnelle en ${inputs.currency} sur ${inputs.horizonDays} jours : ${inflows} attendus pour ${outflows} de décaissements prévus, soit ${frenchNumber(inputs.runwayDays)} jours couverts — sous le seuil de ${frenchNumber(inputs.thresholdDays)} jours.`,
+    tone: "warning",
+  };
+}
+
+const UPCOMING_OBLIGATION_INPUTS = z.object({
+  expenseId: z.string(),
+  label: z.string(),
+  kind: z.string(),
+  currency: z.string(),
+  amount: z.string(),
+  dueDate: z.string(),
+  daysUntil: z.string(),
+  thresholdDays: z.string(),
+});
+
+const BUSINESS_EXPENSE_KIND_LABELS: Record<string, string> = {
+  EXPENSE: "Charge récurrente",
+  OBLIGATION: "Obligation",
+  RESERVE: "Enveloppe de réserve",
+};
+
+function describeUpcomingObligation(
+  inputs: z.infer<typeof UPCOMING_OBLIGATION_INPUTS>,
+): DescribedAlert {
+  const amount = money(inputs.amount, inputs.currency);
+  if (amount === null) return unreadable(ALERT_KIND_LABELS.UPCOMING_OBLIGATION);
+
+  let dueDateLabel = inputs.dueDate;
+  try {
+    dueDateLabel = formatDateOnly(parseDateOnly(inputs.dueDate));
+  } catch {
+    // Display-only fallback.
+  }
+  const kindLabel = BUSINESS_EXPENSE_KIND_LABELS[inputs.kind] ?? "Obligation";
+  const when =
+    inputs.daysUntil === "0" ? "aujourd'hui" : `dans ${daysLabel(inputs.daysUntil)}`;
+
+  return {
+    title: ALERT_KIND_LABELS.UPCOMING_OBLIGATION,
+    reason: `${kindLabel} « ${inputs.label} » : ${amount} à échéance le ${dueDateLabel} (${when}).`,
+    tone: "warning",
+  };
+}
+
 /** An alert whose stored inputs cannot be read is explained as such, never rendered blank. */
 function unreadable(title: string): DescribedAlert {
   return {
@@ -476,6 +665,26 @@ export function describeAlert(alert: { kind: AlertKind; inputs: unknown }): Desc
       const result = AI_BUDGET_THRESHOLD_INPUTS.safeParse(value);
       return result.success ? describeAiBudgetThreshold(result.data) : unreadable(ALERT_KIND_LABELS.AI_BUDGET_THRESHOLD);
     },
+    OVERDUE_INVOICE: (value) => {
+      const result = OVERDUE_INVOICE_INPUTS.safeParse(value);
+      return result.success ? describeOverdueInvoice(result.data) : unreadable(ALERT_KIND_LABELS.OVERDUE_INVOICE);
+    },
+    PAYMENT_DELAY_PATTERN: (value) => {
+      const result = PAYMENT_DELAY_PATTERN_INPUTS.safeParse(value);
+      return result.success ? describePaymentDelayPattern(result.data) : unreadable(ALERT_KIND_LABELS.PAYMENT_DELAY_PATTERN);
+    },
+    CLIENT_CONCENTRATION: (value) => {
+      const result = CLIENT_CONCENTRATION_INPUTS.safeParse(value);
+      return result.success ? describeClientConcentration(result.data) : unreadable(ALERT_KIND_LABELS.CLIENT_CONCENTRATION);
+    },
+    RUNWAY_DETERIORATION: (value) => {
+      const result = RUNWAY_DETERIORATION_INPUTS.safeParse(value);
+      return result.success ? describeRunwayDeterioration(result.data) : unreadable(ALERT_KIND_LABELS.RUNWAY_DETERIORATION);
+    },
+    UPCOMING_OBLIGATION: (value) => {
+      const result = UPCOMING_OBLIGATION_INPUTS.safeParse(value);
+      return result.success ? describeUpcomingObligation(result.data) : unreadable(ALERT_KIND_LABELS.UPCOMING_OBLIGATION);
+    },
   };
 
   return parsed[alert.kind](alert.inputs);
@@ -519,6 +728,16 @@ export const ALERT_RULE_DESCRIPTIONS: Record<AlertKind, string> = {
     "Déclenche quand la dépense IA du mois civil (entrées du registre dont la période commence dans le mois, remboursements déduits) dépasse un budget IA (onglet Budgets des Coûts IA), dans sa devise — aucune conversion. La marge est le pourcentage de dépassement à partir duquel l'alerte apparaît. Un budget sans aucune entrée ce mois-ci reste silencieux.",
   AI_BUDGET_THRESHOLD:
     "Déclenche quand la dépense IA du mois atteint le pourcentage configuré d'un budget IA, sans l'avoir encore dépassé. Elle se résout d'elle-même dès que le dépassement prend le relais. Un budget sans aucune entrée ce mois-ci reste silencieux.",
+  OVERDUE_INVOICE:
+    "Déclenche pour une facture en attente dont l'échéance est dépassée depuis plus de jours que la grâce accordée : factures manuelles (module Revenus) et factures importées Stripe au statut OPEN. Une facture sans échéance reste silencieuse ; la grâce de zéro déclenche dès le lendemain de l'échéance. Une alerte par facture et par source ; une facture saisie manuellement et importée peut donc apparaître deux fois.",
+  PAYMENT_DELAY_PATTERN:
+    "Déclenche quand le retard moyen des factures manuelles soldées atteint le seuil en jours. Le retard d'une facture est le nombre de jours entre son échéance et son dernier encaissement (jamais négatif) ; la moyenne est arrondie au jour. Au moins 3 factures soldées sont requises, sinon la règle reste silencieuse ; les paiements Stripe ne sont pas rattachés aux factures et ne comptent pas.",
+  CLIENT_CONCENTRATION:
+    "Déclenche quand le plus gros client dépasse le seuil en pourcentage des créances en attente, par devise : créances manuelles restant dues et factures importées OPEN. Pourcentage = montant dû par le premier client ÷ total dû, × 100. Les factures sans client identifié sont ignorées ; au moins deux clients avec des créances et un total positif sont requis. Égalité départagée par nom puis identifiant.",
+  RUNWAY_DETERIORATION:
+    "Déclenche quand la couverture prévisionnelle en jours passe sous le seuil, par devise, selon le scénario de base du prévisionnel 30/60/90 (M16-04) : couverture = 90 × (encaissements constatés + estimés) ÷ décaissements prévus. Aucun solde bancaire n'est lu ; une devise sans décaissement prévu reste silencieuse.",
+  UPCOMING_OBLIGATION:
+    "Déclenche pour chaque échéance de charge récurrente, obligation ou enveloppe de réserve (module Charges) tombant entre aujourd'hui et le seuil en jours inclus. Une alerte par échéance et par date ; elle se résout d'elle-même une fois la date passée. Montants de planification uniquement.",
 };
 
 /** Applied when no row is stored yet, so the engine runs before any configuration. */
@@ -589,6 +808,46 @@ export const ALERT_RULE_DEFAULTS: Record<AlertKind, AlertRuleConfig> = {
     // Same preventive level as the personal budgets.
     thresholdPercent: new Decimal(80),
     thresholdDays: null,
+  },
+  OVERDUE_INVOICE: {
+    kind: "OVERDUE_INVOICE",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    thresholdPercent: null,
+    thresholdDays: 0,
+  },
+  PAYMENT_DELAY_PATTERN: {
+    kind: "PAYMENT_DELAY_PATTERN",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    thresholdPercent: null,
+    thresholdDays: 15,
+  },
+  CLIENT_CONCENTRATION: {
+    kind: "CLIENT_CONCENTRATION",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    thresholdPercent: new Decimal(50),
+    thresholdDays: null,
+  },
+  RUNWAY_DETERIORATION: {
+    kind: "RUNWAY_DETERIORATION",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    thresholdPercent: null,
+    thresholdDays: 30,
+  },
+  UPCOMING_OBLIGATION: {
+    kind: "UPCOMING_OBLIGATION",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    thresholdPercent: null,
+    thresholdDays: 14,
   },
 };
 
@@ -785,6 +1044,59 @@ export const alertRulesInputSchema = z.object({
     enabled: z.boolean(),
     thresholdPercent: optionalPercentField,
   }),
+  overdueInvoice: z.object({
+    enabled: z.boolean(),
+    thresholdDays: optionalDaysField,
+  }),
+  paymentDelayPattern: z
+    .object({
+      enabled: z.boolean(),
+      thresholdDays: optionalDaysField,
+    })
+    .superRefine((value, ctx) => {
+      if (value.thresholdDays !== null && value.thresholdDays < 1) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["thresholdDays"],
+          message: "Au moins 1 jour.",
+        });
+      }
+    }),
+  clientConcentration: z
+    .object({
+      enabled: z.boolean(),
+      thresholdPercent: optionalPercentField,
+    })
+    .superRefine((value, ctx) => {
+      if (
+        value.thresholdPercent !== null &&
+        (value.thresholdPercent.lessThanOrEqualTo(0) || value.thresholdPercent.greaterThan(100))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["thresholdPercent"],
+          message: "Pourcentage attendu entre 1 et 100.",
+        });
+      }
+    }),
+  runwayDeterioration: z
+    .object({
+      enabled: z.boolean(),
+      thresholdDays: optionalDaysField,
+    })
+    .superRefine((value, ctx) => {
+      if (value.thresholdDays !== null && value.thresholdDays < 1) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["thresholdDays"],
+          message: "Au moins 1 jour.",
+        });
+      }
+    }),
+  upcomingObligation: z.object({
+    enabled: z.boolean(),
+    thresholdDays: optionalDaysField,
+  }),
 });
 
 export type AlertRulesInput = z.output<typeof alertRulesInputSchema>;
@@ -839,6 +1151,26 @@ export function toAlertRulesFormValues(
     aiBudgetThreshold: {
       enabled: byKind.get("AI_BUDGET_THRESHOLD")?.enabled ?? true,
       thresholdPercent: byKind.get("AI_BUDGET_THRESHOLD")?.thresholdPercent?.toString() ?? "",
+    },
+    overdueInvoice: {
+      enabled: byKind.get("OVERDUE_INVOICE")?.enabled ?? true,
+      thresholdDays: byKind.get("OVERDUE_INVOICE")?.thresholdDays?.toString() ?? "",
+    },
+    paymentDelayPattern: {
+      enabled: byKind.get("PAYMENT_DELAY_PATTERN")?.enabled ?? true,
+      thresholdDays: byKind.get("PAYMENT_DELAY_PATTERN")?.thresholdDays?.toString() ?? "",
+    },
+    clientConcentration: {
+      enabled: byKind.get("CLIENT_CONCENTRATION")?.enabled ?? true,
+      thresholdPercent: byKind.get("CLIENT_CONCENTRATION")?.thresholdPercent?.toString() ?? "",
+    },
+    runwayDeterioration: {
+      enabled: byKind.get("RUNWAY_DETERIORATION")?.enabled ?? true,
+      thresholdDays: byKind.get("RUNWAY_DETERIORATION")?.thresholdDays?.toString() ?? "",
+    },
+    upcomingObligation: {
+      enabled: byKind.get("UPCOMING_OBLIGATION")?.enabled ?? true,
+      thresholdDays: byKind.get("UPCOMING_OBLIGATION")?.thresholdDays?.toString() ?? "",
     },
   };
 }

@@ -26,6 +26,8 @@ function receivable(overrides: Partial<ForecastReceivable> = {}): ForecastReceiv
     amount: dec("100.00"),
     currency: "EUR",
     dueDay: d("2026-10-15"),
+    clientKey: "client:c-1",
+    clientName: "Studio Lumen",
     ...overrides,
   };
 }

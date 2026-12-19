@@ -96,6 +96,46 @@ function toRuleConfigs(input: AlertRulesInput): AlertRuleConfig[] {
       thresholdPercent: input.aiBudgetThreshold.thresholdPercent,
       thresholdDays: null,
     },
+    OVERDUE_INVOICE: {
+      kind: "OVERDUE_INVOICE",
+      enabled: input.overdueInvoice.enabled,
+      thresholdAmount: null,
+      thresholdCurrency: null,
+      thresholdPercent: null,
+      thresholdDays: input.overdueInvoice.thresholdDays,
+    },
+    PAYMENT_DELAY_PATTERN: {
+      kind: "PAYMENT_DELAY_PATTERN",
+      enabled: input.paymentDelayPattern.enabled,
+      thresholdAmount: null,
+      thresholdCurrency: null,
+      thresholdPercent: null,
+      thresholdDays: input.paymentDelayPattern.thresholdDays,
+    },
+    CLIENT_CONCENTRATION: {
+      kind: "CLIENT_CONCENTRATION",
+      enabled: input.clientConcentration.enabled,
+      thresholdAmount: null,
+      thresholdCurrency: null,
+      thresholdPercent: input.clientConcentration.thresholdPercent,
+      thresholdDays: null,
+    },
+    RUNWAY_DETERIORATION: {
+      kind: "RUNWAY_DETERIORATION",
+      enabled: input.runwayDeterioration.enabled,
+      thresholdAmount: null,
+      thresholdCurrency: null,
+      thresholdPercent: null,
+      thresholdDays: input.runwayDeterioration.thresholdDays,
+    },
+    UPCOMING_OBLIGATION: {
+      kind: "UPCOMING_OBLIGATION",
+      enabled: input.upcomingObligation.enabled,
+      thresholdAmount: null,
+      thresholdCurrency: null,
+      thresholdPercent: null,
+      thresholdDays: input.upcomingObligation.thresholdDays,
+    },
   };
 
   return ALERT_KINDS.map((kind) => configs[kind]);
