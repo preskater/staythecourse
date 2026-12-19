@@ -72,10 +72,13 @@ function InvalidInvitation() {
  */
 export default async function InvitationPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ token: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { token } = await params;
+  const query = await searchParams;
   const parsedToken = invitationTokenSchema.safeParse(token);
   if (!parsedToken.success) {
     return <InvalidInvitation />;
@@ -103,6 +106,14 @@ export default async function InvitationPage({
           {ROLE_LABELS[invitation.role]}. Ce lien est valable une seule fois.
         </p>
       </div>
+
+      {query.status === "seat_limit" ? (
+        <Notice tone="warning">
+          Cette invitation ne peut pas être acceptée pour le moment : la limite de sièges de
+          l&apos;offre est atteinte. Demandez à un membre de l&apos;espace de libérer une place,
+          puis rouvrez ce lien.
+        </Notice>
+      ) : null}
 
       {sameAccount ? (
         <form action={acceptInvitationAsSignedInAction} className="flex flex-col gap-3">

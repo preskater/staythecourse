@@ -3,6 +3,8 @@ import { Badge, Card, EmptyState, Notice, PageHeader, submitClass } from "@/comp
 import { formatInstant } from "@/lib/dates";
 import { requireUser } from "@/lib/auth/guard";
 import { MODULE_CATALOG, PAGE_MODULES, type ModuleKey } from "@/modules/catalog/catalog";
+import { planAllowsModule } from "@/modules/catalog/entitlements";
+import { readWorkspacePlan } from "@/modules/catalog/repository";
 import { hasPermission } from "@/modules/identity/permissions";
 import {
   ONBOARDING_STEPS,
@@ -40,6 +42,10 @@ const STATUS_MESSAGES: Record<string, { tone: "info" | "warning" | "error"; text
     text: "Assistant passé : aucune donnée n'a été modifiée. Vous pouvez le reprendre à tout moment depuis cette page.",
   },
   invalid: { tone: "error", text: "Formulaire invalide : rien n'a été enregistré." },
+  not_entitled: {
+    tone: "error",
+    text: "Un module sélectionné n'est pas inclus dans l'offre de l'espace : rien n'a été enregistré.",
+  },
   unconfirmed: { tone: "warning", text: "Cochez la case pour confirmer avant de continuer." },
   forbidden: {
     tone: "error",
@@ -97,7 +103,10 @@ export default async function OnboardingPage({
   const params = await searchParams;
   const canManage = hasPermission(user.workspace.role, "manage-modules");
 
-  const state = await getOnboardingState(user.workspace.id);
+  const [state, plan] = await Promise.all([
+    getOnboardingState(user.workspace.id),
+    readWorkspacePlan(user.workspace.id),
+  ]);
   const progress = onboardingProgress(state.steps);
   const requested =
     typeof params.step === "string" ? onboardingStepSchema.safeParse(params.step) : null;
@@ -212,6 +221,20 @@ export default async function OnboardingPage({
               {PAGE_MODULES.map((key) => {
                 const definition = MODULE_CATALOG[key];
                 const active = user.workspace.modules.includes(key);
+                const entitled = planAllowsModule(plan.planKey, key);
+
+                if (!entitled) {
+                  return (
+                    <div key={key} className="flex items-start gap-2 text-sm opacity-70">
+                      <span>
+                        <span className="font-medium">{definition.label}</span>
+                        <span className="block text-xs text-zinc-500 dark:text-zinc-400">
+                          Non inclus dans l&apos;offre « {plan.label} ».
+                        </span>
+                      </span>
+                    </div>
+                  );
+                }
 
                 return (
                   <label key={key} className="flex items-start gap-2 text-sm">

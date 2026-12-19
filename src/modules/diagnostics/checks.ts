@@ -217,11 +217,32 @@ export function backupInstant(fileName: string): Date | null {
   return roundTrips ? instant : null;
 }
 
+export type BackupVerification = {
+  status: "verified" | "failed" | "unknown";
+  checkedAt: Date | null;
+};
+
+/** Name of the newest `backup.sh` dump in a listing, or null when there is none. */
+export function latestBackupFileName(fileNames: readonly string[] | null): string | null {
+  if (fileNames === null) return null;
+  const candidates = fileNames
+    .map((name) => ({ name, instant: backupInstant(name) }))
+    .filter((entry): entry is { name: string; instant: Date } => entry.instant !== null)
+    .sort((a, b) => b.instant.getTime() - a.instant.getTime() || b.name.localeCompare(a.name));
+
+  return candidates[0]?.name ?? null;
+}
+
 /**
  * `fileNames` is the listing of the backup directory, or null when the directory is
- * not visible from the application. Only names are read, never the dumps.
+ * not visible from the application. Only names and the small `.verification.json`
+ * sidecar of the newest dump are read, never the dump itself.
  */
-export function checkBackups(fileNames: readonly string[] | null, now: Date): DiagnosticCheck {
+export function checkBackups(
+  fileNames: readonly string[] | null,
+  now: Date,
+  verification: BackupVerification | null,
+): DiagnosticCheck {
   const id = "backups";
   const label = "Dernière sauvegarde";
 
@@ -235,23 +256,57 @@ export function checkBackups(fileNames: readonly string[] | null, now: Date): Di
     );
   }
 
-  const latest = fileNames
-    .map(backupInstant)
-    .filter((instant): instant is Date => instant !== null)
-    .sort((a, b) => b.getTime() - a.getTime())[0];
+  const latestName = latestBackupFileName(fileNames);
+  const latest = latestName ? backupInstant(latestName) : null;
 
   if (!latest) {
-    return check(id, label, "error", "Aucune sauvegarde trouvée.", "Lancez ./infra/backups/backup.sh, puis vérifiez-la avec restore.sh sur une base jetable.");
+    return check(
+      id,
+      label,
+      "error",
+      "Aucune sauvegarde trouvée.",
+      "Lancez ./infra/backups/backup.sh, puis vérifiez-la avec ./infra/backups/verify.sh sur une base jetable.",
+    );
   }
 
   const days = Math.floor((now.getTime() - latest.getTime()) / DAY_MS);
   const when = days === 0 ? "aujourd'hui" : `il y a ${plural(days, "jour")}`;
 
-  if (days > BACKUP_MAX_AGE_DAYS) {
-    return check(id, label, "warning", `Dernière sauvegarde ${when}, au-delà de ${BACKUP_MAX_AGE_DAYS} jours.`, "Lancez ./infra/backups/backup.sh.");
+  if (verification?.status === "failed") {
+    return check(
+      id,
+      label,
+      "error",
+      `La dernière sauvegarde (${when}) a échoué à sa vérification.`,
+      "Consultez son fichier .verification.json, prenez une nouvelle sauvegarde et vérifiez-la avec ./infra/backups/verify.sh.",
+    );
   }
-  // ponytail: age only — whether the dump restores is SO-04's verification.
-  return check(id, label, "ok", `Dernière sauvegarde ${when}. Sa restauration n'est pas vérifiée ici.`);
+
+  if (verification?.status !== "verified") {
+    return check(
+      id,
+      label,
+      "warning",
+      `Dernière sauvegarde ${when}, mais sa restauration n'est pas vérifiée.`,
+      "Lancez ./infra/backups/verify.sh sur la sauvegarde : un fichier n'est utilisable qu'après une restauration réussie.",
+    );
+  }
+
+  if (days > BACKUP_MAX_AGE_DAYS) {
+    return check(
+      id,
+      label,
+      "warning",
+      `Dernière sauvegarde vérifiée ${when}, au-delà de ${BACKUP_MAX_AGE_DAYS} jours.`,
+      "Lancez ./infra/backups/backup.sh puis ./infra/backups/verify.sh.",
+    );
+  }
+
+  const checked =
+    verification.checkedAt && Number.isFinite(verification.checkedAt.getTime())
+      ? ` le ${verification.checkedAt.toISOString().slice(0, 10)}`
+      : "";
+  return check(id, label, "ok", `Dernière sauvegarde ${when}, restauration vérifiée${checked}.`);
 }
 
 /** `build` is an optional identifier given at deploy time (for example a commit hash). */

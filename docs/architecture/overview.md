@@ -14,7 +14,7 @@ the pages that consume it.
 | Module | Responsibility | Key files |
 | --- | --- | --- |
 | `identity` | Accounts, workspace memberships (roles `OWNER`, `ADMIN`, `MEMBER`, `VIEWER`) and their permission presets, plus invitations and the membership lifecycle (invite, accept, revoke, remove, transfer ownership). No public sign-up: the seed creates the first account and its personal workspace; a valid single-use invitation creates the others. | `repository.ts`, `workspace.ts`, `permissions.ts`, `invitations.ts` |
-| `catalog` | Module catalog (stable keys, prerequisites, configuration schemas) and per-workspace activation. Navigation and the module guards read from it. | `catalog.ts`, `repository.ts` |
+| `catalog` | Module catalog (stable keys, prerequisites, configuration schemas), per-workspace activation and commercial entitlement hooks (M19-07, `entitlements.ts`): non-priced plan catalog (module sets, optional seat limit) and a per-workspace `WorkspaceEntitlement` plan key; effective modules are technical activation AND entitlement, resolved server-side. Navigation and the module guards read from it. | `catalog.ts`, `entitlements.ts`, `repository.ts` |
 | `onboarding` | Guided first-run wizard (M19-01, `/onboarding`): workspace type, module selection, privacy acknowledgement, source links and project-mapping guidance. Steps are stored per workspace (`DONE` or `SKIPPED`) and progress is derived from them, so leaving resumes at the first undecided step. Skipping writes no workspace data; the source step stays locked and reads no connection table until the privacy acknowledgement is recorded. Writes need `manage-modules`. The wizard links to the existing connector pages and never contacts a provider. | `domain.ts`, `repository.ts` |
 | `demo` | Fictitious demonstration workspace (M19-02): reserved id `demo-workspace`, recognised by id (never name) for the always-visible demo banner, owned by the dedicated `DEMO_OWNER_EMAIL` account and isolated like any workspace. `npm run demo:reset` deletes and rebuilds only that workspace in one transaction with deterministic data relative to the reset day: PROFITABLE (settled invoice above costs), AT_RISK (overdue unpaid invoice, costs above revenue), INCOMPLETE (draft estimated cost entry spanning into the next month) and UNALLOCATED (draft entries awaiting allocation). No provider call or credential is seeded; onboarding steps are stored as skipped. | `domain.ts`, `dataset.ts`, `reset.ts` |
 | `budget` | Accounts, categories, transactions, monthly budgets, budget follow-up, salary simulation, recurring forecasts, financial goals, the savings threshold and monthly aggregation. | `domain.ts`, `totals.ts`, `salary.ts`, `report.ts`, `recurrence.ts`, `goals.ts`, `savings.ts`, `transactions.ts`, `repository.ts` |
@@ -505,7 +505,22 @@ beside its fields.
   (`budget`, `real-estate`, `development`, `ai-costs`, `agents`, `micro-business`,
   `profitability`, `automation`, `family`). A module is active in a workspace when its
   `WorkspaceModule` row is enabled and all its prerequisites are active
-  (`profitability` needs `budget` and `real-estate`). The module's Server Actions call
+  (`profitability` needs `budget` and `real-estate`). **Commercial entitlement hooks
+  (M19-07)** add a second server-side gate: `PLAN_CATALOG` (`entitlements.ts`) holds
+  non-priced plans (`default`: all modules, unlimited seats, used when no
+  `WorkspaceEntitlement` row exists; `restricted`: placeholder subset with a seat
+  limit), and effective modules are technical activation AND plan entitlement, with
+  prerequisites also required to be entitled. Unknown plan keys fail closed. A plan
+  change writes only `WorkspaceEntitlement` (audited `workspace.plan_change`), never
+  `WorkspaceModule`, so technical activation is preserved. Seat limits are enforced in
+  the membership repository (invite creation counts active members plus live pending
+  invitations; acceptance counts active members; existing members are grandfathered).
+  Background jobs and provider imports call `readWorkspaceModuleAvailability` /
+  `moduleAvailability` before doing work: a `MODULE_DISABLED` or `NOT_ENTITLED` result
+  skips the run or import with that explicit reason, before any provider call, write or
+  audit entry (GitHub/GitLab sync: `development`; bank sync: `budget`; AI provider and
+  Copilot imports: `ai-costs`; Stripe billing import: `micro-business`).
+  The module's Server Actions call
   `requireModule(key, permission)`, which answers 404 otherwise; its exports answer a
   404 JSON body when the module is disabled and a 403 JSON body when the role lacks the
   permission. Its pages check `hasModule` and render `ModuleDisabled` instead (a direct
@@ -520,7 +535,9 @@ beside its fields.
   sections of active modules, and the alert page, banner and export hide the alerts of
   inactive ones (`ALERT_KIND_MODULES`; the stored episodes are left untouched). The
   `/modules` page lets an `OWNER` or `ADMIN` enable or disable the modules that have a
-  page, with their prerequisites and what disabling hides.
+  page, with their prerequisites and what disabling hides; modules excluded by the
+  workspace's plan are shown read-only as not included in the plan, and enabling one is
+  refused server-side (`not_entitled`).
 - Provider tokens are encrypted at rest (AES-256-GCM, key from the environment)
   and never returned to the browser; only `hasStoredToken` is exposed.
 - Provider permissions are read-only; the adapters expose no write operation.
@@ -769,8 +786,11 @@ only deletion path in the repository; nothing schedules it from the web process.
 
 ## Synchronisation
 
-`synchroniseConnection()` performs one run: it loads the connection, decrypts
-the token, calls the provider adapter and upserts the snapshots. It is
+`synchroniseConnection()` performs one run: it loads the connection, checks that the
+`development` module is available for the workspace (technical activation and plan
+entitlement), decrypts the token, calls the provider adapter and upserts the snapshots.
+If the module is disabled or not entitled the run returns `SKIPPED` with that reason
+without contacting the provider or writing a snapshot or audit entry. It is
 idempotent — snapshots are keyed by `(connectionId, externalId)`.
 
 There is no permanent loop in the web process: a run is triggered by a scheduler

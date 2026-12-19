@@ -15,12 +15,17 @@ const memberUpsert = vi.fn();
 const memberUpdateMany = vi.fn();
 const memberDeleteMany = vi.fn();
 const memberFindMany = vi.fn();
+const memberCount = vi.fn();
 
 const invitationFindUnique = vi.fn();
 const invitationFindMany = vi.fn();
 const invitationCreate = vi.fn();
 const invitationUpdate = vi.fn();
 const invitationUpdateMany = vi.fn();
+const invitationCount = vi.fn();
+
+const entitlementFindUnique = vi.fn();
+const queryRaw = vi.fn();
 
 const userCreate = vi.fn();
 const transaction = vi.fn();
@@ -34,6 +39,7 @@ const prisma = {
     updateMany: memberUpdateMany,
     deleteMany: memberDeleteMany,
     findMany: memberFindMany,
+    count: memberCount,
   },
   workspaceInvitation: {
     findUnique: invitationFindUnique,
@@ -41,8 +47,11 @@ const prisma = {
     create: invitationCreate,
     update: invitationUpdate,
     updateMany: invitationUpdateMany,
+    count: invitationCount,
   },
+  workspaceEntitlement: { findUnique: entitlementFindUnique },
   user: { create: userCreate },
+  $queryRaw: queryRaw,
   $transaction: transaction,
 };
 
@@ -91,6 +100,10 @@ describe("workspace invites", () => {
     memberFindFirst.mockReset().mockResolvedValue(null);
     invitationUpdateMany.mockReset().mockResolvedValue({ count: 0 });
     invitationCreate.mockReset().mockResolvedValue({ id: "inv-1" });
+    entitlementFindUnique.mockReset().mockResolvedValue(null);
+    queryRaw.mockReset().mockResolvedValue([]);
+    memberCount.mockReset().mockResolvedValue(1);
+    invitationCount.mockReset().mockResolvedValue(0);
   });
 
   it("replaces an older live link and stores the normalized address and role", async () => {
@@ -166,6 +179,75 @@ describe("workspace invites", () => {
     expect(result).toEqual({ status: "already_member" });
     expect(invitationCreate).not.toHaveBeenCalled();
   });
+
+  it("locks the workspace and refuses an invitation when active members and pending invitations fill the plan", async () => {
+    membersByUserId({ "actor-1": { role: "OWNER" } });
+    entitlementFindUnique.mockResolvedValue({ planKey: "restricted" });
+    memberCount.mockResolvedValue(1);
+    invitationCount.mockResolvedValue(1);
+
+    const result = await createWorkspaceInvitation({
+      workspaceId: "ws-1",
+      actorId: "actor-1",
+      email: "second@example.test",
+      role: "MEMBER",
+      tokenHash: "digest",
+      expiresAt: EXPIRES,
+      now: NOW,
+    });
+
+    expect(result).toEqual({ status: "seat_limit" });
+    expect(queryRaw).toHaveBeenCalled();
+    expect(invitationCount).toHaveBeenCalledWith({
+      where: {
+        workspaceId: "ws-1",
+        email: { not: "second@example.test" },
+        acceptedAt: null,
+        revokedAt: null,
+        expiresAt: { gt: NOW },
+      },
+    });
+    expect(invitationUpdateMany).not.toHaveBeenCalled();
+    expect(invitationCreate).not.toHaveBeenCalled();
+  });
+
+  it("re-inviting the same address does not count the replaced link twice", async () => {
+    membersByUserId({ "actor-1": { role: "OWNER" } });
+    entitlementFindUnique.mockResolvedValue({ planKey: "restricted" });
+    memberCount.mockResolvedValue(1);
+    invitationCount.mockResolvedValue(0);
+
+    const result = await createWorkspaceInvitation({
+      workspaceId: "ws-1",
+      actorId: "actor-1",
+      email: "person@example.test",
+      role: "MEMBER",
+      tokenHash: "digest",
+      expiresAt: EXPIRES,
+      now: NOW,
+    });
+
+    expect(result).toMatchObject({ status: "ok" });
+    expect(invitationCreate).toHaveBeenCalled();
+  });
+
+  it("fails closed when the stored plan key is unknown", async () => {
+    membersByUserId({ "actor-1": { role: "OWNER" } });
+    entitlementFindUnique.mockResolvedValue({ planKey: "unknown-plan" });
+
+    expect(
+      await createWorkspaceInvitation({
+        workspaceId: "ws-1",
+        actorId: "actor-1",
+        email: "person@example.test",
+        role: "MEMBER",
+        tokenHash: "digest",
+        expiresAt: EXPIRES,
+        now: NOW,
+      }),
+    ).toEqual({ status: "seat_limit" });
+    expect(invitationCreate).not.toHaveBeenCalled();
+  });
 });
 
 describe("workspace invite acceptance", () => {
@@ -177,8 +259,13 @@ describe("workspace invite acceptance", () => {
     invitationUpdateMany.mockReset().mockResolvedValue({ count: 1 });
     memberUpsert.mockReset().mockResolvedValue({ id: "wm-1" });
     memberCreate.mockReset().mockResolvedValue({ id: "wm-1" });
+    memberFindUnique.mockReset().mockResolvedValue(null);
     invitationUpdate.mockReset().mockResolvedValue({ id: "inv-1" });
     userCreate.mockReset().mockResolvedValue({ id: "user-new" });
+    entitlementFindUnique.mockReset().mockResolvedValue(null);
+    queryRaw.mockReset().mockResolvedValue([]);
+    memberCount.mockReset().mockResolvedValue(1);
+    invitationCount.mockReset().mockResolvedValue(0);
   });
 
   it("consumes a live invitation and creates the membership in one transaction", async () => {
@@ -329,6 +416,80 @@ describe("workspace invite acceptance", () => {
       }),
     ).toEqual({ status: "account_exists" });
     expect(memberCreate).not.toHaveBeenCalled();
+  });
+
+  it("refuses acceptance at the seat cap without consuming the invitation or adding a member", async () => {
+    entitlementFindUnique.mockResolvedValue({ planKey: "restricted" });
+    memberCount.mockResolvedValue(2);
+
+    expect(
+      await acceptWorkspaceInvitation({
+        tokenHash: "digest",
+        userId: "user-1",
+        userEmail: "person@example.test",
+        now: NOW,
+      }),
+    ).toEqual({ status: "seat_limit" });
+    expect(queryRaw).toHaveBeenCalled();
+    expect(invitationUpdateMany).not.toHaveBeenCalled();
+    expect(memberUpsert).not.toHaveBeenCalled();
+  });
+
+  it("lets an existing member accept under a full plan without consuming a new seat", async () => {
+    entitlementFindUnique.mockResolvedValue({ planKey: "restricted" });
+    memberFindUnique.mockResolvedValue({ id: "wm-existing" });
+    memberCount.mockResolvedValue(5);
+
+    expect(
+      await acceptWorkspaceInvitation({
+        tokenHash: "digest",
+        userId: "user-1",
+        userEmail: "person@example.test",
+        now: NOW,
+      }),
+    ).toEqual({ status: "ok", workspaceId: "ws-1" });
+    expect(memberCount).not.toHaveBeenCalled();
+    expect(invitationUpdateMany).toHaveBeenCalled();
+  });
+
+  it("refuses registration at the seat cap before creating an account", async () => {
+    entitlementFindUnique.mockResolvedValue({ planKey: "restricted" });
+    memberCount.mockResolvedValue(2);
+
+    expect(
+      await registerAndAcceptWorkspaceInvitation({
+        tokenHash: "digest",
+        email: "person@example.test",
+        name: null,
+        passwordHash: "$2b$12$a-fictitious-hash",
+        now: NOW,
+      }),
+    ).toEqual({ status: "seat_limit" });
+    expect(invitationUpdateMany).not.toHaveBeenCalled();
+    expect(userCreate).not.toHaveBeenCalled();
+    expect(memberCreate).not.toHaveBeenCalled();
+  });
+
+  it("fails closed for acceptance and registration under an unknown plan", async () => {
+    entitlementFindUnique.mockResolvedValue({ planKey: "unknown-plan" });
+
+    expect(
+      await acceptWorkspaceInvitation({
+        tokenHash: "digest",
+        userId: "user-1",
+        userEmail: "person@example.test",
+        now: NOW,
+      }),
+    ).toEqual({ status: "seat_limit" });
+    expect(
+      await registerAndAcceptWorkspaceInvitation({
+        tokenHash: "digest",
+        email: "person@example.test",
+        name: null,
+        passwordHash: "$2b$12$a-fictitious-hash",
+        now: NOW,
+      }),
+    ).toEqual({ status: "seat_limit" });
   });
 });
 

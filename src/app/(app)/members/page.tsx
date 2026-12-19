@@ -10,6 +10,8 @@ import {
 } from "@/components/ui";
 import { requirePermission } from "@/lib/auth/guard";
 import { formatInstant } from "@/lib/dates";
+import { seatUsage } from "@/modules/catalog/entitlements";
+import { readWorkspacePlan } from "@/modules/catalog/repository";
 import {
   INVITABLE_ROLES,
   INVITATION_TTL_DAYS,
@@ -78,12 +80,21 @@ export default async function MembersPage() {
   );
 
   const now = new Date();
+  const plan = await readWorkspacePlan(workspace.id);
+  const pendingLive = invitations.filter(
+    (invitation) => invitationStatus(invitation, now) === "PENDING",
+  ).length;
+  const seats = seatUsage(plan.planKey, {
+    activeMembers: members.length,
+    pendingInvitations: pendingLive,
+  });
+  const seatFull = seats.limit !== null && seats.reserved >= seats.limit;
 
   return (
     <>
       <PageHeader
         title="Membres"
-        description={`Membres de l'espace « ${workspace.name} ». Le propriétaire ne peut être ni retiré ni rétrogradé ; la propriété se transfère explicitement à un autre membre.`}
+        description={`Membres de l'espace « ${workspace.name} » — offre « ${plan.label} ». Le propriétaire ne peut être ni retiré ni rétrogradé ; la propriété se transfère explicitement à un autre membre.`}
       />
 
       <Notice tone="info">
@@ -99,12 +110,28 @@ export default async function MembersPage() {
         que des personnes de confiance.
       </Notice>
 
-      <Card
-        title="Inviter une personne"
-        description="Les rôles proposés dépendent du vôtre. Un administrateur ne peut pas inviter un autre administrateur."
-      >
-        <InviteMemberForm roles={inviteRoles} />
-      </Card>
+      {seats.limit !== null ? (
+        <Notice tone={seatFull ? "warning" : "info"}>
+          {plan.known
+            ? `Offre « ${plan.label} » : ${seats.reserved} siège${seats.reserved > 1 ? "s" : ""} sur ${seats.limit} occupé${seats.reserved > 1 ? "s" : ""} (membres et invitations en attente inclus).`
+            : "Offre inconnue : aucun siège n'est disponible pour de nouvelles invitations."}
+        </Notice>
+      ) : null}
+
+      {seatFull ? (
+        <Notice tone="warning">
+          La limite de sièges de l&apos;offre est atteinte : aucune nouvelle invitation ne peut
+          être créée. Retirez un membre ou révoquez une invitation en attente pour libérer une
+          place.
+        </Notice>
+      ) : (
+        <Card
+          title="Inviter une personne"
+          description="Les rôles proposés dépendent du vôtre. Un administrateur ne peut pas inviter un autre administrateur."
+        >
+          <InviteMemberForm roles={inviteRoles} />
+        </Card>
+      )}
 
       <Card
         title={`Membres (${members.length})`}

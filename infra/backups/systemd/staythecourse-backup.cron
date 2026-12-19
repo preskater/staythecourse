@@ -1,0 +1,2 @@
+# Example /etc/cron.d/staythecourse-backup (adjust user and repository path).
+# 30 3 * * * root cd /srv/staythecourse && BACKUP_DIR=/srv/staythecourse/infra/backups BACKUP_RETENTION_DAYS=14 /srv/staythecourse/infra/backups/scheduled-backup.sh >> /var/log/staythecourse-backup.log 2>&1

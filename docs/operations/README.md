@@ -31,11 +31,13 @@ are used to inspect and drive them. Nothing here is quoted from memory.
 - **A backup is a backup only once `verify.sh` has restored it.** Every procedure that
   touches data starts with a verified backup; see
   [Backup and restore](./backup-restore.md).
-- **The backup scripts do not read `.env`.** `backup.sh` and `restore.sh` read
-  `POSTGRES_USER` and `POSTGRES_DB` (and `backup.sh` also uses `DB_CONTAINER`);
-  `verify.sh` reads `POSTGRES_IMAGE`. They default to the compose values (`dashboard`,
-  `dashboard`, the image in `compose.yaml`). Export them explicitly when a deployment
-  uses other values.
+- **The backup scripts do not read `.env`.** `backup.sh`, `restore.sh` and
+  `scheduled-backup.sh` read `POSTGRES_USER` and `POSTGRES_DB` (and `DB_CONTAINER`);
+  `backup.sh` also reads `BACKUP_RETENTION_DAYS`, `restore.sh` requires
+  `RESTORE_CONFIRM_TARGET` and reads `RESTORE_SAFETY_DIR`; `verify.sh` reads
+  `POSTGRES_IMAGE`. They default to the compose values (`dashboard`, `dashboard`, the
+  image in `compose.yaml`) where a value is optional. Export them explicitly when a
+  deployment uses other values.
 - **Use the npm scripts, not a bare `npx prisma`.** On a workstation without
   `node_modules`, `npx prisma` downloads the latest Prisma major (observed: an 8.0
   release candidate that renamed `migrate deploy` to `db migrate`). The project pins
@@ -71,17 +73,20 @@ Two compose modes, both documented in `compose.yaml`:
 
 These are deliberate gaps, repeated here so a runbook never pretends otherwise:
 
-- **Nothing is scheduled.** Synchronisations, `backup.sh`, `verify.sh` and `db:cleanup`
-  are manual or must be wired to an external scheduler (cron, systemd timer, platform
-  job). The web process is replaceable by design.
-- **Backups live on the same disk as the database**, in `infra/backups/`. Off-host,
-  encrypted copies and a retention policy are an operator obligation, not a shipped
-  feature.
+- **Nothing is scheduled by default.** Synchronisations, `backup.sh`, `verify.sh` and
+  `db:cleanup` are manual or must be wired to an external scheduler (cron, systemd
+  timer, platform job). `scheduled-backup.sh` and systemd/cron examples are provided,
+  but the operator installs them. The web process is replaceable by design.
+- **Backups live on the same disk as the database**, in `infra/backups/`. Retention
+  pruning is opt-in through `BACKUP_RETENTION_DAYS`; encryption and off-host copies
+  remain an operator obligation (use the post-verify hook or an external job).
 - **There is no unauthenticated health endpoint.** `/diagnostics` requires the owner
   session; liveness can be probed through `/login` and `/manifest.webmanifest`.
-- **`restore.sh` drops and recreates its target database.** It is not a merge or a
-  point-in-time recovery tool.
-- **Backup verification proves restorability, not freshness or off-host copies.**
+- **`restore.sh` drops and recreates its target database.** It requires
+  `RESTORE_CONFIRM_TARGET`, writes a pre-restore safety dump when the target exists,
+  and is not a merge or point-in-time recovery tool.
+- **Backup verification proves restorability, not freshness or off-host copies.** The
+  diagnostics page reads the newest dump's verification result; it does not re-run it.
 - **Provider synchronisation is read-only.** No runbook ever needs provider write
   access.
 

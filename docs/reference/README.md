@@ -7,7 +7,7 @@ implemented is listed as a limitation, never described as if it existed.
 
 | I need to understand… | Page |
 | --- | --- |
-| Roles, permissions, record scopes, module guards and exports | [Permissions and scopes](./permissions-and-scopes.md) |
+| Roles, permissions, record scopes, module guards, plans/entitlements and exports | [Permissions and scopes](./permissions-and-scopes.md) |
 | What is stored, what is never stored, how long data lives, backups and deletion | [Retention and privacy](./retention-and-privacy.md) |
 | How imports, invoices, CI, billing and ledger figures are reconciled | [Reconciliation](./reconciliation.md) |
 | Every indicator, KPI, alert rule and allocation policy, with its formula | [Formulas and allocation policies](./formulas.md) |

@@ -187,7 +187,8 @@ export type ModuleChange =
   | { status: "ok"; key: ModuleKey; enabled: boolean; config?: Record<string, unknown> }
   | { status: "unknown_module" }
   | { status: "invalid_config"; issues: z.ZodError["issues"] }
-  | { status: "missing_prerequisites"; missing: ModuleKey[] };
+  | { status: "missing_prerequisites"; missing: ModuleKey[] }
+  | { status: "not_entitled"; key: ModuleKey };
 
 /**
  * Validates a request to enable or disable a module, sent from anywhere (form, script).

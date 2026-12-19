@@ -1,6 +1,6 @@
 import { getPrisma } from "@/lib/db";
 import type { ModuleKey } from "@/modules/catalog/catalog";
-import { applyModuleChange } from "@/modules/catalog/repository";
+import { applyModuleChange, readWorkspacePlan } from "@/modules/catalog/repository";
 import type { WorkspaceKind } from "@/modules/identity/workspace";
 import {
   ONBOARDING_STEPS,
@@ -144,11 +144,19 @@ export async function applyModuleSelection(
   workspaceId: string,
   requested: readonly ModuleKey[],
 ): Promise<ModuleActivationChange[]> {
-  const stored = await getPrisma().workspaceModule.findMany({
-    where: { workspaceId },
-    select: { moduleKey: true, enabled: true },
-  });
-  const changes = moduleSelectionChanges(stored, requested);
+  const [stored, plan] = await Promise.all([
+    getPrisma().workspaceModule.findMany({
+      where: { workspaceId },
+      select: { moduleKey: true, enabled: true },
+    }),
+    readWorkspacePlan(workspaceId),
+  ]);
+  // Plan-excluded rows are hidden from the wizard: saving the visible selection must
+  // not rewrite their technical activation. A later plan change restores them intact.
+  const entitledStored = stored.filter((row) =>
+    plan.allowedModules.includes(row.moduleKey as ModuleKey),
+  );
+  const changes = moduleSelectionChanges(entitledStored, requested);
 
   for (const change of changes) {
     const result = await applyModuleChange(workspaceId, {

@@ -43,6 +43,9 @@ const INVALID_MESSAGE =
 /** A wrong password is the only refusal this page reports for an existing account. */
 const SIGN_IN_FAILED = "La connexion a échoué. Vérifiez le mot de passe saisi.";
 
+const SEAT_LIMIT_MESSAGE =
+  "Cette invitation ne peut pas être acceptée : la limite de sièges de l'offre est atteinte.";
+
 /** For the signed-in path: a plain form, so a refusal sends the reader back to the page. */
 export async function acceptInvitationAsSignedInAction(formData: FormData): Promise<void> {
   const parsedToken = invitationTokenSchema.safeParse(formData.get("token"));
@@ -73,6 +76,9 @@ export async function acceptInvitationAsSignedInAction(formData: FormData): Prom
     userEmail: user.email,
   });
 
+  if (result.status === "seat_limit") {
+    redirect(`/invitation/${token}?status=seat_limit`);
+  }
   if (result.status !== "ok") {
     redirect(`/invitation/${token}`);
   }
@@ -126,6 +132,9 @@ export async function acceptInvitationAction(values: unknown): Promise<ActionRes
       return accepted;
     }
 
+    if (accepted.status === "seat_limit") {
+      return { status: "error", message: SEAT_LIMIT_MESSAGE };
+    }
     if (accepted.status !== "ok") {
       return { status: "error", message: INVALID_MESSAGE };
     }
@@ -169,6 +178,9 @@ export async function acceptInvitationAction(values: unknown): Promise<ActionRes
       message:
         "Un compte existe déjà pour cette adresse. Rechargez la page et saisissez son mot de passe.",
     };
+  }
+  if (registration.status === "seat_limit") {
+    return { status: "error", message: SEAT_LIMIT_MESSAGE };
   }
 
   if (registration.status !== "ok") {

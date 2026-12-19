@@ -3,6 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const findConnectionWorkspaceMock = vi.fn();
 const listConnectionsForScheduledSyncMock = vi.fn();
 const runBankSyncMock = vi.fn();
+const moduleAvailabilityMock = vi.fn();
+
+vi.mock("@/modules/catalog/repository", () => ({
+  readWorkspaceModuleAvailability: (...args: unknown[]) => moduleAvailabilityMock(...args),
+}));
 
 vi.mock("@/modules/bank/repository", () => ({
   findConnectionWorkspace: (...args: unknown[]) =>
@@ -36,6 +41,7 @@ const NOW = new Date("2026-11-30T10:00:00Z");
 beforeEach(() => {
   findConnectionWorkspaceMock.mockReset().mockResolvedValue(null);
   listConnectionsForScheduledSyncMock.mockReset().mockResolvedValue([]);
+  moduleAvailabilityMock.mockReset().mockResolvedValue("AVAILABLE");
   runBankSyncMock.mockReset().mockResolvedValue({
     status: "SYNCHRONISED",
     counters,
@@ -112,5 +118,36 @@ describe("job entry point", () => {
   it("returns an empty result when no connection is eligible", async () => {
     await expect(synchroniseAllBankConnections({ now: NOW })).resolves.toEqual([]);
     expect(runBankSyncMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["MODULE_DISABLED", "NOT_ENTITLED"] as const)(
+    "skips a %s workspace without calling the bank flow",
+    async (reason) => {
+      moduleAvailabilityMock.mockResolvedValue(reason);
+      findConnectionWorkspaceMock.mockResolvedValue({ id: "conn-1", workspaceId: "ws-1" });
+      listConnectionsForScheduledSyncMock.mockResolvedValue([{ id: "conn-1", workspaceId: "ws-1" }]);
+
+      await expect(synchroniseBankConnection("conn-1")).resolves.toEqual({
+        status: "SKIPPED",
+        reason,
+      });
+      await expect(synchroniseAllBankConnections({ now: NOW })).resolves.toEqual([
+        { status: "SKIPPED", reason },
+      ]);
+      expect(runBankSyncMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("checks budget availability per workspace once in a batch", async () => {
+    listConnectionsForScheduledSyncMock.mockResolvedValue([
+      { id: "conn-1", workspaceId: "ws-1" },
+      { id: "conn-2", workspaceId: "ws-1" },
+    ]);
+    moduleAvailabilityMock.mockResolvedValue("AVAILABLE");
+
+    await synchroniseAllBankConnections({ now: NOW });
+
+    expect(moduleAvailabilityMock).toHaveBeenCalledTimes(1);
+    expect(runBankSyncMock).toHaveBeenCalledTimes(2);
   });
 });

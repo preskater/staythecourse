@@ -110,7 +110,7 @@ FAILED="$(psql_value "SELECT count(*) FROM _prisma_migrations WHERE finished_at 
 [ "${FAILED}" = "0" ] || fail "the backup contains a failed migration"
 
 # Coverage of the new world (M19-04): fixed names, never read from the dump's content.
-REQUIRED_TABLES="Workspace WorkspaceMember WorkspaceModule WorkspaceOnboarding OnboardingStepRecord Account Category Transaction Budget BudgetRecommendation Client Project RevenueDocument RevenuePayment CostEntry CostAllocation Agent AgentVersion AgentRun AgentPolicy AgentPolicyOverride IntegrationConnection AiProviderConnection BillingConnection BankConnection BankIdentity"
+REQUIRED_TABLES="Workspace WorkspaceMember WorkspaceModule WorkspaceEntitlement WorkspaceOnboarding OnboardingStepRecord Account Category Transaction Budget BudgetRecommendation Client Project RevenueDocument RevenuePayment CostEntry CostAllocation Agent AgentVersion AgentRun AgentPolicy AgentPolicyOverride IntegrationConnection AiProviderConnection BillingConnection BankConnection BankIdentity"
 for REQUIRED_TABLE in ${REQUIRED_TABLES}; do
   PRESENT="$(psql_value "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name = '${REQUIRED_TABLE}'")"
   [ "${PRESENT}" = "1" ] || fail "missing required table: ${REQUIRED_TABLE}"

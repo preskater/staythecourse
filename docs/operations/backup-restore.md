@@ -14,7 +14,7 @@ archive. The restore drill (M19-04) explicitly covers:
 
 | Domain | Tables |
 | --- | --- |
-| Workspaces and access | `Workspace`, `WorkspaceMember`, `WorkspaceModule`, `WorkspaceOnboarding`, `OnboardingStepRecord` |
+| Workspaces and access | `Workspace`, `WorkspaceMember`, `WorkspaceModule`, `WorkspaceEntitlement`, `WorkspaceOnboarding`, `OnboardingStepRecord` |
 | Budget and record scopes | `Account`, `Category`, `Transaction` (private and shared scopes), `Budget`, `BudgetRecommendation` |
 | Commercial and delivery | `Client`, `Project`, `RevenueDocument`, `RevenuePayment`, `CostEntry`, `CostAllocation` |
 | Agents | `Agent`, `AgentVersion`, `AgentRun`, `AgentPolicy`, `AgentPolicyOverride` (and the run–cost link `AgentRunCost`) |
@@ -52,15 +52,18 @@ Provider tokens and the finAPI identities are stored **encrypted** in the archiv
 
 | Script | Effect |
 | --- | --- |
-| `./infra/backups/backup.sh [output-directory]` | `pg_dump` in custom format, written on the host with a `.sha256` and a `.json` metadata file next to it (including source table and migration counts). Default directory: `infra/backups`. |
-| `./infra/backups/verify.sh <dump-file>` | Checks the checksum, restores into a throwaway PostgreSQL container, checks the required tables and the metadata counts, and writes `<dump>.verification.json` with `"status": "verified"` or `"failed"`. |
-| `./infra/backups/restore.sh <dump-file> <target-database>` | Verifies the `.sha256`, restores into a staging database with `--exit-on-error`, checks tables/migrations there, and only then replaces the target. Corrupt archives and failed restores leave the target untouched. |
-| `./infra/backups/test-backup-cycle.sh` | Automated end-to-end test of the three scripts on a throwaway stack (CI runs it), with the new-world fixture, exact scope/amount/secret verification and corrupt-archive failure paths. |
+| `./infra/backups/backup.sh [output-directory]` | `pg_dump` in custom format, written on the host with a `.sha256` and a `.json` metadata file next to it (including source table and migration counts). Default directory: `infra/backups`. With `BACKUP_RETENTION_DAYS=<n>` set to a positive integer, prunes complete dump sets older than `n` days after writing the new one (the new dump is never pruned; unset or `0` keeps everything). |
+| `./infra/backups/verify.sh <dump-file>` | Checks the checksum, restores into a throwaway PostgreSQL container, checks the required tables and the metadata counts, and writes `<dump>.verification.json` with `"status": "verified"` or `"failed"`. Diagnostics reads this result for the newest dump. |
+| `./infra/backups/restore.sh <dump-file> <target-database>` | Verifies the `.sha256`, requires `RESTORE_CONFIRM_TARGET=<target-database>`, refuses system databases (`postgres`, `template0`, `template1`), dumps an existing target to `<target-database>-pre-restore-<timestamp>.dump` (plus `.sha256`) in `RESTORE_SAFETY_DIR` (default `BACKUP_DIR` or `infra/backups`) before touching it, restores into a staging database with `--exit-on-error`, checks tables/migrations there, and only then replaces the target. If the safety dump fails the restore stops unless `RESTORE_ALLOW_UNREADABLE_TARGET=true`. Corrupt archives and failed restores leave the target untouched. |
+| `./infra/backups/scheduled-backup.sh [output-directory]` | Runs `backup.sh`, then `verify.sh` on the dump it just wrote; exits non-zero if either fails. Optional `BACKUP_POST_VERIFY_HOOK` receives `BACKUP_FILE` and `BACKUP_VERIFICATION` (for encryption/off-host copy); `BACKUP_RECORD_AUDIT=true` records `backup.run SUCCESS` best-effort. Scheduler examples are in `infra/backups/systemd/`. |
+| `./infra/backups/test-backup-cycle.sh` | Automated end-to-end test of the scripts on a throwaway stack (CI runs it), with the new-world fixture, retention pruning, the scheduled wrapper, restore confirmation and safety dump, exact scope/amount/secret verification and corrupt-archive failure paths. |
 
-`backup.sh` and `restore.sh` target the compose `db` service by default. Set
-`DB_CONTAINER=<name>` to target a throwaway container instead; that is how the restore
-rehearsal below stays away from real data. They do not read `.env`: export
-`POSTGRES_USER` / `POSTGRES_DB` when they differ from `dashboard`.
+`backup.sh`, `restore.sh` and `scheduled-backup.sh` target the compose `db` service by
+default. Set `DB_CONTAINER=<name>` to target a throwaway container instead; that is how
+the restore rehearsal below stays away from real data. They do not read `.env`: export
+`POSTGRES_USER` / `POSTGRES_DB` when they differ from `dashboard`, plus
+`BACKUP_RETENTION_DAYS`, `RESTORE_CONFIRM_TARGET`, `RESTORE_SAFETY_DIR` and the other
+optional variables when used.
 
 ## Record the operation in the audit trail
 
@@ -119,7 +122,8 @@ docker run -d --rm --name "$CONTAINER" --tmpfs /var/lib/postgresql -p 127.0.0.1:
   postgres:18.6-alpine3.24
 until docker exec "$CONTAINER" pg_isready -h 127.0.0.1 -U dashboard -d dashboard >/dev/null 2>&1; do sleep 1; done
 
-DB_CONTAINER="$CONTAINER" ./infra/backups/restore.sh \
+DB_CONTAINER="$CONTAINER" RESTORE_CONFIRM_TARGET=dashboard_restore_check \
+  ./infra/backups/restore.sh \
   infra/backups/dashboard-<timestamp>.dump dashboard_restore_check
 
 docker exec "$CONTAINER" psql -U dashboard -d dashboard_restore_check -tA \
@@ -166,11 +170,17 @@ sequence before starting.
    directory is outside the repository and contains personal data: delete it once the
    incident is closed.
 4. **Restore** into the database named by `POSTGRES_DB` (export it first when it is not
-   `dashboard`, because the script does not read `.env`):
+   `dashboard`, because the script does not read `.env`). The target exists, so
+   `restore.sh` first dumps it automatically to
+   `infra/backups/<target>-pre-restore-<timestamp>.dump` (plus `.sha256`) unless
+   `RESTORE_SAFETY_DIR` points elsewhere; if that safety dump fails the restore stops.
    ```sh
-   ./infra/backups/restore.sh \
-     infra/backups/dashboard-<timestamp>.dump "${POSTGRES_DB:-dashboard}"
+   TARGET_DB="${POSTGRES_DB:-dashboard}"
+   RESTORE_CONFIRM_TARGET="${TARGET_DB}" ./infra/backups/restore.sh \
+     infra/backups/dashboard-<timestamp>.dump "${TARGET_DB}"
    ```
+   The pre-restore safety dump contains personal data: keep it with the other dumps and
+   delete it once the incident is closed.
 5. **Start the application** so the one-shot services run in order:
    ```sh
    docker compose --profile full up -d
@@ -201,6 +211,9 @@ sequence before starting.
 | `Restore failed: the archive cannot be loaded` | Valid checksum over a corrupt archive; the staging restore failed and the target was not touched. Take a new backup. |
 | `Restore failed: no _prisma_migrations table` / `failed migration` | The archive is not a migrated dashboard database (or carries a failed migration). Target untouched. |
 | `Invalid target database name` | Use letters, digits and underscores only. |
+| `Refusing to replace '…': set RESTORE_CONFIRM_TARGET=…` | Confirmation missing or typo; set `RESTORE_CONFIRM_TARGET` to the exact target database name. |
+| `Refusing to replace system database '…'` | `postgres`, `template0` and `template1` are never valid restore targets. |
+| `Restore failed: pre-restore safety backup of '…' failed` | The target could not be dumped before replacement, so it was left untouched. Investigate the target or set `RESTORE_ALLOW_UNREADABLE_TARGET=true` only deliberately. |
 | `role "…" does not exist` | `POSTGRES_USER` does not match the database role. Export the right value. |
 | `pg_restore: error: unsupported version` | The dump was produced by a newer PostgreSQL major. Use a matching image / `POSTGRES_IMAGE`, see the upgrade notes in [infra/backups/README.md](../../infra/backups/README.md). |
 | Restore succeeds but pages error | The dump predates a migration; step 5 must run `migrate`. Check `/diagnostics`. |
@@ -208,11 +221,17 @@ sequence before starting.
 
 ## What is still manual
 
-- **Scheduling.** Nothing runs `backup.sh` or `verify.sh` automatically. Wire them to
-  cron, a systemd timer or the platform scheduler, and alert on a non-zero exit.
-- **Off-host storage.** Dumps currently stay on the same disk as the database. Copy them
-  encrypted to another host or object storage, and define a retention policy (for
-  example 7 daily, 4 weekly, 12 monthly).
+- **Installing the schedule.** `scheduled-backup.sh` runs dump + verification and
+  optional post-verify hook; examples for systemd (`infra/backups/systemd/`, including
+  `backup.env.example`) and cron (`staythecourse-backup.cron`) ship with the repository.
+  Nothing installs or enables them: install the unit/timer or cron entry on the server
+  and alert on a non-zero exit.
+- **Retention policy.** Set `BACKUP_RETENTION_DAYS` (for example 14 or 30) to prune old
+  dump sets when a new backup is written; unset keeps everything. The newest dump is
+  never pruned. There is no weekly/monthly rotation scheme.
+- **Off-host storage.** Dumps stay on the same disk as the database. Use the
+  `BACKUP_POST_VERIFY_HOOK` (or an external job) to copy them encrypted to another host
+  or object storage.
 - **Key custody.** `INTEGRATION_ENCRYPTION_KEY` and `AUTH_SECRET` live in the deployment
   environment or a secret store, never beside a dump; restoring encrypted metadata on a
   fresh stack depends on having the same key available separately.

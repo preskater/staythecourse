@@ -7,6 +7,8 @@ import {
   type BankSyncDependencies,
   type BankSyncResult,
 } from "@/modules/bank/sync";
+import type { ModuleAvailability } from "@/modules/catalog/entitlements";
+import { readWorkspaceModuleAvailability } from "@/modules/catalog/repository";
 
 /**
  * Deferred bank synchronisation (M20-05).
@@ -18,6 +20,17 @@ import {
  * sequential and bounded; a manual refresh today also skips the scheduled pass.
  */
 
+async function budgetAvailability(
+  workspaceId: string,
+  cache?: Map<string, ModuleAvailability>,
+): Promise<ModuleAvailability> {
+  const cached = cache?.get(workspaceId);
+  if (cached) return cached;
+  const availability = await readWorkspaceModuleAvailability(workspaceId, "budget");
+  cache?.set(workspaceId, availability);
+  return availability;
+}
+
 /** Job entry point by identifier; the workspace is looked up server-side. */
 export async function synchroniseBankConnection(
   connectionId: string,
@@ -27,6 +40,11 @@ export async function synchroniseBankConnection(
 
   if (!connection) {
     return { status: "SKIPPED", reason: "NOT_FOUND" };
+  }
+
+  const availability = await budgetAvailability(connection.workspaceId);
+  if (availability !== "AVAILABLE") {
+    return { status: "SKIPPED", reason: availability };
   }
 
   return runBankSync({
@@ -43,8 +61,15 @@ export async function synchroniseAllBankConnections(
   const now = dependencies.now ?? new Date();
   const connections = await listConnectionsForScheduledSync(now);
   const results: BankSyncResult[] = [];
+  const availabilityByWorkspace = new Map<string, ModuleAvailability>();
 
   for (const connection of connections) {
+    const availability = await budgetAvailability(connection.workspaceId, availabilityByWorkspace);
+    if (availability !== "AVAILABLE") {
+      results.push({ status: "SKIPPED", reason: availability });
+      continue;
+    }
+
     results.push(
       await runBankSync({
         workspaceId: connection.workspaceId,

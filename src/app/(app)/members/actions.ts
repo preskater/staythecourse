@@ -39,6 +39,9 @@ import type { WorkspaceRole } from "@/modules/identity/workspace";
 const MANAGE_MESSAGE =
   "Seuls le propriétaire et les administrateurs de l'espace peuvent gérer ses membres.";
 
+const SEAT_LIMIT_MESSAGE =
+  "La limite de sièges de l'offre est atteinte. Retirez un membre ou révoquez une invitation en attente.";
+
 export type InviteMemberActionResult =
   | {
       status: "ok";
@@ -111,6 +114,9 @@ export async function inviteMemberAction(
   }
   if (created.status === "already_member") {
     return rejectedResult("email", "Cette personne est déjà membre de cet espace.");
+  }
+  if (created.status === "seat_limit") {
+    return { status: "error", message: SEAT_LIMIT_MESSAGE };
   }
 
   await recordAuditEventSafely({

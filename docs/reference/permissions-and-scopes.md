@@ -122,19 +122,71 @@ prerequisite deactivates dependants without touching their stored rows.
 | `automation` | Automatisation | — | reserved; no page |
 | `family` | Famille | — | reserved; no page |
 
-- Disabling a module hides its navigation and pages (the page renders a
-  `ModuleDisabled` explanation and reads no module data), makes its Server Actions
-  refuse with not-found, and makes its exports answer `404` JSON before any read.
+- Disabling a module — or excluding it through the workspace's plan (see
+  [Plans and commercial entitlements](#plans-and-commercial-entitlements-m19-07)) — hides
+  its navigation and pages (the page renders a `ModuleDisabled` explanation and reads no
+  module data), makes its Server Actions refuse with not-found, and makes its exports
+  answer `404` JSON before any read.
   Stored rows and configuration stay. The dashboard, alerts and account page are not
   modules; the dashboard shows only active module sections, and alerts of inactive
   modules are hidden and not exported (their stored episodes stay).
 - The catalog lists modules with pages; the `/modules` page lets an owner or admin
-  enable or disable them with their prerequisites. The seed enables
+  enable or disable the entitled ones with their prerequisites. The seed enables
   `budget, real-estate, development` by default (or `SEED_WORKSPACE_MODULES`) and only
   adds missing rows, so a module disabled later stays disabled.
 - Onboarding (`/onboarding`) is a guide over existing flows, not a gate: every step is
   resumable, skipping writes no workspace data, and the source-connection step stays
   locked and reads no connection table until the privacy acknowledgement is recorded.
+
+## Plans and commercial entitlements (M19-07)
+
+A commercial plan is a separate, server-side gate on top of technical module activation.
+There are no pricing values, billing objects or checkout here: the catalog only
+expresses **module sets and a seat limit**.
+
+- `PLAN_CATALOG` (`src/modules/catalog/entitlements.ts`) defines stable, non-priced plans:
+  - `default` — « Complet » : all catalog modules, unlimited seats. A workspace with no
+    `WorkspaceEntitlement` row uses this plan, so existing workspaces, the seed and the
+    demo workspace keep every feature.
+  - `restricted` — « Restreint (exemple) » : placeholder plan with modules `budget`,
+    `real-estate`, `development`, `micro-business` and `seatLimit: 2`.
+- **Effective modules = technical activation AND entitlement.** The resolver applies
+  `activeModules()` to the stored `WorkspaceModule` rows with `enabled` reduced by the
+  plan allowlist, so prerequisites must be both technically active and entitled. An
+  unknown stored plan key fails closed (no module, no new seat). `listMemberships()`
+  returns these effective modules; every page, layout, search, alert filter, export
+  guard and `requireModule` / `requireApiAccess` check therefore enforces the same
+  intersection server-side. Nothing is enforced client-side.
+- **A plan change writes only the entitlement row.** `setWorkspacePlan` validates the key,
+  upserts `WorkspaceEntitlement` and writes an audited `workspace.plan_change` entry.
+  It never touches `WorkspaceModule`, so a plan can disable a feature and a later plan
+  change restores the owner's previous activation choices. There is no plan management
+  UI or billing integration yet; future billing calls this repository hook.
+- **Plan-excluded modules** are hidden from navigation and refused by module guards
+  (`404` / `ModuleDisabled`). `/modules` shows them read-only as « Non inclus dans
+  l'offre » without a toggle; onboarding shows them read-only and refuses a selection
+  containing one; `applyModuleChange` refuses enabling a non-entitled module
+  (`not_entitled`).
+- **Seat limits** count active members (owner included). Creating an invitation checks
+  active members plus live pending invitations (excluding the same address's link being
+  replaced) and refuses with `seat_limit`; accepting or registering re-checks active
+  members atomically under a workspace row lock and refuses without consuming the
+  invitation or creating an account. Pending invitations reserve a seat until accepted,
+  revoked or expired. Existing members are grandfathered when a plan shrinks (no
+  automatic removal); removing a member or revoking a pending invitation frees
+  capacity. An invitation for an existing member consumes no new seat. The members page
+  displays the plan and seat usage and hides the invite form when the cap is reached;
+  the repository and actions remain authoritative. Seat refusal messages name the plan
+  limit, never another workspace's data.
+- **Background jobs and provider imports** resolve the same gate through
+  `moduleAvailability` / `readWorkspaceModuleAvailability`: `AVAILABLE`,
+  `MODULE_DISABLED` or `NOT_ENTITLED` (an unknown plan or a plan-excluded module fails
+  closed). Before any provider call, write or audit entry, GitHub/GitLab sync requires
+  `development`, bank sync requires `budget`, AI provider and Copilot imports require
+  `ai-costs`, and Stripe billing import requires `micro-business`. A skipped run reports
+  `SKIPPED` with that reason (jobs and bank sync) or returns `skippedReason` on the
+  import result; it contacts no provider and writes no snapshot, ledger row or audit
+  event.
 
 ## API and export guards
 

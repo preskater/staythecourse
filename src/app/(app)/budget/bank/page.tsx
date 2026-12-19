@@ -120,6 +120,14 @@ const BANK_NOTICES: Record<
     tone: "warning",
     text: "Demande de synchronisation invalide.",
   },
+  sync_module_disabled: {
+    tone: "warning",
+    text: "Le module Budget est désactivé dans cet espace : la synchronisation bancaire est ignorée.",
+  },
+  sync_not_entitled: {
+    tone: "warning",
+    text: "Le module Budget n'est pas inclus dans l'offre de cet espace : la synchronisation bancaire est ignorée.",
+  },
 };
 
 const secondaryButtonClass =

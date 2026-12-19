@@ -493,8 +493,12 @@ async function main(): Promise<void> {
     data: { id: OTHER_WORKSPACE_ID, name: "Espace fictif B", kind: "COMPANY" },
     select: { id: true, name: true, kind: true },
   });
-  await prisma.workspaceModule.create({
-    data: { workspaceId: workspaceB.id, moduleKey: "budget" },
+  await prisma.workspaceModule.createMany({
+    data: [
+      { workspaceId: workspaceB.id, moduleKey: "budget" },
+      // The failed provider-sync case below needs the development module available.
+      { workspaceId: workspaceB.id, moduleKey: "development" },
+    ],
   });
   const other = await prisma.user.create({
     data: { email: OTHER_EMAIL, name: "Autre fictif", passwordHash: otherPasswordHash },

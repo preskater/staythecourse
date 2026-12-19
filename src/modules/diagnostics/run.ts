@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getPrisma } from "@/lib/db";
 import { listConnections } from "@/modules/integrations/repository";
@@ -11,7 +11,9 @@ import {
   checkEncryptionKey,
   checkMigrations,
   checkVersion,
+  latestBackupFileName,
   type AppliedMigration,
+  type BackupVerification,
   type CheckStatus,
   type DiagnosticCheck,
 } from "./checks";
@@ -37,11 +39,17 @@ export type DiagnosticsProbes = {
   appliedMigrations: () => Promise<AppliedMigration[] | null>;
   expectedMigrations: () => Promise<string[] | null>;
   backupFiles: () => Promise<string[] | null>;
+  /** Reads only the small `.verification.json` of one dump; null when absent/unreadable. */
+  backupVerification: (dumpFileName: string) => Promise<BackupVerification | null>;
   connections: (workspaceId: string) => Promise<Parameters<typeof checkConnections>[0]>;
   env: () => { encryptionKey?: string; authSecret?: string; build?: string };
 };
 
 const PING_TIMEOUT_MS = 3000;
+
+function backupDirectory(): string {
+  return process.env.BACKUP_DIR || join(/* turbopackIgnore: true */ process.cwd(), "infra", "backups");
+}
 
 async function orNull<T>(work: () => Promise<T>): Promise<T | null> {
   try {
@@ -76,11 +84,23 @@ export const systemProbes: DiagnosticsProbes = {
         .map((entry) => entry.name)
         .sort(),
     ),
-  // Names only: the dumps are never opened.
-  backupFiles: () =>
-    orNull(() =>
-      readdir(process.env.BACKUP_DIR || join(/* turbopackIgnore: true */ process.cwd(), "infra", "backups")),
-    ),
+  // Names only: the dumps themselves are never opened.
+  backupFiles: () => orNull(() => readdir(backupDirectory())),
+  backupVerification: (dumpFileName) =>
+    orNull(async () => {
+      const raw: unknown = JSON.parse(
+        await readFile(join(backupDirectory(), dumpFileName.replace(/\.dump$/, ".verification.json")), "utf8"),
+      );
+      if (typeof raw !== "object" || raw === null) return null;
+      const record = raw as { status?: unknown; checkedAt?: unknown };
+      const status =
+        record.status === "verified" ? "verified" : record.status === "failed" ? "failed" : "unknown";
+      const parsed = typeof record.checkedAt === "string" ? new Date(record.checkedAt) : null;
+      return {
+        status,
+        checkedAt: parsed && Number.isFinite(parsed.getTime()) ? parsed : null,
+      };
+    }),
   connections: (workspaceId) => orNull(() => listConnections(workspaceId)),
   env: () => ({
     encryptionKey: process.env.INTEGRATION_ENCRYPTION_KEY,
@@ -104,6 +124,11 @@ export async function runDiagnostics(
     probes.backupFiles(),
     probes.connections(workspaceId),
   ]);
+  const latestBackup = latestBackupFileName(backups);
+  const backupVerification =
+    latestBackup && probes.backupVerification
+      ? await orNull(() => probes.backupVerification(latestBackup))
+      : null;
 
   const checks = [
     checkDatabase(reachable),
@@ -111,7 +136,7 @@ export async function runDiagnostics(
     checkEncryptionKey(env.encryptionKey),
     checkAuthSecret(env.authSecret),
     checkConnections(connections, now),
-    checkBackups(backups, now),
+    checkBackups(backups, now, backupVerification),
     checkVersion(packageJson.version, env.build),
   ];
 

@@ -110,6 +110,29 @@ jobs:
 
           curl -sf -b "$COOKIES" -o /dev/null -w '/dashboard (signed in) %{http_code}\n' http://127.0.0.1:3000/dashboard
 
+  # M19-08: an upgrade rehearsal starts from a database that predates M19, seeds
+  # fictitious baseline rows, deploys the current migrations over them and checks that
+  # nothing was lost and the schema has no drift. The database is disposable.
+  migration-upgrade:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate the Prisma client
+        run: npm run db:generate
+
+      - name: Rehearse an upgrade over pre-M19 data
+        run: ./scripts/migrations/test-migration-upgrade.sh
+
   # SO-04: a backup counts as verified only once it has been restored. This job dumps a
   # throwaway database seeded with fictitious data, restores it into another throwaway
   # container, and checks that corrupt archives are rejected. The dumps stay in a

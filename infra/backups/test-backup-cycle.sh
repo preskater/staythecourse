@@ -45,6 +45,13 @@ if ! docker info > /dev/null 2>&1; then
 fi
 
 step() { echo; echo "== $1"; }
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
 expect_failure() {
   # $1 label, $2 dump, $3 expected reason fragment
   if ./infra/backups/verify.sh "$2" > "${WORK}/out.txt" 2>&1; then
@@ -83,8 +90,19 @@ npx tsx prisma/demo-reset.ts > /dev/null
 npx tsx prisma/backup-fixture.ts seed
 
 step "Backup and verification of a healthy dump"
-DB_CONTAINER="${SOURCE}" ./infra/backups/backup.sh "${WORK}" > /dev/null
+# A fictitious old backup set checks the optional retention pruning.
+printf 'old dump\n' > "${WORK}/dashboard-20200101T000000Z.dump"
+printf 'old checksum\n' > "${WORK}/dashboard-20200101T000000Z.dump.sha256"
+printf '{}\n' > "${WORK}/dashboard-20200101T000000Z.json"
+printf '{}\n' > "${WORK}/dashboard-20200101T000000Z.verification.json"
+BACKUP_RETENTION_DAYS=30 DB_CONTAINER="${SOURCE}" ./infra/backups/backup.sh "${WORK}" > /dev/null
+if [ -e "${WORK}/dashboard-20200101T000000Z.dump" ] || [ -e "${WORK}/dashboard-20200101T000000Z.json" ]; then
+  echo "FAIL: retention did not prune an old backup set" >&2
+  exit 1
+fi
 DUMP="$(ls "${WORK}"/dashboard-*.dump)"
+[ -f "${DUMP}" ] || { echo "FAIL: current backup was pruned" >&2; exit 1; }
+echo "ok: retention pruned the old backup set and kept the new dump"
 [ -f "${DUMP}.sha256" ] || { echo "FAIL: no checksum written" >&2; exit 1; }
 [ -f "${DUMP%.dump}.json" ] || { echo "FAIL: no metadata written" >&2; exit 1; }
 ./infra/backups/verify.sh "${DUMP}"
@@ -102,11 +120,30 @@ for METAFILE in "${DUMP%.dump}.json" "${DUMP%.dump}.verification.json" "${DUMP}.
 done
 echo "ok: metadata counts present and no key or secret plaintext in the small files"
 
+step "Scheduled wrapper dumps, verifies and calls the post-verify hook"
+HOOK_FILE="${WORK}/hook.txt"
+HOOK="./infra/backups/scheduled-backup.sh ${WORK}/scheduled"
+if ! DB_CONTAINER="${SOURCE}" POSTGRES_USER=dashboard POSTGRES_DB=dashboard \
+  BACKUP_POST_VERIFY_HOOK="printf '%s\\n%s\\n' \"\$BACKUP_FILE\" \"\$BACKUP_VERIFICATION\" > '${HOOK_FILE}'" \
+  sh -c "${HOOK}" > "${WORK}/scheduled.log" 2>&1; then
+  cat "${WORK}/scheduled.log" >&2
+  echo "FAIL: scheduled-backup.sh failed" >&2
+  exit 1
+fi
+SCHEDULED_DUMP="$(sed -n '1p' "${HOOK_FILE}")"
+SCHEDULED_VERIFICATION="$(sed -n '2p' "${HOOK_FILE}")"
+[ -f "${SCHEDULED_DUMP}" ] && [ -f "${SCHEDULED_VERIFICATION}" ] \
+  || { echo "FAIL: scheduled-backup hook was not given the new dump paths" >&2; exit 1; }
+grep -q '"status": "verified"' "${SCHEDULED_VERIFICATION}" \
+  || { echo "FAIL: scheduled-backup left the new dump unverified" >&2; exit 1; }
+echo "ok: scheduled-backup.sh dumped, verified and invoked the hook"
+
 step "Restore rehearsal with restore.sh into the throwaway database"
 # DB_CONTAINER keeps the rehearsal off the compose `db` service: the dump is
 # restored into a second database of the throwaway container only.
 RESTORED_DB="restore_check_$$"
 DB_CONTAINER="${SOURCE}" POSTGRES_USER=dashboard \
+RESTORE_CONFIRM_TARGET="${RESTORED_DB}" RESTORE_SAFETY_DIR="${WORK}/safety" \
   ./infra/backups/restore.sh "${DUMP}" "${RESTORED_DB}" > /dev/null
 count_in_restored() {
   docker exec "${SOURCE}" psql -U dashboard -d "${RESTORED_DB}" -tA -c "$1" | tr -d '\r'
@@ -124,6 +161,23 @@ echo "ok: restore.sh restored ${RESTORED_TABLES} tables and ${RESTORED_MIGRATION
 step "Content verification of the restored database (scopes, amounts, links, secrets)"
 RESTORED_URL="postgresql://dashboard:dashboard@127.0.0.1:${PORT}/${RESTORED_DB}?schema=public"
 DATABASE_URL="${RESTORED_URL}" npx tsx prisma/backup-fixture.ts verify
+
+step "Restore confirmation and pre-restore safety backup"
+if DB_CONTAINER="${SOURCE}" POSTGRES_USER=dashboard \
+  ./infra/backups/restore.sh "${DUMP}" "${RESTORED_DB}" > "${WORK}/restore-unconfirmed.txt" 2>&1; then
+  echo "FAIL: restore.sh accepted a target without confirmation" >&2
+  exit 1
+fi
+grep -q "RESTORE_CONFIRM_TARGET" "${WORK}/restore-unconfirmed.txt" || { echo "FAIL: unconfirmed restore failed for an unexpected reason" >&2; cat "${WORK}/restore-unconfirmed.txt" >&2; exit 1; }
+SENTINEL="$(count_in_restored "SELECT count(*) FROM \"Transaction\" WHERE id = 'fixture-tx-private' AND scope = 'PRIVATE' AND \"amount\" = -123.45")"
+[ "${SENTINEL}" = "1" ] || { echo "FAIL: unconfirmed restore touched the target" >&2; exit 1; }
+DB_CONTAINER="${SOURCE}" POSTGRES_USER=dashboard \
+RESTORE_CONFIRM_TARGET="${RESTORED_DB}" RESTORE_SAFETY_DIR="${WORK}/safety" \
+  ./infra/backups/restore.sh "${DUMP}" "${RESTORED_DB}" > /dev/null
+SAFETY_DUMP="$(ls "${WORK}"/safety/"${RESTORED_DB}"-pre-restore-*.dump 2>/dev/null | head -1)"
+[ -n "${SAFETY_DUMP}" ] && [ -f "${SAFETY_DUMP}.sha256" ] || { echo "FAIL: restore.sh wrote no pre-restore safety backup" >&2; exit 1; }
+[ "$(cut -d' ' -f1 < "${SAFETY_DUMP}.sha256")" = "$(sha256 "${SAFETY_DUMP}")" ] || { echo "FAIL: safety backup checksum does not match" >&2; exit 1; }
+echo "ok: restore.sh requires confirmation and dumps the existing target first"
 
 step "Failure path: truncated archive, original checksum"
 SIZE="$(wc -c < "${DUMP}" | tr -d ' ')"
@@ -146,6 +200,7 @@ step "Failure paths: restore.sh rejects corrupt archives without touching the ta
 expect_restore_failure() {
   # $1 label, $2 dump, $3 expected message fragment
   if DB_CONTAINER="${SOURCE}" POSTGRES_USER=dashboard \
+    RESTORE_CONFIRM_TARGET="${RESTORED_DB}" RESTORE_SAFETY_DIR="${WORK}/safety" \
     ./infra/backups/restore.sh "$2" "${RESTORED_DB}" > "${WORK}/restore-out.txt" 2>&1; then
     echo "FAIL: restore.sh accepted $1" >&2
     exit 1

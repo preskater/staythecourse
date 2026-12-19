@@ -58,7 +58,9 @@ export type BankSyncSkipReason =
   | "IDENTITY_UNREADABLE"
   | "REAUTH_REQUIRED"
   | "DAILY_LIMIT"
-  | "REFRESH_COOLDOWN";
+  | "REFRESH_COOLDOWN"
+  | "MODULE_DISABLED"
+  | "NOT_ENTITLED";
 
 export type BankSyncResult =
   | {

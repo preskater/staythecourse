@@ -28,7 +28,7 @@ fixes it. The **Diagnostic** page has two tabs: **Système** (`/diagnostics`, SO
 | **Clé de chiffrement des jetons** | Presence and base64/32-byte validity of `INTEGRATION_ENCRYPTION_KEY` | Error when missing or invalid | [Token and secret rotation](./token-rotation.md) |
 | **Secret de session** | Presence and minimum length of `AUTH_SECRET` | Error when missing or shorter than 32 characters | [Token and secret rotation](./token-rotation.md) |
 | **Connexions GitHub / GitLab** | Connection status, last success, stored safe error | Warning for not connected, never synced or older than 7 days; error for a failed last attempt | [Failed synchronisation recovery](./failed-synchronisation.md) |
-| **Dernière sauvegarde** | Newest `dashboard-<timestamp>.dump` **file name** under `BACKUP_DIR`; the dump is never opened | Error when none exists; warning when older than 7 days or when the folder is not visible | [Backup and restore](./backup-restore.md) |
+| **Dernière sauvegarde** | Newest `dashboard-<timestamp>.dump` **file name** under `BACKUP_DIR` and its small `.verification.json` sidecar (`status`, `checkedAt`); the dump is never opened | Error when none exists or the newest verification failed; warning when unverified/missing sidecar, older than 7 days, or the folder is not visible; OK when the newest verified dump is at most 7 days old | [Backup and restore](./backup-restore.md) |
 | **Version** | `package.json` version, plus `APP_VERSION` when set | Informational | — |
 
 The page shows the worst status of all checks in a banner: at least one error, or at
@@ -77,8 +77,9 @@ shows the re-read window (last success − 7 days, or from the start) and AI sho
 
 Two honest limits worth remembering:
 
-- **Backup age is not restorability.** A file named today may not restore. Only
-  `./infra/backups/verify.sh` proves that.
+- **The backup row reads the newest dump's verification result, not a fresh restore.**
+  A verified file from today still came from an earlier `verify.sh` run; only running
+  `./infra/backups/verify.sh` on the current dump proves it restores.
 - **Connection status is the last stored result.** It does not probe the provider on
   page load. A token revoked a minute ago still reads `CONNECTED` until the next run.
 
@@ -91,7 +92,7 @@ Two honest limits worth remembering:
 | Encryption key missing or invalid | Presence of `INTEGRATION_ENCRYPTION_KEY` in the service environment | [Token and secret rotation](./token-rotation.md); stored tokens must be re-entered after a key change. |
 | Session secret missing or too short | `AUTH_SECRET` in the service environment | Rotate it; every session will be signed out. |
 | Connection in error, stale or never synced | `/integrations` run history and safe error code | [Failed synchronisation recovery](./failed-synchronisation.md). |
-| No backup, or older than 7 days | `ls -1t infra/backups/dashboard-*.dump \| head -1` on the host | Take and verify one: [Backup and restore](./backup-restore.md). |
+| No backup, verification failed or unverified, or older than 7 days | `ls -1t infra/backups/dashboard-*.dump \| head -1` on the host, then read its `.verification.json` | Take and verify one: [Backup and restore](./backup-restore.md). |
 | Backup folder not visible | `BACKUP_DIR` and the read-only mount of `./infra/backups` in `compose.yaml` | Fix the mount; do not copy dumps into the image. |
 | Version shows no build identifier | `APP_VERSION` was not set at deploy time | Optional; set it to the commit hash for support. |
 
@@ -141,7 +142,8 @@ the scripts do not read `.env`, and neither does this command.
 - Where a pagination cursor stands: no connector persists one, and the Stripe billing
   connector has no connection UI and is absent from the page.
 - Host health: memory, disk, CPU, TLS certificate expiry, proxy configuration.
-- Whether a scheduler exists at all (none ships with the repository).
+- Whether a scheduler is installed: `infra/backups/systemd/` and the cron example
+  ship, but nothing installs or enables them.
 - Request-level latency or errors; use the proxy and application logs for those.
 
 ## Routine
@@ -150,6 +152,6 @@ the scripts do not read `.env`, and neither does this command.
 | --- | --- |
 | After every deploy | `/diagnostics` after signing in; database, migrations, keys and version must be OK |
 | After a migration | Migrations OK, no pending, one data page opens |
-| Weekly, or on a schedule | Newest backup verified; restore rehearsal on a throwaway container |
+| Weekly, or on a schedule | Newest backup verified by diagnostics (`.verification.json`); restore rehearsal on a throwaway container |
 | When a token is rotated | Connection synchronises; the page returns to OK |
 | Before an incident report | Capture the page, the run history and the relevant logs; never a dump or a token |

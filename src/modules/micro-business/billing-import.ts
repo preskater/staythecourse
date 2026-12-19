@@ -1,6 +1,8 @@
 import Decimal from "decimal.js";
 import { reconcileTotals, type ReconciliationResult } from "@/lib/reconciliation";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
+import type { ModuleSkipReason } from "@/modules/catalog/entitlements";
+import { readWorkspaceModuleAvailability } from "@/modules/catalog/repository";
 import { ProviderError } from "@/modules/integrations/adapter";
 import type {
   BillingPageOutcome,
@@ -58,6 +60,8 @@ export type BillingImportResult = {
   /** Exact matches applied automatically after the upserts (M16-03). */
   matched: { metadataMatched: number; parentMatched: number };
   reconciliation: ReconciliationResult;
+  /** Present only when the workspace module is unavailable; no provider call was made. */
+  skippedReason?: ModuleSkipReason;
 };
 
 export type BillingWindowTotals = {
@@ -117,6 +121,20 @@ export async function importStripeBilling(
   input: BillingImportInput,
   dependencies: Partial<BillingImportDependencies> = {},
 ): Promise<BillingImportResult> {
+  const availability = await readWorkspaceModuleAvailability(input.workspaceId, "micro-business");
+  if (availability !== "AVAILABLE") {
+    const emptyListing: BillingListingResult = { imported: 0, nextCursor: null, stoppedBy: null };
+    return {
+      customers: emptyListing,
+      invoices: emptyListing,
+      payments: emptyListing,
+      refunds: emptyListing,
+      matched: { metadataMatched: 0, parentMatched: 0 },
+      reconciliation: { status: "INCOMPLETE", currencies: [] },
+      skippedReason: availability,
+    };
+  }
+
   const { provider, adapter, windowTotals, now } = { ...DEFAULTS, now: () => new Date(), ...dependencies };
   const fetchedAt = now();
   const audit = (outcome: "SUCCESS" | "FAILED", metadata: Record<string, unknown>) =>

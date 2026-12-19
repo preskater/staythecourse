@@ -37,6 +37,8 @@ against the source documents.
   no completion is stored.
 - A scheduler inside the web process: synchronisations, bank sync, retention cleanup
   and backups are manual actions or external jobs.
+- Billing, invoicing, checkout and pricing: the entitlement hooks only express
+  non-priced module sets and seat limits.
 
 ## Known gaps by area
 
@@ -55,6 +57,19 @@ against the source documents.
 - There is no workspace switcher in the interface yet: a session always resolves the
   user's oldest membership, so a user belonging to several workspaces only reaches the
   oldest one through the UI.
+- **Commercial entitlement hooks (M19-07)** exist without pricing: a code plan catalog
+  (`default` permissive, `restricted` placeholder with four modules and a two-seat cap),
+  a per-workspace `WorkspaceEntitlement` plan key, server-side effective-module
+  resolution and seat checks on invitations/acceptance. There is no billing, invoice,
+  checkout, pricing value, plan-management UI or self-service plan change; an operator/
+  future billing hook assigns plans with `setWorkspacePlan`. Unknown plan keys fail
+  closed. Seat limits reserve capacity with live pending invitations at invite time,
+  check active members at acceptance, and grandfather existing members when a plan
+  shrinks; there are no per-module feature flags beyond module sets and seat counts.
+  Background jobs and provider import entry points (GitHub/GitLab sync, bank sync,
+  AI provider/Copilot imports, Stripe billing import) check the same effective-module
+  gate and skip with an explicit `MODULE_DISABLED` or `NOT_ENTITLED` reason before any
+  provider call, write or audit entry.
 
 ### Retention and privacy
 
@@ -65,7 +80,8 @@ against the source documents.
   there is no per-field opt-out or configurable minimisation; the only control is
   disabling a module or disconnecting a provider.
 - No automatic session/invitation/bank-state row cleanup; the cleanup job is not
-  scheduled and backups have no built-in retention, encryption or off-host copy.
+  scheduled. Backup retention is opt-in (`BACKUP_RETENTION_DAYS` prunes old dump sets
+  after a new backup is written); dump encryption and off-host copies remain manual.
 - The database itself is not encrypted at rest by the application; credentials are
   encrypted, but disk/dump storage relies on the host.
 - Quote payment accounts store the seller's own IBAN/BIC for printing, unlike the bank
@@ -193,7 +209,9 @@ against the source documents.
   events and never change recognised revenue. Currencies are never converted; a
   project in another currency has its own rows.
 - Recommendations exist only for budget envelopes (M8-05) and are deterministic; there
-  is no M17 recommendation framework, and no commercial entitlement hooks yet (M19-07).
+  is no M17 recommendation framework. Commercial entitlement hooks exist (M19-07, see
+  [Permissions and scopes](./permissions-and-scopes.md#plans-and-commercial-entitlements-m19-07)),
+  but billing and pricing are deliberately absent.
 
 ### Budget, real estate and operations
 
@@ -218,13 +236,18 @@ against the source documents.
   validation awaits a licensed production mandator. A transfer between two linked bank
   accounts imports as separate rows. The bank sync needs an external scheduler and is
   capped at four updates per connection per UTC day (60-second manual cooldown).
-- No backups scheduled, no off-host copies, no backup retention, no encryption of the
-  dump by the scripts, no unauthenticated health endpoint, and `restore.sh` drops and
-  replaces its target database (not a merge or point-in-time recovery). See
+- No backups are scheduled by default: `scheduled-backup.sh` and systemd/cron examples
+  ship for the operator to install, with opt-in retention pruning
+  (`BACKUP_RETENTION_DAYS`). There are still no off-host copies and no encryption of
+  the dump by the scripts, and no unauthenticated health endpoint. `restore.sh`
+  requires `RESTORE_CONFIRM_TARGET`, writes a pre-restore safety dump when the target
+  exists, and drops and replaces its target database (not a merge or point-in-time
+  recovery). See
   [Backup and restore](../operations/backup-restore.md#what-is-still-manual).
 - The demo workspace (`demo-workspace`) is reserved and rebuilt by
   `npm run demo:reset`; it is separate from production data and contains fictitious
   rows only.
 - Module keys `automation` and `family` are reserved in the catalog and have no pages.
-- A commercial multi-tenant/SaaS launch is not implemented in this codebase; it would
-  require its own entitlement, isolation, finAPI onboarding and legal review.
+- A commercial multi-tenant/SaaS launch is not implemented in this codebase; the
+  non-priced entitlement hooks above cover module sets and seats only, and a launch
+  would still require billing, isolation, finAPI onboarding and legal review.

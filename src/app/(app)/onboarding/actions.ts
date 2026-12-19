@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth/guard";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
 import { validateModuleSelection } from "@/modules/catalog/catalog";
+import { readWorkspacePlan } from "@/modules/catalog/repository";
 import { hasPermission } from "@/modules/identity/permissions";
 import {
   completableStepSchema,
@@ -85,6 +86,10 @@ export async function saveModulesAction(formData: FormData): Promise<void> {
   const requested = formData.getAll("modules").map((value) => String(value));
   const selection = validateModuleSelection(requested);
   if (selection.status !== "ok") to({ step: "MODULES", status: "invalid" });
+
+  const plan = await readWorkspacePlan(user.workspace.id);
+  const notEntitled = selection.modules.some((key) => !plan.allowedModules.includes(key));
+  if (notEntitled) to({ step: "MODULES", status: "not_entitled" });
 
   let changes: ModuleActivationChange[] = [];
   const saved = await writeOrError(async () => {

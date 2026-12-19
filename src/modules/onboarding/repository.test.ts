@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const applyModuleChangeMock = vi.fn();
+const readWorkspacePlanMock = vi.fn();
 
 vi.mock("@/modules/catalog/repository", () => ({
   applyModuleChange: (...args: unknown[]) => applyModuleChangeMock(...args),
+  readWorkspacePlan: (...args: unknown[]) => readWorkspacePlanMock(...args),
 }));
 
 const findOnboardingMock = vi.fn();
@@ -57,6 +59,23 @@ beforeEach(() => {
   updateWorkspaceMock.mockResolvedValue({});
   findModulesMock.mockResolvedValue([]);
   applyModuleChangeMock.mockResolvedValue({ status: "ok" });
+  readWorkspacePlanMock.mockResolvedValue({
+    planKey: "default",
+    label: "Complet",
+    allowedModules: [
+      "budget",
+      "real-estate",
+      "development",
+      "ai-costs",
+      "agents",
+      "micro-business",
+      "profitability",
+      "automation",
+      "family",
+    ],
+    seatLimit: null,
+    known: true,
+  });
 });
 
 describe("getOnboardingState", () => {
@@ -220,6 +239,23 @@ describe("applyModuleSelection", () => {
     await expect(applyModuleSelection("ws-1", ["profitability"])).rejects.toThrow(
       "module selection refused",
     );
+  });
+
+  it("ignores stored plan-excluded rows instead of disabling their technical activation", async () => {
+    findModulesMock.mockResolvedValue([
+      { moduleKey: "budget", enabled: true },
+      { moduleKey: "ai-costs", enabled: true },
+    ]);
+    readWorkspacePlanMock.mockResolvedValue({
+      planKey: "restricted",
+      label: "Restreint (exemple)",
+      allowedModules: ["budget", "real-estate", "development", "micro-business"],
+      seatLimit: 2,
+      known: true,
+    });
+
+    expect(await applyModuleSelection("ws-1", ["budget"])).toEqual([]);
+    expect(applyModuleChangeMock).not.toHaveBeenCalled();
   });
 });
 

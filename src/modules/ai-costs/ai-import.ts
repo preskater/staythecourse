@@ -1,5 +1,7 @@
 import type Decimal from "decimal.js";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
+import type { ModuleSkipReason } from "@/modules/catalog/entitlements";
+import { readWorkspaceModuleAvailability } from "@/modules/catalog/repository";
 import { ProviderError } from "@/modules/integrations/adapter";
 import type {
   AiPageOutcome,
@@ -42,6 +44,8 @@ export type AiImportResult = {
   usageStoppedBy: AiPageStop | null;
   warnings: AiSyncWarning[];
   reconciliation: ReconciliationResult;
+  /** Present only when the workspace module is unavailable; no provider call was made. */
+  skippedReason?: ModuleSkipReason;
 };
 
 export type AiProviderTotals = (request: Omit<AiPageRequest, "cursor">) => Promise<{
@@ -105,6 +109,21 @@ export async function importAiProvider(
   input: AiImportInput,
   dependencies: AiImportDependencies,
 ): Promise<AiImportResult> {
+  const availability = await readWorkspaceModuleAvailability(input.workspaceId, "ai-costs");
+  if (availability !== "AVAILABLE") {
+    return {
+      linesImported: 0,
+      nextCursor: null,
+      stoppedBy: null,
+      usageLinesImported: null,
+      usageNextCursor: null,
+      usageStoppedBy: null,
+      warnings: [],
+      reconciliation: { status: "INCOMPLETE", currencies: [] },
+      skippedReason: availability,
+    };
+  }
+
   const { provider, adapter, organizationTotals, now } = dependencies;
   const audit = (outcome: "SUCCESS" | "FAILED", metadata: Record<string, unknown>) =>
     recordAuditEventSafely({

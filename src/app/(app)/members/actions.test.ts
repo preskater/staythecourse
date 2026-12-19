@@ -131,6 +131,19 @@ describe("inviteMemberAction", () => {
     expect(result.status).toBe("invalid");
     expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
   });
+
+  it("reports the plan seat limit without auditing a change that did not happen", async () => {
+    createWorkspaceInvitationMock.mockResolvedValue({ status: "seat_limit" });
+
+    const result = await inviteMemberAction({ email: "person@example.test", role: "MEMBER" });
+
+    expect(result).toEqual({
+      status: "error",
+      message: expect.stringContaining("limite de sièges"),
+    });
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+    expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("revokeInvitationAction", () => {

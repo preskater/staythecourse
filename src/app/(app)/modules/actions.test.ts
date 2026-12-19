@@ -79,4 +79,17 @@ describe("setModuleEnabledAction", () => {
     expect((await setModuleEnabledAction({ key: "budget", enabled: "yes" })).status).toBe("invalid");
     expect(applyModuleChangeMock).toHaveBeenCalledTimes(1);
   });
+
+  it("refuses enabling a module excluded by the workspace plan without auditing", async () => {
+    applyModuleChangeMock.mockResolvedValue({ status: "not_entitled", key: "ai-costs" });
+
+    const result = await setModuleEnabledAction({ key: "ai-costs", enabled: true });
+
+    expect(result).toMatchObject({
+      status: "invalid",
+      message: "Ce module n'est pas inclus dans l'offre de l'espace.",
+    });
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+    expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
 });
