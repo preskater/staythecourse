@@ -56,6 +56,23 @@ export function toDateOnlyString(value: Date): string {
   return value.toISOString().slice(0, 10);
 }
 
+/** The calendar day an instant falls on in `timeZone`, as a date-only value at UTC midnight. */
+export function dateOnlyInTimeZone(
+  value: Date,
+  timeZone: string = DEFAULT_TIME_ZONE,
+): Date {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(value);
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((candidate) => candidate.type === type)?.value ?? "";
+
+  return parseDateOnly(`${part("year")}-${part("month")}-${part("day")}`);
+}
+
 /**
  * Today's calendar day in the owner's time zone, as a date-only value at UTC midnight.
  *
@@ -68,16 +85,7 @@ export function todayDateOnly(
   timeZone: string = DEFAULT_TIME_ZONE,
   now: Date = new Date(),
 ): Date {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(now);
-  const part = (type: Intl.DateTimeFormatPartTypes): string =>
-    parts.find((candidate) => candidate.type === type)?.value ?? "";
-
-  return parseDateOnly(`${part("year")}-${part("month")}-${part("day")}`);
+  return dateOnlyInTimeZone(now, timeZone);
 }
 
 /** Parses `YYYY-MM-DD` into a date-only value at UTC midnight. */

@@ -446,6 +446,7 @@ const MODULES = {
   billingConnections: () => import("@/modules/micro-business/billing-connections.repository"),
   billing: () => import("@/modules/micro-business/billing.repository"),
   billingMatching: () => import("@/modules/micro-business/billing-matching.repository"),
+  cashForecast: () => import("@/modules/micro-business/cash-forecast.repository"),
 };
 
 async function firstQueriesOf(fn: (...args: unknown[]) => unknown, name: string) {
