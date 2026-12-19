@@ -48,6 +48,7 @@ import {
   parseBudgetRecommendationAction,
   parseBudgetRecommendationPreviousState,
   type BudgetRecommendation,
+  type BudgetRecurringRow,
   type RecommendationBudgetRow,
   type RecommendationHistoryRow,
 } from "./recommendations";
@@ -2556,6 +2557,57 @@ export async function listRecommendationHistory(
     })),
     truncated,
   };
+}
+
+/**
+ * Shared-account recurring definitions that may have an occurrence in the target month.
+ *
+ * Only `SHARED` accounts qualify: a private account's series never enters a household
+ * recommendation. The pure generator narrows further with `occurrenceDatesForMonth` and
+ * the category/currency match.
+ */
+export async function listRecommendationRecurring(
+  viewer: Viewer,
+  target: { year: number; month: number },
+): Promise<BudgetRecurringRow[]> {
+  const start = new Date(Date.UTC(target.year, target.month - 1, 1));
+  const end = new Date(Date.UTC(target.year, target.month, 1));
+  const rows = await getPrisma().recurringEntry.findMany({
+    where: {
+      workspaceId: viewer.workspaceId,
+      categoryId: { not: null },
+      type: { in: ["INCOME", "EXPENSE"] },
+      account: { scope: "SHARED" },
+      startDate: { lt: end },
+      OR: [{ endDate: null }, { endDate: { gte: start } }],
+    },
+    orderBy: [{ startDate: "asc" }, { id: "asc" }],
+    select: {
+      categoryId: true,
+      type: true,
+      amount: true,
+      frequency: true,
+      startDate: true,
+      endDate: true,
+      account: { select: { currency: true } },
+    },
+  });
+
+  return rows.flatMap((row) =>
+    row.categoryId && (row.type === "INCOME" || row.type === "EXPENSE")
+      ? [
+          {
+            categoryId: row.categoryId,
+            type: row.type,
+            amount: new Decimal(row.amount.toString()),
+            currency: assertCurrency(row.account.currency),
+            frequency: row.frequency as RecurrenceFrequency,
+            startDate: row.startDate,
+            endDate: row.endDate,
+          },
+        ]
+      : [],
+  );
 }
 
 /** The shared envelopes of the target month, oldest first. */

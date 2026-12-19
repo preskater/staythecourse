@@ -10,11 +10,12 @@ import {
 } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
 import { requireUser } from "@/lib/auth/guard";
-import { todayDateOnly } from "@/lib/dates";
+import { isValidMonthKey, todayDateOnly } from "@/lib/dates";
 import { publicEnv } from "@/lib/env";
 import type { SearchParamsInput } from "@/lib/search-params";
 import { hasModule } from "@/modules/catalog/catalog";
 import { hasPermission } from "@/modules/identity/permissions";
+import { viewerOf } from "@/modules/identity/scope";
 import { toAiBudgetRows } from "@/modules/ai-costs/budgets";
 import {
   buildAiCostOverview,
@@ -118,6 +119,11 @@ export default async function AiCostsPage({
   }
 
   if (tab === "budgets") {
+    const requestedMonth = typeof params.month === "string" ? params.month : null;
+    const monthKey = isValidMonthKey(requestedMonth)
+      ? requestedMonth
+      : cycle.start.toISOString().slice(0, 7);
+
     return (
       <>
         <PageHeader
@@ -126,9 +132,9 @@ export default async function AiCostsPage({
         />
         <AiCostsTabs current="budgets" />
         <BudgetsSection
-          workspaceId={user.workspace.id}
+          viewer={viewerOf(user)}
           canWrite={hasPermission(user.workspace.role, "write")}
-          cycle={cycle}
+          monthKey={monthKey}
         />
       </>
     );

@@ -46,9 +46,9 @@ const VIEWER = { workspaceId: "ws-1", userId: "user-1" };
 const WRITABLE = { OR: [{ scope: "SHARED" }, { userId: "user-1" }] };
 
 const EVIDENCE: BudgetRecommendation["evidence"] = {
-  formulaVersion: 1,
-  windowMonths: 6,
-  windowFrom: "2026-05",
+  formulaVersion: 2,
+  windowMonths: 24,
+  windowFrom: "2024-11",
   windowTo: "2026-10",
   sampleMonths: ["2026-05", "2026-06", "2026-07"],
   monthlyTotals: ["100.00", "100.00", "100.00"],
@@ -60,13 +60,24 @@ const EVIDENCE: BudgetRecommendation["evidence"] = {
   trendPercent: "0.0",
   aboveBudgetMonths: null,
   currentBudget: null,
+  baseline: "100.00",
+  seasonal: {
+    applied: false,
+    targetMonth: "11",
+    sameMonthSamples: [],
+    sameMonthMedian: null,
+    status: "insufficient-samples",
+  },
+  recurringTotal: "0.00",
+  recurringCount: 0,
+  recurringApplied: false,
 };
 
 const RECOMMENDATION: BudgetRecommendation = {
   kind: "BUDGET_ENVELOPE",
   subjectKey: "cat-1|EUR",
   periodKey: "2026-11",
-  formulaVersion: 1,
+  formulaVersion: 2,
   confidence: "LOW",
   categoryId: "cat-1",
   categoryName: "Courses",

@@ -24,7 +24,7 @@ the pages that consume it.
 | `integrations` | Read-only GitHub and GitLab connections, provider adapters, snapshots, GitHub delivery history (M14-02). | `domain.ts`, `adapter.ts`, `github.ts`, `github-delivery.ts`, `github-delivery.query.ts`, `gitlab.ts`, `repository.ts` |
 | `bank` | Read-only bank connections through finAPI Access and hosted Web Form 2.0 (M20-02 to M20-06): client and user tokens, connection lifecycle, single-use authorisation state, revocation, workspace-scoped account links, an idempotent insert-only transaction import with tombstones, an atomic per-connection run lock, manual/scheduled triggers with provider limits and persisted counters. No bank credential or full IBAN is stored; personal workspaces are owner-only. Scheduling is an external job. | `config.ts`, `finapi-client.ts`, `domain.ts`, `connection-service.ts`, `sync.ts`, `repository.ts` |
 | `alerts` | Deterministic warning engine: rule configuration, one bounded evaluation pass, episode lifecycle (fingerprint suppression, dismissal). Rules sit next to their data: `budget/alerts.ts`, `integrations/alerts.ts`, `real-estate/alerts.ts`. | `domain.ts`, `lifecycle.ts`, `refresh.ts`, `repository.ts` |
-| `recommendations` | Shared recommendation framework (M17-01): proposal identity, decision statuses and lifecycle rules, snooze deadlines, workspace-scoped decision reads and one-time outcome recording. Kind-specific generators and apply/undo handlers stay with their module (budget envelopes in `budget/recommendations.ts` and `budget/repository.ts`). | `domain.ts`, `repository.ts` |
+| `recommendations` | Shared recommendation framework (M17-01 / M17-02): proposal identity, decision statuses and lifecycle rules, snooze deadlines, shared monthly-series statistics (24-month window, median/upper median, seasonality, trend), workspace-scoped decision reads and one-time outcome recording. Kind-specific generators and apply/undo handlers stay with their module (budget envelopes in `budget/recommendations.ts` and `budget/repository.ts`; AI spend thresholds in `ai-costs/recommendations.ts` and `ai-costs/repository.ts`). | `domain.ts`, `statistics.ts`, `repository.ts` |
 | `search` | Global search across the owner's own entities and provider snapshots, one bounded and grouped result set per query. | `domain.ts`, `repository.ts` |
 | `dashboard` | Read-only aggregation for the home page, plus the situation summary exported as Markdown. | `queries.ts`, `summary.ts`, `summary-markdown.ts` |
 | `audit` | Append-only trail of security-sensitive and data-changing actions: authentication, credentials, ledger writes, rates, modules, integrations, exports and operator procedures. Codes, references, counts and calendar days only. | `domain.ts`, `repository.ts` |
@@ -928,14 +928,17 @@ stay plain server-rendered SVG with no dependency.
 An indicator is only displayed once its definition is written down, which is
 what this section is for.
 
-### Recommendation framework (M17-01)
+### Recommendation framework (M17-01 / M17-02)
 
 A recommendation is an **explainable proposal**, never a silent financial mutation.
-Generators are deterministic and pure, compute on read from shared rows only, and
-document their evidence fields and formula next to their kind — budget envelopes live
-in `modules/budget/recommendations.ts`. Nothing is written until the owner decides;
+Generators are deterministic and pure, compute on read, and document their evidence
+fields and formula next to their kind — shared statistics in
+`modules/recommendations/statistics.ts`, budget envelopes in
+`modules/budget/recommendations.ts`, AI spend thresholds in
+`modules/ai-costs/recommendations.ts`. Nothing is written until the owner decides;
 accepting recomputes the proposal from the session, refuses a stale or forged payload,
-and requires the owning module's `write` permission (for budget envelopes: `budget`).
+and requires the owning module's `write` permission (`budget` for envelopes, `ai-costs`
+for AI caps).
 
 Each proposal is identified by `kind`, `subjectKey`, `periodKey` and `formulaVersion`,
 unique per workspace (`Recommendation`). Only decisions are stored, with the evidence,
@@ -955,18 +958,55 @@ holds exactly what acceptance wrote (same amount; a created shared envelope stil
 present and shared). If the target was edited or deleted since, undo is refused and
 touches nothing — it never overwrites a later decision.
 
-**Confidence** is a discrete `LOW | MEDIUM | HIGH`, derived by a rule each kind
-documents. For budget envelopes it follows the sample-month count: 3 = LOW, 4–5 =
-MEDIUM, 6 = HIGH; fewer than three samples produce no proposal.
+**Statistics (M17-02).** Shared deterministic series statistics, documented in
+`modules/recommendations/statistics.ts`:
+
+- window: the 24 complete months before the target month; a sample month is a month of
+  the window with data for the subject and currency; fewer than three samples produces
+  no proposal;
+- measures: overall median, **upper median** (median of the sorted upper half) for
+  caps, average, min, max, and trend (recent half against earlier half, ±10 % stable);
+  trend is evidence only, never extrapolated;
+- **seasonality**: the baseline is the target calendar month's median (or upper median)
+  when that month has samples in at least two distinct years AND the series has at
+  least 12 sample months; otherwise it is the measure over all samples. Insufficient
+  data never invents a seasonal adjustment;
+- **confidence**: 3 sample months = LOW, 4–5 = MEDIUM, 6+ = HIGH; fewer than three
+  samples produces nothing.
+
+**Budget envelopes — `BUDGET_ENVELOPE`, formula version 2.** Shared transactions only,
+over the 24-month window; monthly totals follow the M8-05 rules (expenses as positive
+magnitude, refunds reducing; income as received; transfers excluded). Baseline = the
+statistics median (seasonal when supported). Shared-account `RecurringEntry` rows of the
+same category, direction and currency with an occurrence in the target month
+(`occurrenceDatesForMonth`) form a **floor**: proposal = `max(baseline, recurring
+total)`, so confirmed recurring history is never added twice. The floor never exposes a
+private account's series. Formula v2 re-opens v1 decisions for the same month; v1 rows
+stay in the database and audit trail.
+
+**AI spend thresholds — `AI_SPEND_THRESHOLD`, formula version 1.** Targets: one
+workspace-wide cap per currency with history (create or adjust) plus every existing
+`AiBudget` scope with enough history (adjust). History is the bounded CostEntry read over
+the same 24-month window, aggregated by the AI budget scope rules; a sample month is a
+month with any entry in scope, and its metered value excludes entries tagged
+`subscription`. Scheduled subscription renewals in the target month
+(`occurrenceDatesForMonth` + `periodCost`, cancellation respected, same currency) are
+added only where renewal entries are attributed to the scope in the existing spend
+rule (`workspace` all; `developer` ownerId match; provider/project/client/agent
+unattributed → 0). Proposal = `scheduled recurring + upper-median baseline` (seasonal
+target-month upper median when supported), rounded half-up; skipped when not positive or
+equal to the current cap. Nothing is converted across currencies.
 
 **Outcome** is recorded once per accepted recommendation by the kind's evaluator, when
 the target month is closed (the month key is before the current one). For budget
 envelopes, shared totals of the target month follow the generator rules (expenses as a
 positive magnitude, refunds reducing; income as received; transfers excluded): an
 expense total at or below the envelope is `WITHIN_ENVELOPE`, above is `EXCEEDED`; income
-at or above is `TARGET_MET`, below is `BELOW_TARGET`. A truncated month read leaves the
-outcome unrecorded rather than guessing. Outcomes also record their measured total,
-envelope and difference.
+at or above is `TARGET_MET`, below is `BELOW_TARGET`. For AI caps, actual scope spend of
+the closed month above the applied cap is `EXCEEDED`, otherwise `WITHIN_CAP`; a month
+with no entry in scope stays unrecorded (missing data is not zero). A truncated read
+leaves the outcome unrecorded rather than guessing. Outcomes also record their measured
+total, envelope/cap and difference.
 
 Every decision is audited (`recommendation.accept`, `.dismiss`, `.snooze`, `.undo`,
 `.outcome`) with kind, status/outcome codes only — never an amount, a category name or

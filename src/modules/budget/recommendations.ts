@@ -3,42 +3,55 @@ import { z } from "zod";
 import { monthKeysFrom, shiftMonthKey } from "@/lib/dates";
 import { SUPPORTED_CURRENCIES, type Currency } from "@/lib/money";
 import type { RecommendationConfidence } from "@/modules/recommendations/domain";
+import {
+  confidenceForSampleMonths,
+  MIN_SAMPLE_MONTHS,
+  STATISTICS_WINDOW_MONTHS,
+  summarizeMonthlySeries,
+  type SeasonalEvidence,
+  type SeriesTrend,
+} from "@/modules/recommendations/statistics";
 import { CATEGORY_KINDS, type CategoryKind, type TransactionType } from "./domain";
+import { occurrenceDatesForMonth, type RecurrenceFrequency } from "./recurrence";
 
 /**
- * Explainable budget recommendations (M8-05, generalised by M17-01).
+ * Explainable budget recommendations (M8-05, generalised by M17-01, formula v2 M17-02).
  *
- * A recommendation is deterministic and computed from shared rows only, over the six
+ * A recommendation is deterministic and computed from shared rows only, over the 24
  * complete months before the target month. Definitions, in one place:
  *
- * - **window**: the six months before the target month (the target itself excluded);
+ * - **window**: the 24 months before the target month (the target itself excluded);
  * - **sample months**: the months of that window where the category/currency has at
  *   least one row. Fewer than three samples is "insufficient history", never a guess;
  * - **monthly total**: expenses as a positive magnitude (a refund reduces its month),
  *   income as received; transfers and uncategorised rows never count;
- * - **proposed amount**: the median of the sample months, rounded to the cent
- *   (half-up) — the median resists a single spiky month, which an average would carry
- *   into the proposal;
- * - **trend**: the average of the most recent half of the samples against the earlier
- *   half, as a percentage of the earlier average; below 10 % either way is "stable";
+ * - **baseline**: the statistics baseline (`recommendations/statistics.ts`) — the
+ *   target calendar month's median when seasonality is supported (≥ 2 distinct years
+ *   for that month and ≥ 12 sample months), otherwise the overall median;
+ * - **recurring floor**: shared recurring entries of the same category, direction and
+ *   currency due in the target month form a floor — the proposal is
+ *   `max(baseline, recurring total)`. Confirmed recurring occurrences are already in the
+ *   monthly history, so the floor never adds them a second time;
+ * - **proposed amount**: rounded to the cent (half-up), skipped when not positive or
+ *   equal to the current shared envelope;
+ * - **trend**: evidence only (see statistics), never extrapolated;
  * - **months above the envelope**: sample months whose total exceeds the current shared
  *   envelope; evidence only, never part of the proposed amount;
- * - **confidence** (M17-01): 3 sample months = LOW, 4–5 = MEDIUM, 6 = HIGH;
+ * - **confidence** (M17-01): 3 sample months = LOW, 4–5 = MEDIUM, 6+ = HIGH;
  * - **outcome** (M17-01): once the target month is closed, shared spending (or income)
  *   of the category/currency is compared with the accepted envelope — expenses <=
  *   envelope is WITHIN_ENVELOPE, above it EXCEEDED; income >= envelope is TARGET_MET,
  *   below it BELOW_TARGET;
  * - currencies are never converted: a proposal is always per category **and** currency.
  *
- * A proposal equal to the current shared envelope is not shown (nothing to decide), and
- * a decision that is still current for the target month and formula version hides it.
- * Bumping `RECOMMENDATION_FORMULA_VERSION` re-opens decisions made under the old
- * formula.
+ * A decision that is still current for the target month and formula version hides the
+ * proposal. Formula version 2 widens the window and adds seasonality and the recurring
+ * floor, re-opening decisions made under v1.
  */
 
-export const RECOMMENDATION_WINDOW_MONTHS = 6;
-export const RECOMMENDATION_MIN_SAMPLE_MONTHS = 3;
-export const RECOMMENDATION_FORMULA_VERSION = 1;
+export const RECOMMENDATION_WINDOW_MONTHS = STATISTICS_WINDOW_MONTHS;
+export const RECOMMENDATION_MIN_SAMPLE_MONTHS = MIN_SAMPLE_MONTHS;
+export const RECOMMENDATION_FORMULA_VERSION = 2;
 export const BUDGET_RECOMMENDATION_KIND = "BUDGET_ENVELOPE";
 
 export const BUDGET_OUTCOMES = [
@@ -59,10 +72,7 @@ export function isBudgetRecommendationOutcome(
 }
 
 export function budgetRecommendationConfidence(sampleMonths: number): RecommendationConfidence {
-  if (sampleMonths <= 3) {
-    return "LOW";
-  }
-  return sampleMonths <= 5 ? "MEDIUM" : "HIGH";
+  return confidenceForSampleMonths(sampleMonths);
 }
 
 /** One shared transaction of the history window, as the query returns it. */
@@ -87,7 +97,23 @@ export type RecommendationBudgetRow = {
   createdAt: Date;
 };
 
-export type RecommendationTrend = "up" | "down" | "stable";
+/**
+ * A shared-account recurring definition, as the recurring floor reads it. Only
+ * `SHARED` accounts qualify: a private account's series never enters a household
+ * recommendation.
+ */
+export type BudgetRecurringRow = {
+  categoryId: string;
+  type: "INCOME" | "EXPENSE";
+  /** Planned magnitude, always positive. */
+  amount: Decimal;
+  currency: Currency;
+  frequency: RecurrenceFrequency;
+  startDate: Date;
+  endDate: Date | null;
+};
+
+export type RecommendationTrend = SeriesTrend;
 
 export type RecommendationEvidence = {
   formulaVersion: number;
@@ -110,8 +136,18 @@ export type RecommendationEvidence = {
   aboveBudgetMonths: number | null;
   /** Current shared envelope, or null when the proposal would create one. */
   currentBudget: string | null;
+  /** Statistical baseline before the recurring floor. */
+  baseline: string;
+  /** Seasonality evidence (target calendar month). */
+  seasonal: SeasonalEvidence;
+  /** Shared recurring entries due in the target month for this category/currency. */
+  recurringTotal: string;
+  recurringCount: number;
+  /** True when the recurring floor raised the proposal above the baseline. */
+  recurringApplied: boolean;
 };
 
+/** Exact payload an acceptance applies; also carries the display labels of the row. */
 export type BudgetRecommendationAction = {
   type: typeof BUDGET_RECOMMENDATION_KIND;
   categoryId: string;
@@ -120,9 +156,11 @@ export type BudgetRecommendationAction = {
   currency: Currency;
   year: number;
   month: number;
+  /** Exact decimal string of the envelope to write. */
   amount: string;
 };
 
+/** What acceptance wrote, so undo can restore it strictly. */
 export type BudgetRecommendationPreviousState =
   | { createdBudgetId: string }
   | { budgetId: string; previousAmount: string };
@@ -140,6 +178,7 @@ export type BudgetRecommendation = {
   targetYear: number;
   targetMonth: number;
   proposedAmount: Decimal;
+  /** Oldest shared envelope of the target month, the one an acceptance updates. */
   currentBudget: { id: string; amount: Decimal; userId: string | null } | null;
   evidence: RecommendationEvidence;
   proposedAction: BudgetRecommendationAction;
@@ -147,6 +186,7 @@ export type BudgetRecommendation = {
 
 export type RecommendationSet = {
   recommendations: BudgetRecommendation[];
+  /** Categories with some history but fewer than the minimum sample months. */
   insufficientCategories: number;
   window: { from: string; to: string };
 };
@@ -184,6 +224,14 @@ export function parseBudgetRecommendationPreviousState(
   return parsed.success ? parsed.data : null;
 }
 
+const seasonalEvidenceSchema = z.object({
+  applied: z.boolean(),
+  targetMonth: z.string(),
+  sameMonthSamples: z.array(z.object({ month: z.string(), total: z.string() })),
+  sameMonthMedian: z.string().nullable(),
+  status: z.enum(["applied", "insufficient-samples", "insufficient-years"]),
+});
+
 const evidenceSchema = z.object({
   formulaVersion: z.number().int(),
   windowMonths: z.number().int(),
@@ -199,6 +247,11 @@ const evidenceSchema = z.object({
   trendPercent: z.string(),
   aboveBudgetMonths: z.number().int().nullable(),
   currentBudget: z.string().nullable(),
+  baseline: z.string(),
+  seasonal: seasonalEvidenceSchema,
+  recurringTotal: z.string(),
+  recurringCount: z.number().int(),
+  recurringApplied: z.boolean(),
 });
 
 export function parseBudgetRecommendationEvidence(
@@ -226,6 +279,12 @@ export function parseBudgetOutcomeEvidence(value: unknown): BudgetOutcomeEvidenc
   return parsed.success ? parsed.data : null;
 }
 
+/**
+ * Compares the closed month's shared total with the accepted envelope.
+ *
+ * `total` follows the generator rule: expenses as a positive magnitude (refunds reduce
+ * it), income as received. Nothing is converted; total and envelope share a currency.
+ */
 export function evaluateBudgetOutcome(input: {
   categoryKind: CategoryKind;
   total: Decimal;
@@ -253,6 +312,7 @@ export function evaluateBudgetOutcome(input: {
   };
 }
 
+/** Monthly totals per `categoryId|currency` for one closed month, generator rules. */
 export function aggregateBudgetTotals(
   rows: readonly RecommendationHistoryRow[],
 ): Map<string, Decimal> {
@@ -272,27 +332,12 @@ function monthKeyOf(date: Date): string {
   return date.toISOString().slice(0, 7);
 }
 
-function median(values: readonly Decimal[]): Decimal {
-  const sorted = [...values].sort((left, right) => left.comparedTo(right));
-  const middle = Math.floor(sorted.length / 2);
-
-  return sorted.length % 2 === 1
-    ? sorted[middle]
-    : sorted[middle - 1].plus(sorted[middle]).dividedBy(2);
-}
-
-function average(values: readonly Decimal[]): Decimal {
-  return values
-    .reduce((total, value) => total.plus(value), new Decimal(0))
-    .dividedBy(values.length);
-}
-
-const TREND_STABLE_PERCENT = new Decimal(10);
-
 export function buildBudgetRecommendations(input: {
   target: { year: number; month: number };
   transactions: readonly RecommendationHistoryRow[];
   budgets: readonly RecommendationBudgetRow[];
+  /** Shared-account recurring entries; only those with an occurrence in the target month count. */
+  recurring?: readonly BudgetRecurringRow[];
   /** `${categoryId}|${currency}` decisions already recorded for this target/version. */
   decidedKeys?: ReadonlySet<string>;
 }): RecommendationSet {
@@ -304,6 +349,26 @@ export function buildBudgetRecommendations(input: {
   const windowIndex = new Map(windowKeys.map((key, index) => [key, index]));
   const decidedKeys = input.decidedKeys ?? new Set<string>();
 
+  // Recurring floor: occurrences due in the target month, per category/currency/direction.
+  const recurringByKey = new Map<string, { total: Decimal; count: number }>();
+  for (const entry of input.recurring ?? []) {
+    const dates = occurrenceDatesForMonth(
+      { startDate: entry.startDate, endDate: entry.endDate, frequency: entry.frequency },
+      input.target.year,
+      input.target.month,
+    );
+    if (dates.length === 0) {
+      continue;
+    }
+    const key = `${entry.categoryId}|${entry.currency}|${entry.type}`;
+    const current = recurringByKey.get(key) ?? { total: new Decimal(0), count: 0 };
+    recurringByKey.set(key, {
+      total: current.total.plus(entry.amount.times(dates.length)),
+      count: current.count + dates.length,
+    });
+  }
+
+  // The oldest shared envelope of a category/currency is the one an acceptance updates.
   const budgetByKey = new Map<string, RecommendationBudgetRow>();
   for (const budget of [...input.budgets].sort(
     (left, right) =>
@@ -372,7 +437,25 @@ export function buildBudgetRecommendations(input: {
     }
 
     const totals = sampleIndexes.map((index) => group.monthlyTotals[index]);
-    const proposedAmount = median(totals).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const summary = summarizeMonthlySeries({
+      samples: sampleIndexes.map((index) => ({
+        monthKey: windowKeys[index],
+        total: group.monthlyTotals[index],
+      })),
+      targetMonth: input.target.month,
+      measure: "median",
+    });
+    const baseline = new Decimal(summary.baseline);
+    const recurring = recurringByKey.get(`${key}|${group.categoryKind}`) ?? {
+      total: new Decimal(0),
+      count: 0,
+    };
+    const proposedAmount = Decimal.max(baseline, recurring.total).toDecimalPlaces(
+      2,
+      Decimal.ROUND_HALF_UP,
+    );
+    // A category whose history nets to nothing and has no recurring commitment has no
+    // envelope to propose.
     if (proposedAmount.lessThanOrEqualTo(0)) {
       continue;
     }
@@ -382,24 +465,8 @@ export function buildBudgetRecommendations(input: {
       continue;
     }
 
-    const sampleMonths = sampleIndexes.map((index) => windowKeys[index]);
-    const half = Math.floor(totals.length / 2);
-    const earlier = average(totals.slice(0, half));
-    const recent = average(totals.slice(half));
-    const trendPercent = earlier.isZero()
-      ? recent.isZero()
-        ? new Decimal(0)
-        : new Decimal(100)
-      : recent
-          .minus(earlier)
-          .dividedBy(earlier.abs())
-          .times(100)
-          .toDecimalPlaces(1, Decimal.ROUND_HALF_UP);
-    const trend: RecommendationTrend = trendPercent.abs().lessThan(TREND_STABLE_PERCENT)
-      ? "stable"
-      : trendPercent.isPositive()
-        ? "up"
-        : "down";
+    const sampleMonths = summary.sampleMonths;
+    const recurringApplied = recurring.total.greaterThan(baseline);
 
     recommendations.push({
       kind: BUDGET_RECOMMENDATION_KIND,
@@ -437,21 +504,22 @@ export function buildBudgetRecommendations(input: {
         windowFrom: windowKeys[0],
         windowTo: windowKeys[windowKeys.length - 1],
         sampleMonths,
-        monthlyTotals: totals.map((total) =>
-          total.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
-        ),
-        median: proposedAmount.toFixed(2),
-        average: average(totals)
-          .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
-          .toFixed(2),
-        min: Decimal.min(...totals).toFixed(2),
-        max: Decimal.max(...totals).toFixed(2),
-        trend,
-        trendPercent: trendPercent.toFixed(1),
+        monthlyTotals: summary.monthlyTotals,
+        median: summary.median,
+        average: summary.average,
+        min: summary.min,
+        max: summary.max,
+        trend: summary.trend,
+        trendPercent: summary.trendPercent,
         aboveBudgetMonths: currentBudget
           ? totals.filter((total) => total.greaterThan(currentBudget.amount)).length
           : null,
         currentBudget: currentBudget ? currentBudget.amount.toFixed(2) : null,
+        baseline: baseline.toFixed(2),
+        seasonal: summary.seasonal,
+        recurringTotal: recurring.total.toFixed(2),
+        recurringCount: recurring.count,
+        recurringApplied,
       },
     });
   }
@@ -473,3 +541,4 @@ export function buildBudgetRecommendations(input: {
     },
   };
 }
+

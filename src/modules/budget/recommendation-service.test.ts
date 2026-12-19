@@ -13,6 +13,7 @@ import {
  */
 const historyMock = vi.fn();
 const budgetsMock = vi.fn();
+const recurringMock = vi.fn();
 const decisionsMock = vi.fn();
 const recordOutcomeMock = vi.fn();
 const auditMock = vi.fn();
@@ -20,6 +21,7 @@ const auditMock = vi.fn();
 vi.mock("./repository", () => ({
   listRecommendationHistory: (...args: unknown[]) => historyMock(...args),
   listRecommendationBudgets: (...args: unknown[]) => budgetsMock(...args),
+  listRecommendationRecurring: (...args: unknown[]) => recurringMock(...args),
 }));
 vi.mock("@/modules/recommendations/repository", () => ({
   listRecommendationDecisions: (...args: unknown[]) => decisionsMock(...args),
@@ -95,6 +97,7 @@ beforeEach(() => {
   historyMock.mockReset();
   historyWithTargetMonth(null);
   budgetsMock.mockReset().mockResolvedValue([]);
+  recurringMock.mockReset().mockResolvedValue([]);
   decisionsMock.mockReset().mockResolvedValue([]);
   recordOutcomeMock.mockReset().mockResolvedValue(true);
   auditMock.mockReset().mockResolvedValue(undefined);
