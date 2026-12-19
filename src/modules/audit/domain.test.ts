@@ -184,6 +184,8 @@ describe("AUDIT_ACTIONS", () => {
       "workspace.member_remove",
       "workspace.member_role_change",
       "workspace.ownership_transfer",
+      "workspace.kind_change",
+      "onboarding.privacy_acknowledge",
       "integration.connect",
       "integration.sync",
       "bank.connect",

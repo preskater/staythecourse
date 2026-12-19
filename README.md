@@ -24,6 +24,13 @@ Working today:
   through a single-use 7-day link shown once (no e-mail is sent), revoke it, remove a
   member, change a role, or transfer ownership explicitly. The owner can never be
   removed or demoted silently. Every lifecycle event is audited.
+- Guided onboarding (`/onboarding`, owner and admin): five resumable steps — workspace
+  type, module selection, privacy explanation with a recorded acknowledgement, source
+  links (GitHub/GitLab, AI providers, bank) and repository-to-project mapping guidance.
+  Steps can be skipped without changing any data; the dashboard shows a banner until
+  every step is decided, and the source step stays locked and reads no connection table
+  until privacy is acknowledged. The wizard links to the existing setup pages and never
+  calls a provider itself.
 - Personal budget: accounts, categories, transactions entered from the budget
   page, monthly totals per currency, filters, CSV export, deletion with confirmation,
   correction of an existing operation and two charts (a 12-month trend and the month's

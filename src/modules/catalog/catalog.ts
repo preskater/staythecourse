@@ -89,39 +89,28 @@ export function isModuleKey(value: unknown): value is ModuleKey {
   return moduleKeySchema.safeParse(value).success;
 }
 
-export type ModuleSelection =
+export type ModuleSelectionValidation =
   | { status: "ok"; modules: ModuleKey[] }
-  | { status: "empty" }
   | { status: "unknown_module"; key: string }
   | { status: "missing_prerequisites"; key: ModuleKey; missing: ModuleKey[] };
 
+export type ModuleSelection = ModuleSelectionValidation | { status: "empty" };
+
 /**
- * Reads the initial module set of a workspace from a comma-separated value, such as the
- * seed's `SEED_WORKSPACE_MODULES`.
+ * Checks a set of module keys against the catalog, whatever its origin (seed variable,
+ * onboarding selection, a form).
  *
- * - Unset keeps `DEFAULT_MODULES`, so an environment written before this option existed
- *   still creates a usable workspace.
- * - Empty is refused: it reads as a half-finished edit, not as a deliberate choice.
  * - Keys are trimmed, deduplicated and returned in catalog order, like `activeModules`.
+ * - An empty set is allowed here (a workspace may disable every module); callers that
+ *   need a non-empty set check it themselves.
  * - An unknown key or a missing prerequisite is refused instead of yielding a module
  *   that would silently stay inactive.
  */
-export function selectModules(raw: string | undefined): ModuleSelection {
-  if (raw === undefined) {
-    return { status: "ok", modules: [...DEFAULT_MODULES] };
-  }
-
-  const keys = raw
-    .split(",")
-    .map((key) => key.trim())
-    .filter((key) => key.length > 0);
-
-  if (keys.length === 0) {
-    return { status: "empty" };
-  }
-
+export function validateModuleSelection(rawKeys: readonly string[]): ModuleSelectionValidation {
   const selected = new Set<ModuleKey>();
-  for (const key of keys) {
+  for (const raw of rawKeys) {
+    const key = raw.trim();
+    if (key.length === 0) continue;
     if (!isModuleKey(key)) {
       return { status: "unknown_module", key };
     }
@@ -138,6 +127,37 @@ export function selectModules(raw: string | undefined): ModuleSelection {
 
   return { status: "ok", modules: MODULE_KEYS.filter((key) => selected.has(key)) };
 }
+
+/**
+ * Reads the initial module set of a workspace from a comma-separated value, such as the
+ * seed's `SEED_WORKSPACE_MODULES`.
+ *
+ * - Unset keeps `DEFAULT_MODULES`, so an environment written before this option existed
+ *   still creates a usable workspace.
+ * - Empty is refused: it reads as a half-finished edit, not as a deliberate choice.
+ * - Keys are validated by `validateModuleSelection`.
+ */
+export function selectModules(raw: string | undefined): ModuleSelection {
+  if (raw === undefined) {
+    return { status: "ok", modules: [...DEFAULT_MODULES] };
+  }
+
+  const keys = raw
+    .split(",")
+    .map((key) => key.trim())
+    .filter((key) => key.length > 0);
+
+  if (keys.length === 0) {
+    return { status: "empty" };
+  }
+
+  return validateModuleSelection(keys);
+}
+
+/** Modules with pages: the ones a workspace can enable from the interface. */
+export const PAGE_MODULES: readonly ModuleKey[] = MODULE_KEYS.filter(
+  (key) => MODULE_CATALOG[key].nav,
+);
 
 /**
  * The modules a workspace can actually use, in catalog order: enabled, known, and with
