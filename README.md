@@ -31,6 +31,13 @@ Working today:
   every step is decided, and the source step stays locked and reads no connection table
   until privacy is acknowledged. The wizard links to the existing setup pages and never
   calls a provider itself.
+- Demonstration workspace (`npm run demo:reset`, M19-02): rebuilds the reserved
+  `demo-workspace` (« Démonstration — données fictives ») with deterministic fictitious
+  data for four scenarios — profitable, at-risk, incomplete and unallocated — and a
+  dedicated `DEMO_OWNER_EMAIL` account whose only membership is that workspace. Sign in
+  with the demo account to see it; a visible banner marks demo mode on every page. The
+  production account and workspace are never touched, and no provider, bank or real
+  value is involved.
 - Personal budget: accounts, categories, transactions entered from the budget
   page, monthly totals per currency, filters, CSV export, deletion with confirmation,
   correction of an existing operation and two charts (a 12-month trend and the month's

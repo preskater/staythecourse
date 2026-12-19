@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { Notice } from "@/components/ui";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import { MainNav, MobileNav, type NavLink } from "@/components/main-nav";
 import { SearchForm } from "@/components/search-form";
 import { UtilityNav } from "@/components/utility-nav";
 import { requireUser } from "@/lib/auth/guard";
 import { moduleNavLinks } from "@/modules/catalog/catalog";
+import { isDemoWorkspace } from "@/modules/demo/domain";
 import { hasPermission } from "@/modules/identity/permissions";
 import { signOutAction } from "../login/actions";
 
@@ -109,6 +111,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <KeyboardShortcuts />
 
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-6">
+        {isDemoWorkspace(user.workspace) ? (
+          <Notice tone="warning">
+            <strong>Mode démonstration</strong> — toutes les données de cet espace sont
+            fictives. Aucun fournisseur, service bancaire ou e-mail réel n&apos;est connecté.
+            Pour repartir d&apos;un jeu neuf : <code>npm run demo:reset</code>.
+          </Notice>
+        ) : null}
         {children}
       </main>
     </div>
