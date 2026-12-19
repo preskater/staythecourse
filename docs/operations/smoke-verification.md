@@ -30,6 +30,28 @@ It applies the real migrations, seeds a fictitious owner, backs up, verifies, re
 corrupt archive with a recomputed checksum is rejected by the restore itself. CI runs
 the same script.
 
+Then the end-to-end profitability scenario (M19-05), on its own throwaway stack with
+mocked provider transport and fictitious data only (Docker required, about two minutes):
+
+```sh
+./scripts/e2e/test-profitability-scenario.sh
+```
+
+It applies the real migrations and seed, builds and starts the real server, then drives
+`scripts/e2e/profitability-scenario.ts`: repository sync and CI cost derivation, time
+entry and internal rate, mocked AI cost import with reconciliation, explicit ledger
+bookings and allocations, exact profitability v1 margins (AI, labour and CI included),
+exact M16-04 cash forecast buckets, partial/unauthorised provider failures, and real
+HTTP sessions checking CSV transactions and summary exports, roles (401/403/404),
+workspace isolation and that no fictitious token, key or password appears in responses,
+audit metadata, errors or server logs. CI runs the same script.
+
+Known gaps, documented rather than faked: M15-02 forecast-at-completion does not exist on
+this branch, so the scenario asserts the M16-04 cash forecast; AI import and labour
+reporting do not write ledger `CostEntry` rows automatically, so the scenario books the
+imported AI amount and the derived labour amount explicitly with their sources before
+computing margin.
+
 ## Level 2 — end-to-end throwaway stack
 
 An ephemeral PostgreSQL container, the real application, the real scripts. No compose
