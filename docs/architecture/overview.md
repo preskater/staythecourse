@@ -1030,6 +1030,64 @@ Every decision is audited (`recommendation.accept`, `.dismiss`, `.snooze`, `.und
 an evidence value. Recommendation `evidence` carries shared aggregates only and never
 reveals a private row.
 
+### Commercial interventions (M17-05)
+
+`/micro-business/interventions` (module `micro-business`) proposes threshold-driven
+commercial interventions and keeps the drafts created by accepting them. **M15-06
+(margin-risk alerts) and M15-04 are not implemented**: these are local deterministic
+rules, not alert episodes, and M17-05 never touches the alert engine. Every suggestion
+is a read-only proposal with evidence, thresholds and its window; nothing is ever sent
+to a client or provider, and wording stays neutral (no financial or tax advice).
+
+Windowed signals cover the trailing **90 calendar days** ending on the current UTC
+day, inclusive; currencies are never converted; missing data or an unmapped/ambiguous
+repository emits nothing. The framework kind is `COMMERCIAL_INTERVENTION` (formula
+version 1), period key = current month; thresholds are documented constants:
+
+- **Scope review** (`SCOPE_REVIEW`): non-archived billable project with recognised
+  revenue > 0 in the profitability window (M15-01 rules) and contribution margin ratio
+  strictly below **20 %**. Confidence by recognised invoice count in the window
+  (1–2 LOW, 3–9 MEDIUM, ≥ 10 HIGH). Profitability inputs too large disable the rule.
+- **Rate review** (`RATE_REVIEW`): non-archived client with a non-archived billable
+  project where the effective billing rate and the effective internal cost rate for
+  the current month exist in the **same currency** and the billing rate is strictly
+  below the internal rate. Confidence MEDIUM. The internal rate stays in recommendation
+  evidence and never enters the draft body.
+- **Billing action** (`BILLING_ACTION`): project/currency with at least one invoice
+  whose `statementOf` status is `OVERDUE` and `overdueDays >= 30`; evidence sums the
+  outstanding balance and the maximum delay. Confidence by overdue invoice count
+  (1–2/3–9/≥ 10 as above).
+- **Change request** (`CHANGE_REQUEST`): pull requests updated in the window, mapped
+  to a non-archived billable project by repository-level `ProjectMapping` resolution,
+  with complete review lists; extra cycles = Σ(`CHANGES_REQUESTED` cycles − 1) over
+  PRs with at least two cycles; fires when extra cycles ≥ 2. Confidence 2–3 LOW, 4–7
+  MEDIUM, ≥ 8 HIGH; rework commits after `firstReviewAt` counted only on complete
+  commit lists.
+- **Delivery intervention** (`DELIVERY_INTERVENTION`): distinct
+  REVERT/DEFECT/ROLLBACK signal URLs created in the window and attributed through the
+  run’s linked pull-request repository mapping to a non-archived billable project;
+  fires when distinct signals ≥ 2 (same 2–3/4–7/≥ 8 confidence scale). Omitted when
+  the `agents` module is inactive. No agent or person identity is selected or named.
+
+**Drafts (additive `InterventionDraft`).** Accepting records the `ACCEPTED` decision
+and creates exactly one draft in the same transaction, generated server-side from the
+recomputed recommendation (never from browser text): `CHANGE_REQUEST` for repeated
+review, `NOTE` for the review-type suggestions. Drafts keep title/body, optional
+project/client/currency and the creator; nothing sends them. Dismiss and snooze create
+no draft. Strict undo deletes the draft only while it still exists for that
+recommendation, then re-opens it (`UNDONE`); a missing draft refuses as `changed`.
+
+**Access.** Margin and rate evidence expose confidential internal costs, and drafts
+are client-facing text: the page and actions require both the micro-business manager
+role (owner/admin) and `read-internal-rates`; otherwise the page shows an access
+notice and reads nothing. Actions recompute the proposal from the session and refuse a
+stale displayed value. Decisions and draft writes are audited with codes only
+(`recommendation.*`, `intervention_draft.create`/`.delete`) — never an amount, a name
+or draft text. Revenue documents, pull requests, rework signals and profitability
+inputs are bounded; a cut or oversized source disables the dependent rules rather
+than emitting on partial data, and the page flags it. Outcome tracking is not defined
+for this kind (no post-intervention measurement); decisions and drafts are tracked.
+
 ## Alert engine (BP-05)
 
 Alerts are **observations** about the owner's own data, produced by deterministic

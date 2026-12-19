@@ -164,6 +164,13 @@ migration; new decisions are additive rows, and v1 budget decisions stay in plac
 history once v2 re-opens the month. M17-04 (waste findings) is purely read-only and
 needs no schema change either.
 
+M17-05 adds one additive table: `20261215120000_add_intervention_drafts` creates the
+`InterventionDraftKind` enum and `InterventionDraft` table (one draft per accepted
+commercial intervention, linked to its `Recommendation`, optional project/client
+settle to NULL on delete, workspace cascade). It touches no existing row and has no
+down migration; rollback means restoring the backup or dropping the new table in a new
+migration.
+
 ## PostgreSQL major-version upgrades
 
 Changing the `postgres` image to a new major version is a data migration, not a restart.

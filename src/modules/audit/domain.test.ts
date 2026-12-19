@@ -132,6 +132,8 @@ describe("AUDIT_ACTIONS", () => {
       "recommendation.snooze",
       "recommendation.undo",
       "recommendation.outcome",
+      "intervention_draft.create",
+      "intervention_draft.delete",
       "goal.create",
       "goal.update",
       "goal.delete",

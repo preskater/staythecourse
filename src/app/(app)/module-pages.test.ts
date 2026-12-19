@@ -34,6 +34,7 @@ const PAGES: { path: string; moduleKey: ModuleKey; load: () => Promise<{ default
   { path: "/micro-business/estimates", moduleKey: "micro-business", load: () => import("./micro-business/estimates/page") },
   { path: "/micro-business/estimates/new", moduleKey: "micro-business", load: () => import("./micro-business/estimates/new/page") },
   { path: "/micro-business/estimates/[id]", moduleKey: "micro-business", load: () => import("./micro-business/estimates/[id]/page") },
+  { path: "/micro-business/interventions", moduleKey: "micro-business", load: () => import("./micro-business/interventions/page") },
   { path: "/micro-business/settings", moduleKey: "micro-business", load: () => import("./micro-business/settings/page") },
   { path: "/integrations", moduleKey: "development", load: () => import("./integrations/page") },
   { path: "/engineering", moduleKey: "development", load: () => import("./engineering/page") },

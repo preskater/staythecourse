@@ -51,6 +51,10 @@ export const AUDIT_ACTIONS = [
   "recommendation.snooze",
   "recommendation.undo",
   "recommendation.outcome",
+  // Commercial intervention drafts (M17-05). Codes and ids only: the draft text is
+  // never copied into the trail.
+  "intervention_draft.create",
+  "intervention_draft.delete",
   "goal.create",
   "goal.update",
   "goal.delete",
@@ -176,6 +180,7 @@ export const AUDIT_ENTITY_TYPES = [
   "ACCOUNT",
   "BUDGET",
   "RECOMMENDATION",
+  "INTERVENTION_DRAFT",
   "GOAL",
   "CATEGORY",
   "REVENUE_DOCUMENT",
