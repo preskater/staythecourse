@@ -7,19 +7,22 @@
  */
 
 import type { ModuleKey } from "@/modules/catalog/catalog";
+import { hasPermission, type PermissionOverride } from "@/modules/identity/permissions";
 
 export type WorkspaceRole = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
 export type WorkspaceKind = "PERSONAL" | "FAMILY" | "COMPANY";
 
 /**
- * One of the session user's memberships, with the role it grants there and the
- * modules active in that workspace (see `activeModules`).
+ * One of the session user's memberships, with the role it grants there, its stored
+ * permission overrides (M18-01) and the modules active in that workspace (see
+ * `activeModules`).
  */
 export type ActiveWorkspace = {
   id: string;
   name: string;
   kind: WorkspaceKind;
   role: WorkspaceRole;
+  permissionOverrides: readonly PermissionOverride[];
   modules: readonly ModuleKey[];
 };
 
@@ -49,10 +52,13 @@ export function resolveActiveWorkspace(
 }
 
 /**
- * Commercial records (clients, projects) are readable by every member of the workspace,
- * but only its owner and admins write them: they carry billing terms and personal
- * contact details. M7-05 will replace this coarse split with its permission presets.
+ * Commercial records (clients, projects, invoices, quotes) are readable by every member
+ * of the workspace, but their management is its own permission (M18-01): the preset
+ * grants it to the owner and admins, and an owner override can adjust it.
  */
-export function canManageBusinessRecords(role: WorkspaceRole): boolean {
-  return role === "OWNER" || role === "ADMIN";
+export function canManageBusinessRecords(access: {
+  role: WorkspaceRole;
+  permissionOverrides?: readonly PermissionOverride[];
+}): boolean {
+  return hasPermission(access, "manage-business");
 }

@@ -29,8 +29,8 @@ import { canManageBusinessRecords } from "@/modules/identity/workspace";
 const MANAGER_MESSAGE = "Seuls le propriétaire et les administrateurs de l'espace peuvent répartir ou valider des coûts.";
 
 async function guard() {
-  const user = await requireModule("ai-costs", "write");
-  return canManageBusinessRecords(user.workspace.role) ? user : null;
+  const user = await requireModule("ai-costs", "write-developer");
+  return canManageBusinessRecords(user.workspace) ? user : null;
 }
 
 function firstIssue(error: { issues: { message: string }[] }): string {

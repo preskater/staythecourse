@@ -80,7 +80,7 @@ async function resolveProposal(
 }
 
 export async function applyRecommendationAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   const parsed = applySchema.safeParse(values);
   if (!parsed.success) {
@@ -170,7 +170,7 @@ export async function applyRecommendationAction(values: unknown): Promise<Action
 }
 
 export async function dismissRecommendationAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   const parsed = decisionBaseSchema.safeParse(values);
   if (!parsed.success) {

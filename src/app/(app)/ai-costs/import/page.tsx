@@ -1,6 +1,6 @@
 import { Card, Notice, PageHeader } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { SUPPORTED_CURRENCIES } from "@/lib/money";
 import { listCostImportMappings } from "@/modules/ai-costs/repository";
 import { hasModule } from "@/modules/catalog/catalog";
@@ -17,13 +17,13 @@ export const dynamic = "force-dynamic";
  * mappings hold column headers and settings, never file content.
  */
 export default async function CostImportPage() {
-  const user = await requireUser();
+  const user = await requirePermission("read-developer");
 
   if (!hasModule(user.workspace, "ai-costs")) {
     return <ModuleDisabled moduleKey="ai-costs" workspace={user.workspace} />;
   }
 
-  const canImport = canManageBusinessRecords(user.workspace.role);
+  const canImport = canManageBusinessRecords(user.workspace);
   const mappings = canImport ? await listCostImportMappings(user.workspace.id) : [];
 
   return (

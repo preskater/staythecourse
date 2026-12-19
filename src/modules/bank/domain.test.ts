@@ -251,4 +251,21 @@ describe("isBankOwnerAllowed", () => {
     expect(isBankOwnerAllowed({ kind: "COMPANY", role: "MEMBER" })).toBe(true);
     expect(isBankOwnerAllowed({ kind: "FAMILY", role: "ADMIN" })).toBe(true);
   });
+
+  it("turns the personal-workspace rule into an adjustable permission", () => {
+    expect(
+      isBankOwnerAllowed({
+        kind: "PERSONAL",
+        role: "MEMBER",
+        permissionOverrides: [{ permission: "access-personal-scope", effect: "ALLOW" }],
+      }),
+    ).toBe(true);
+    expect(
+      isBankOwnerAllowed({
+        kind: "PERSONAL",
+        role: "ADMIN",
+        permissionOverrides: [{ permission: "access-personal-scope", effect: "DENY" }],
+      }),
+    ).toBe(false);
+  });
 });

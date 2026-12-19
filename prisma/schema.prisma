@@ -307,6 +307,13 @@ enum WorkspaceRole {
   VIEWER
 }
 
+/// A fine-grained permission override on top of a member's role preset (M18-01).
+/// `ALLOW` adds a permission, `DENY` removes one; an absent row inherits the preset.
+enum PermissionEffect {
+  ALLOW
+  DENY
+}
+
 /// Who may see and edit one record inside a workspace (M8-02).
 ///
 /// `PRIVATE` is the default for every new and existing row: a record is shared
@@ -528,11 +535,28 @@ model WorkspaceMember {
   role        WorkspaceRole
   createdAt   DateTime      @default(now()) @db.Timestamptz(3)
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permissions WorkspaceMemberPermission[]
 
   @@unique([workspaceId, userId])
   @@index([userId])
+}
+
+/// One fine-grained permission override on a membership (M18-01).
+///
+/// `permission` is validated text against `PERMISSIONS` in code, like module keys: a new
+/// permission needs no migration. The owner holds every permission and never carries an
+/// override. Deleting the membership cascades its overrides.
+model WorkspaceMemberPermission {
+  memberId   String
+  permission String
+  effect     PermissionEffect
+  createdAt  DateTime         @default(now()) @db.Timestamptz(3)
+
+  member WorkspaceMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([memberId, permission])
 }
 
 /// One pending or past invitation to join a workspace (M8-01).

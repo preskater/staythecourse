@@ -97,7 +97,7 @@ export async function saveInternalCostRateAction(values: unknown): Promise<Actio
 
   // The confidentiality check comes before parsing or querying anything: a role
   // without the permission learns nothing about the stored internal rates.
-  if (!canReadInternalRates(guard.user.workspace.role)) {
+  if (!canReadInternalRates(guard.user.workspace)) {
     return { status: "error", message: INTERNAL_RATES_DENIED };
   }
 

@@ -1,4 +1,8 @@
-import { requireApiAccess, moduleUnavailableResponse } from "@/lib/auth/guard";
+import {
+  forbiddenResponse,
+  moduleUnavailableResponse,
+  requireApiAccess,
+} from "@/lib/auth/guard";
 import { createCsvResponse } from "@/lib/csv";
 import {
   buildExport,
@@ -9,6 +13,7 @@ import {
 } from "@/lib/exports";
 import type { SessionUser } from "@/lib/auth/guard";
 import { hasModule } from "@/modules/catalog/catalog";
+import { hasPermission, type Permission } from "@/modules/identity/permissions";
 import { recordAuditEvent } from "@/modules/audit/repository";
 import type { AuditAction } from "@/modules/audit/domain";
 
@@ -19,8 +24,10 @@ import type { AuditAction } from "@/modules/audit/domain";
  * `/api/export?entity=...` — end up here, in this order:
  *
  * 1. `requireApiAccess("export", …)`: a signed-out request answers 401, a module that is
- *    not active in the workspace answers 404, and a role without the `export`
- *    permission answers 403. Nothing is read in any of those cases;
+ *    not active in the workspace answers 404, and a membership without the `export`
+ *    permission answers 403; the entity's read permission (`read-financial`, `read` for
+ *    alerts) is checked in `serveEntityExport` as well. Nothing is read in any of those
+ *    cases;
  * 2. the builder reads, owner-scoped, bounded, and never trusts an identifier from the
  *    query string;
  * 3. the audit entry is written (SO-02) — a failure refuses the file. Writing the entry
@@ -39,6 +46,15 @@ const EXPORT_ACTIONS: Record<ExportEntity, AuditAction> = {
   budgets: "export.budgets",
   goals: "export.goals",
   alerts: "export.alerts",
+};
+
+/** Read permission each entity requires in addition to `export` (M18-01). */
+const EXPORT_READ_PERMISSIONS: Record<ExportEntity, Permission> = {
+  transactions: "read-financial",
+  properties: "read-financial",
+  budgets: "read-financial",
+  goals: "read-financial",
+  alerts: "read",
 };
 
 /** 400 for a filter the caller can fix, instead of a silently different file. */
@@ -71,6 +87,10 @@ export async function serveEntityExport(
   request: Request,
   entity: ExportEntity,
 ): Promise<Response> {
+  if (!hasPermission(user.workspace, EXPORT_READ_PERMISSIONS[entity])) {
+    return forbiddenResponse();
+  }
+
   const moduleKey = EXPORT_MODULES[entity];
   if (moduleKey !== null && !hasModule(user.workspace, moduleKey)) {
     return moduleUnavailableResponse();

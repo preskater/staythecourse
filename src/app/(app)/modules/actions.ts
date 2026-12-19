@@ -21,7 +21,7 @@ const moduleToggleInput = z.object({ key: z.string(), enabled: z.boolean() });
 export async function setModuleEnabledAction(values: unknown): Promise<ActionResult> {
   const user = await requireUser();
 
-  if (!hasPermission(user.workspace.role, "manage-modules")) {
+  if (!hasPermission(user.workspace, "manage-modules")) {
     return {
       status: "error",
       message: "Seuls le propriétaire et les administrateurs de l'espace peuvent changer ses modules.",

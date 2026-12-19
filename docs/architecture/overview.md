@@ -13,7 +13,7 @@ the pages that consume it.
 
 | Module | Responsibility | Key files |
 | --- | --- | --- |
-| `identity` | Accounts, workspace memberships (roles `OWNER`, `ADMIN`, `MEMBER`, `VIEWER`) and their permission presets, plus invitations and the membership lifecycle (invite, accept, revoke, remove, transfer ownership). No public sign-up: the seed creates the first account and its personal workspace; a valid single-use invitation creates the others. | `repository.ts`, `workspace.ts`, `permissions.ts`, `invitations.ts` |
+| `identity` | Accounts, workspace memberships (roles `OWNER`, `ADMIN`, `MEMBER`, `VIEWER`) with permission presets and owner-managed fine-grained overrides, plus invitations and the membership lifecycle (invite, accept, revoke, remove, transfer ownership). No public sign-up: the seed creates the first account and its personal workspace; a valid single-use invitation creates the others. | `repository.ts`, `workspace.ts`, `permissions.ts`, `invitations.ts` |
 | `catalog` | Module catalog (stable keys, prerequisites, configuration schemas) and per-workspace activation. Navigation and the module guards read from it. | `catalog.ts`, `repository.ts` |
 | `budget` | Accounts, categories, transactions, monthly budgets, budget follow-up, salary simulation, recurring forecasts, financial goals, the savings threshold and monthly aggregation. | `domain.ts`, `totals.ts`, `salary.ts`, `report.ts`, `recurrence.ts`, `goals.ts`, `savings.ts`, `transactions.ts`, `repository.ts` |
 | `loans` | Workspace loan registry, rendered as the budget page's Prêts tab: purpose, lender, principal, rate, term, interest-only deferral, insurance and a manual balance snapshot. Its instalments are projected month by month from the recorded terms (`schedule.ts`) and feed the « Prévisions » tab as read-only échéances. Exact decimals, one currency per loan, no conversion, no stored amortisation schedule (M21-02), no account link (M21-03) and no provider call. Archived loans stay in history but leave selection forms; they still appear in the forecast while payments remain due. | `domain.ts`, `schedule.ts`, `repository.ts`, `service.ts` |
@@ -51,40 +51,73 @@ executed on the server for every request. Route Handlers answer `401` with a JSO
 body rather than redirecting, which is why API routes are excluded from the proxy
 matcher.
 
-### Roles and permissions (M7-05)
+### Roles and permissions (M7-05, fine-grained in M18-01)
 
-A membership carries one of four presets. `src/modules/identity/permissions.ts` is the
-only matrix; the guards compose it with the session and the active workspace.
+A membership carries one of four role presets and may also carry explicit fine-grained
+overrides. `src/modules/identity/permissions.ts` is the only matrix: presets, override
+resolution and the module-to-permission mapping live there; guards compose it with the
+session and the active workspace.
 
-| Role | read | write | export | manage-modules | manage-members |
-| --- | --- | --- | --- | --- | --- |
-| `OWNER` | yes | yes | yes | yes | yes |
-| `ADMIN` | yes | yes | yes | yes | yes |
-| `MEMBER` | yes | yes | yes | no | no |
-| `VIEWER` | yes | no | no | no | no |
+| Permission | OWNER | ADMIN | MEMBER | VIEWER |
+| --- | --- | --- | --- | --- |
+| `read` (workspace shell: session, account, audit, alerts) | yes | yes | yes | yes |
+| `read-financial`, `read-developer` | yes | yes | yes | yes |
+| `write-financial`, `write-developer` | yes | yes | yes | no |
+| `manage-credentials` | yes | yes | no | no |
+| `read-internal-rates` | yes | no | no | no |
+| `access-personal-scope` | yes | no | no | no |
+| `export` | yes | yes | yes | no |
+| `manage-modules`, `manage-members` | yes | yes | no | no |
+| `manage-categories`, `manage-business` | yes | yes | no | no |
 
-- **Deny-by-default.** A permission absent from a preset is refused; an unknown role or
-  permission is refused too. `getSessionUser` requires `read`, and `requireModule` takes
-  the permission explicitly — there is no default that a new action could inherit by
-  omission.
+- **Overrides (M18-01).** `WorkspaceMemberPermission` stores one row per explicit
+  override: `ALLOW` adds a permission beyond the preset, `DENY` removes a preset one, and
+  an absent row inherits the role preset. The owner always holds every permission and
+  never carries an override. Only the workspace owner adjusts overrides, through a
+  Server Action on `/members`; each change is audited as
+  `workspace.member_permission_change` with codes only (`permission`, `effect` or
+  `INHERIT`). Invitations still carry a role only; overrides are set after acceptance.
+- **Deny-by-default.** A permission absent from the effective set is refused; an unknown
+  role, permission or override effect is refused too. `getSessionUser` requires `read`,
+  and `requireModule` takes the permission explicitly — there is no default that a new
+  action could inherit by omission.
+- **Domain split.** Financial modules (`budget`, `real-estate`, `micro-business`) require
+  `read-financial` / `write-financial`; developer telemetry modules (`development`,
+  `ai-costs`, `agents`) require `read-developer` / `write-developer`; `profitability`
+  keeps `read-internal-rates`. Pages call `requirePermission("read-financial" |
+  "read-developer")` and render `ModuleDisabled` before any read; the navigation,
+  dashboard, search and alerts filter sections by the readable modules. Provider
+  credential lifecycle (integration connect/rotation, AI provider connections, bank
+  connect/reauthorize/disconnect) requires `manage-credentials`. Micro-business
+  management and AI-costs manager actions also require `manage-business`; categories
+  changes require `manage-categories`. Bank data in a `PERSONAL` workspace requires
+  `access-personal-scope` (owner-only by preset, adjustable by override); company and
+  family workspaces keep the financial permission.
 - **Writes.** Every mutating Server Action on workspace data calls
-  `requireModule(key, "write")` (or `requirePermission("write")` for alerts, which has no
+  `requireModule(key, "write-financial" | "write-developer")` (or
+  `requireAnyPermission(["write-financial", "write-developer"])` for alerts, which has no
   catalog module). A viewer's forged POST therefore reaches no repository call. Module
-  settings check `hasPermission(role, "manage-modules")`; the account page's own
+  settings check `hasPermission(workspace, "manage-modules")`; the account page's own
   password and session actions ask only for the session, since they touch the caller's
   credentials and no workspace data. The only read-only action, `simulateExpenseAction`,
-  asks for `read`.
+  asks for `read-financial`.
 - **Exports.** Every CSV export goes through `serveCsvExport` in
   `lib/export-route.ts` (the per-entity handlers and the umbrella `/api/export`), which
   calls `requireApiAccess("export", …)` before any read: `401` when signed out, `404`
-  when the module is disabled, `403` with `{"error":"forbidden"}` when the role lacks
-  `export`. The audit entry is written only after the permission check.
+  when the module is disabled, `403` with `{"error":"forbidden"}` when the membership
+  lacks `export`; `serveEntityExport` also requires the entity's read permission
+  (`read-financial`, or `read` for alerts, whose rows stay filtered by readable
+  modules). The summary export includes only readable modules' sections, and the quote
+  routes additionally require `read-financial`. The audit entry is written only after
+  the permission check.
 - **Member management.** `canRemoveMember` and `canChangeMemberRole` never let an admin
   (or anyone else) remove or demote an owner, and nobody grants `OWNER` through this
-  path. Invitations, role changes, removals and ownership transfers are audited;
-  ownership moves only through the explicit, owner-only transfer action (M8-01).
+  path. Invitations, role changes, permission overrides, removals and ownership transfers
+  are audited; ownership moves only through the explicit, owner-only transfer action
+  (M8-01).
 - **Server-side only.** Pages may hide a control for comfort, but no component decides
-  access: the role is read from the session's membership on every request.
+  access: the effective permissions are derived from the session's membership on every
+  request.
 
 ### Bank connections (M20-02)
 
@@ -1644,7 +1677,7 @@ a timelog carries no branch, label or milestone. Unmapped time stays unallocated
 visible. Re-ingestion upserts by `(connection, external id)`, so a re-sync creates no
 duplicate and a later mapping change refreshes the row.
 
-Person-level reads require the owner-only `read-internal-rates` permission; the module
+Person-level reads require the `read-internal-rates` permission (owner preset, adjustable by owner override); the module
 enforces nothing itself, like every repository, and the calling page/action must check
 it. Map writes and deletes are audited (`time_person.mapping_write` and
 `time_person.mapping_delete`). Toggl, Clockify and Harvest are not implemented; they

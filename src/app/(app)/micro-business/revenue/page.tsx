@@ -11,7 +11,7 @@ import {
   thClass,
 } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { formatDateOnly, formatMonthLabel, toDateOnlyString, todayDateOnly } from "@/lib/dates";
 import { publicEnv } from "@/lib/env";
 import { formatMoney, type Currency } from "@/lib/money";
@@ -69,13 +69,13 @@ function invoiceOptionLabel(
  * month holds no movement — "no data" is not a row of zeros.
  */
 export default async function RevenuePage() {
-  const user = await requireUser();
+  const user = await requirePermission("read-financial");
 
   if (!hasModule(user.workspace, "micro-business")) {
     return <ModuleDisabled moduleKey="micro-business" workspace={user.workspace} />;
   }
 
-  const canManage = canManageBusinessRecords(user.workspace.role);
+  const canManage = canManageBusinessRecords(user.workspace);
   const [projects, documents] = await Promise.all([
     listProjects(user.workspace.id),
     listRevenueDocuments(user.workspace.id),

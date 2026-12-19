@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ACCOUNT_TYPES, type AccountType } from "@/modules/budget/domain";
+import { hasPermission, type PermissionAccess } from "@/modules/identity/permissions";
 
 /**
  * Bank synchronisation vocabulary and pure rules (M20-02).
@@ -284,13 +285,13 @@ export const BANK_MANUAL_SYNC_COOLDOWN_SECONDS = 60;
 export const BANK_SCHEDULED_CONNECTION_LIMIT = 100;
 
 /**
- * A personal workspace is owner-only for bank data; company/family workspaces keep the
- * workspace write permission. The UI is not the boundary: actions and the page check it
- * server-side.
+ * A personal workspace requires the `access-personal-scope` permission for bank data
+ * (owner-only by preset, adjustable by owner override); company/family workspaces keep
+ * the workspace financial permission. The UI is not the boundary: actions and the page
+ * check it server-side.
  */
-export function isBankOwnerAllowed(workspace: {
-  kind: string;
-  role: string;
-}): boolean {
-  return workspace.kind !== "PERSONAL" || workspace.role === "OWNER";
+export function isBankOwnerAllowed(
+  workspace: { kind: string } & PermissionAccess,
+): boolean {
+  return workspace.kind !== "PERSONAL" || hasPermission(workspace, "access-personal-scope");
 }

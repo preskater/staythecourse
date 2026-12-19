@@ -1,6 +1,6 @@
 import { ActionMenu, type ActionMenuGroup } from "@/components/action-menu";
 import { PageHeader } from "@/components/ui";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { ModuleDisabled } from "@/components/module-disabled";
 import { hasModule } from "@/modules/catalog/catalog";
 import { currentMonthKey, formatMonthLabel, isValidMonthKey, parseMonthKey } from "@/lib/dates";
@@ -33,7 +33,7 @@ export default async function BudgetPage({
 }: {
   searchParams: Promise<SearchParamsInput>;
 }) {
-  const user = await requireUser();
+  const user = await requirePermission("read-financial");
   // A direct link explains the state instead of a 404, and reads nothing of the module.
   if (!hasModule(user.workspace, "budget")) {
     return <ModuleDisabled moduleKey="budget" workspace={user.workspace} />;
@@ -276,7 +276,7 @@ export default async function BudgetPage({
       {tab === "salary" ? <SalarySection viewer={viewerOf(user)} monthKey={monthKey} /> : null}
 
       {tab === "accounts" ? (
-        <AccountsSection viewer={viewerOf(user)} canManageCategories={canManageCategories(user.workspace.role)} monthKey={monthKey} />
+        <AccountsSection viewer={viewerOf(user)} canManageCategories={canManageCategories(user.workspace)} monthKey={monthKey} />
       ) : null}
     </>
   );

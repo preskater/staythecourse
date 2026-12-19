@@ -38,7 +38,7 @@ function refreshLoans(): void {
 }
 
 export async function createLoanAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   const parsed = loanInputSchema.safeParse(values);
   if (!parsed.success) {
@@ -80,7 +80,7 @@ export async function createLoanAction(values: unknown): Promise<ActionResult> {
 }
 
 export async function updateLoanAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   const parsed = loanUpdateSchema.safeParse(values);
   if (!parsed.success) {
@@ -139,7 +139,7 @@ export async function restoreLoanAction(values: unknown): Promise<ActionResult> 
 }
 
 async function setArchived(values: unknown, archived: boolean): Promise<ActionResult> {
-  const user = await requireModule("budget", "write");
+  const user = await requireModule("budget", "write-financial");
 
   const parsed = recordIdInput.safeParse(values);
   if (!parsed.success) {

@@ -28,8 +28,8 @@ import { canManageBusinessRecords } from "@/modules/identity/workspace";
 const MANAGER_MESSAGE = "Seuls le propriétaire et les administrateurs de l'espace peuvent saisir ou supprimer des factures.";
 
 async function guard() {
-  const user = await requireModule("ai-costs", "write");
-  return canManageBusinessRecords(user.workspace.role) ? user : null;
+  const user = await requireModule("ai-costs", "write-developer");
+  return canManageBusinessRecords(user.workspace) ? user : null;
 }
 
 export async function createInvoiceAction(values: unknown): Promise<ActionResult> {

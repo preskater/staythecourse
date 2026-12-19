@@ -52,6 +52,7 @@ const ALL_MODULES: ActiveWorkspace = {
   name: "Espace fictif",
   kind: "PERSONAL",
   role: "OWNER",
+  permissionOverrides: [],
   modules: ["budget", "real-estate", "micro-business", "development"],
 };
 

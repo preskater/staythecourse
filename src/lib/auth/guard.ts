@@ -4,7 +4,11 @@ import { passwordTag } from "@/lib/auth/password";
 import { hasModule, type ModuleKey } from "@/modules/catalog/catalog";
 import { findActiveSession, touchSession } from "@/modules/identity/sessions";
 import { findOwnerById, listMemberships } from "@/modules/identity/repository";
-import { hasPermission, type Permission } from "@/modules/identity/permissions";
+import {
+  hasAnyPermission,
+  hasPermission,
+  type Permission,
+} from "@/modules/identity/permissions";
 import { type ActiveWorkspace, resolveActiveWorkspace } from "@/modules/identity/workspace";
 
 /**
@@ -80,7 +84,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   // ponytail: always the oldest membership; the switcher (second membership) will pass
   // the chosen identifier here.
   const workspace = resolveActiveWorkspace(memberships);
-  if (!workspace || !hasPermission(workspace.role, "read")) {
+  if (!workspace || !hasPermission(workspace, "read")) {
     return null;
   }
 
@@ -110,7 +114,20 @@ export async function requireUser(): Promise<SessionUser> {
 export async function requirePermission(permission: Permission): Promise<SessionUser> {
   const user = await requireUser();
 
-  if (!hasPermission(user.workspace.role, permission)) {
+  if (!hasPermission(user.workspace, permission)) {
+    notFound();
+  }
+
+  return user;
+}
+
+/** Same as `requirePermission`, for a surface shared by two domains (alerts). */
+export async function requireAnyPermission(
+  permissions: readonly Permission[],
+): Promise<SessionUser> {
+  const user = await requireUser();
+
+  if (!hasAnyPermission(user.workspace, permissions)) {
     notFound();
   }
 
@@ -168,7 +185,7 @@ export async function requireApiAccess(
     return moduleUnavailableResponse();
   }
 
-  if (!hasPermission(user.workspace.role, permission)) {
+  if (!hasPermission(user.workspace, permission)) {
     return forbiddenResponse();
   }
 

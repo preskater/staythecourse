@@ -128,8 +128,18 @@ describe("forged Server Action calls", () => {
     expect(redirectMock).not.toHaveBeenCalled();
   });
 
-  it("lets a member connect, scoped to their own workspace", async () => {
+  it("refuses a member's connect attempt with a 404 and writes nothing", async () => {
     listMembershipsMock.mockResolvedValue([membership("MEMBER")]);
+
+    await expect(connectProviderAction(connectionForm())).rejects.toThrow("not-found");
+
+    expect(upsertConnectionMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+    expect(redirectMock).not.toHaveBeenCalled();
+  });
+
+  it("lets an admin connect, scoped to their own workspace", async () => {
+    listMembershipsMock.mockResolvedValue([membership("ADMIN")]);
 
     await expect(connectProviderAction(connectionForm())).rejects.toThrow(
       "redirect:/integrations?status=connected",

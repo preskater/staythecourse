@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Notice, PageHeader } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { hasModule } from "@/modules/catalog/catalog";
 import { hasPermission } from "@/modules/identity/permissions";
 import { canManageBusinessRecords } from "@/modules/identity/workspace";
@@ -41,7 +41,7 @@ export default async function QuotePage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const user = await requireUser();
+  const user = await requirePermission("read-financial");
 
   if (!hasModule(user.workspace, "micro-business")) {
     return <ModuleDisabled moduleKey="micro-business" workspace={user.workspace} />;
@@ -53,8 +53,8 @@ export default async function QuotePage({
     notFound();
   }
 
-  const canManage = canManageBusinessRecords(user.workspace.role);
-  const canExport = hasPermission(user.workspace.role, "export");
+  const canManage = canManageBusinessRecords(user.workspace);
+  const canExport = hasPermission(user.workspace, "export");
 
   if (!canManage) {
     return (

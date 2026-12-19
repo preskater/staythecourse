@@ -39,7 +39,7 @@ describe("saveAiBudgetAction", () => {
     const result = await saveAiBudgetAction(VALID);
 
     expect(result.status).toBe("ok");
-    expect(requireModuleMock).toHaveBeenCalledWith("ai-costs", "write");
+    expect(requireModuleMock).toHaveBeenCalledWith("ai-costs", "write-developer");
     expect(upsertMock.mock.calls[0][0]).toBe("ws-1");
     expect(recordAuditMock).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -11,7 +11,7 @@ import {
   thClass,
 } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { hasModule } from "@/modules/catalog/catalog";
 import { formatDateOnly } from "@/lib/dates";
 import { canManageBusinessRecords } from "@/modules/identity/workspace";
@@ -51,13 +51,13 @@ export default async function MicroBusinessPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  const user = await requireUser();
+  const user = await requirePermission("read-financial");
 
   if (!hasModule(user.workspace, "micro-business")) {
     return <ModuleDisabled moduleKey="micro-business" workspace={user.workspace} />;
   }
 
-  const canManage = canManageBusinessRecords(user.workspace.role);
+  const canManage = canManageBusinessRecords(user.workspace);
   const [clients, projects] = await Promise.all([
     listClients(user.workspace.id),
     listProjects(user.workspace.id),

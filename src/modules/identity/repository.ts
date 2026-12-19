@@ -7,12 +7,26 @@ import {
   canGrantRole,
   canRemoveMember,
   hasPermission,
+  isPermission,
+  isPermissionEffect,
+  type Permission,
+  type PermissionAccess,
+  type PermissionEffect,
+  type PermissionOverride,
 } from "@/modules/identity/permissions";
 import {
   type ActiveWorkspace,
   defaultWorkspaceId,
   type WorkspaceRole,
 } from "@/modules/identity/workspace";
+
+/** Turns a membership row (role + stored overrides) into a permission subject. */
+function toAccess(member: {
+  role: string;
+  permissions?: readonly PermissionOverride[];
+}): PermissionAccess {
+  return { role: member.role as WorkspaceRole, permissionOverrides: member.permissions ?? [] };
+}
 
 /**
  * Identity module.
@@ -114,6 +128,7 @@ export async function listMemberships(userId: string): Promise<ActiveWorkspace[]
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: {
       role: true,
+      permissions: { select: { permission: true, effect: true } },
       workspace: {
         select: {
           id: true,
@@ -125,9 +140,10 @@ export async function listMemberships(userId: string): Promise<ActiveWorkspace[]
     },
   });
 
-  return rows.map(({ role, workspace: { modules, ...workspace } }) => ({
+  return rows.map(({ role, permissions, workspace: { modules, ...workspace } }) => ({
     ...workspace,
     role,
+    permissionOverrides: permissions,
     modules: activeModules(modules),
   }));
 }
@@ -191,6 +207,7 @@ export type WorkspaceMemberRecord = {
   email: string;
   name: string | null;
   role: WorkspaceRole;
+  permissionOverrides: PermissionOverride[];
   joinedAt: Date;
 };
 
@@ -224,10 +241,10 @@ export async function createWorkspaceInvitation(input: {
   return prisma.$transaction(async (tx) => {
     const actor = await tx.workspaceMember.findUnique({
       where: { workspaceId_userId: { workspaceId: input.workspaceId, userId: input.actorId } },
-      select: { role: true },
+      select: { role: true, permissions: { select: { permission: true, effect: true } } },
     });
 
-    if (!actor || !canGrantRole(actor.role as WorkspaceRole, input.role)) {
+    if (!actor || !canGrantRole(toAccess(actor), input.role)) {
       return { status: "forbidden" as const };
     }
 
@@ -309,10 +326,10 @@ export async function revokeWorkspaceInvitation(input: {
   return getPrisma().$transaction(async (tx) => {
     const actor = await tx.workspaceMember.findUnique({
       where: { workspaceId_userId: { workspaceId: input.workspaceId, userId: input.actorId } },
-      select: { role: true },
+      select: { role: true, permissions: { select: { permission: true, effect: true } } },
     });
 
-    if (!actor || !hasPermission(actor.role as WorkspaceRole, "manage-members")) {
+    if (!actor || !hasPermission(toAccess(actor), "manage-members")) {
       return "forbidden" as const;
     }
 
@@ -539,14 +556,16 @@ export async function listWorkspaceMembers(workspaceId: string): Promise<Workspa
       id: true,
       userId: true,
       role: true,
+      permissions: { select: { permission: true, effect: true } },
       createdAt: true,
       user: { select: { email: true, name: true } },
     },
   });
 
-  return rows.map(({ user, createdAt, ...row }) => ({
+  return rows.map(({ user, createdAt, permissions, ...row }) => ({
     ...row,
     role: row.role as WorkspaceRole,
+    permissionOverrides: permissions ?? [],
     email: user.email,
     name: user.name,
     joinedAt: createdAt,
@@ -572,7 +591,7 @@ export async function removeWorkspaceMember(input: {
     const [actor, target] = await Promise.all([
       tx.workspaceMember.findUnique({
         where: { workspaceId_userId: { workspaceId: input.workspaceId, userId: input.actorId } },
-        select: { role: true },
+        select: { role: true, permissions: { select: { permission: true, effect: true } } },
       }),
       tx.workspaceMember.findUnique({
         where: { workspaceId_userId: { workspaceId: input.workspaceId, userId: input.targetUserId } },
@@ -584,7 +603,7 @@ export async function removeWorkspaceMember(input: {
       return "not_found" as const;
     }
 
-    if (!actor || !canRemoveMember(actor.role as WorkspaceRole, target.role as WorkspaceRole)) {
+    if (!actor || !canRemoveMember(toAccess(actor), target.role as WorkspaceRole)) {
       return "forbidden" as const;
     }
 
@@ -611,7 +630,7 @@ export async function changeWorkspaceMemberRole(input: {
     const [actor, target] = await Promise.all([
       tx.workspaceMember.findUnique({
         where: { workspaceId_userId: { workspaceId: input.workspaceId, userId: input.actorId } },
-        select: { role: true },
+        select: { role: true, permissions: { select: { permission: true, effect: true } } },
       }),
       tx.workspaceMember.findUnique({
         where: { workspaceId_userId: { workspaceId: input.workspaceId, userId: input.targetUserId } },
@@ -625,11 +644,7 @@ export async function changeWorkspaceMemberRole(input: {
 
     if (
       !actor ||
-      !canChangeMemberRole(
-        actor.role as WorkspaceRole,
-        target.role as WorkspaceRole,
-        input.role,
-      )
+      !canChangeMemberRole(toAccess(actor), target.role as WorkspaceRole, input.role)
     ) {
       return "forbidden" as const;
     }
@@ -720,4 +735,70 @@ export async function transferWorkspaceOwnership(input: {
     }
     throw error;
   }
+}
+
+export type MemberPermissionChangeResult = "ok" | "not_found" | "forbidden" | "invalid";
+
+/**
+ * Sets, replaces or clears one fine-grained override on a member (M18-01).
+ *
+ * Only the workspace owner may adjust permissions, on a non-owner member of the same
+ * workspace: `effect = null` removes the override so the role preset applies again.
+ * The actor and target are re-read in the transaction; the owner holds every permission
+ * and never carries an override.
+ */
+export async function setWorkspaceMemberPermission(input: {
+  workspaceId: string;
+  actorId: string;
+  targetUserId: string;
+  permission: Permission;
+  effect: PermissionEffect | null;
+}): Promise<MemberPermissionChangeResult> {
+  if (
+    !isPermission(input.permission) ||
+    (input.effect !== null && !isPermissionEffect(input.effect))
+  ) {
+    return "invalid";
+  }
+
+  return getPrisma().$transaction(async (tx) => {
+    const [actor, target] = await Promise.all([
+      tx.workspaceMember.findUnique({
+        where: { workspaceId_userId: { workspaceId: input.workspaceId, userId: input.actorId } },
+        select: { role: true },
+      }),
+      tx.workspaceMember.findUnique({
+        where: { workspaceId_userId: { workspaceId: input.workspaceId, userId: input.targetUserId } },
+        select: { id: true, role: true },
+      }),
+    ]);
+
+    if (!target) {
+      return "not_found" as const;
+    }
+
+    if (!actor || actor.role !== "OWNER" || target.role === "OWNER") {
+      return "forbidden" as const;
+    }
+
+    if (input.effect === null) {
+      await tx.workspaceMemberPermission.deleteMany({
+        where: { memberId: target.id, permission: input.permission },
+      });
+    } else {
+      await tx.workspaceMemberPermission.upsert({
+        where: {
+          memberId_permission: { memberId: target.id, permission: input.permission },
+        },
+        create: {
+          memberId: target.id,
+          permission: input.permission,
+          effect: input.effect,
+        },
+        update: { effect: input.effect },
+      });
+    }
+
+    return "ok" as const;
+  });
 }

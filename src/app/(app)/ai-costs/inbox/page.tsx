@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Card, EmptyState, Notice, PageHeader, StatCard } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { toDateOnlyString } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import {
@@ -51,14 +51,14 @@ function sourceLabel(source: CostSourceReference): string {
  * from the bounded list, so they stay true when the list is cut.
  */
 export default async function CostInboxPage() {
-  const user = await requireUser();
+  const user = await requirePermission("read-developer");
 
   if (!hasModule(user.workspace, "ai-costs")) {
     return <ModuleDisabled moduleKey="ai-costs" workspace={user.workspace} />;
   }
 
   const workspaceId = user.workspace.id;
-  const canManage = canManageBusinessRecords(user.workspace.role);
+  const canManage = canManageBusinessRecords(user.workspace);
   let loaded: { list: { entries: InboxEntry[]; truncated: boolean }; summary: UnallocatedSummary[] } | null = null;
   let policies: InboxPolicyOption[] = [];
   let projectNames = new Map<string, string>();

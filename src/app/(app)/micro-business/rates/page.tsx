@@ -9,7 +9,7 @@ import {
   thClass,
 } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { currentMonthKey } from "@/lib/dates";
 import { formatMoney, type Currency } from "@/lib/money";
 import { hasModule } from "@/modules/catalog/catalog";
@@ -44,14 +44,14 @@ function hourly(rate: Decimal, currency: Currency): string {
  * leak through a component, a log or a serialized prop.
  */
 export default async function RatesPage() {
-  const user = await requireUser();
+  const user = await requirePermission("read-financial");
 
   if (!hasModule(user.workspace, "micro-business")) {
     return <ModuleDisabled moduleKey="micro-business" workspace={user.workspace} />;
   }
 
-  const canManage = canManageBusinessRecords(user.workspace.role);
-  const canReadInternal = canReadInternalRates(user.workspace.role);
+  const canManage = canManageBusinessRecords(user.workspace);
+  const canReadInternal = canReadInternalRates(user.workspace);
 
   const [clients, billingRates, internalRates] = await Promise.all([
     listClients(user.workspace.id),

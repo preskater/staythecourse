@@ -6,6 +6,7 @@ const revokeWorkspaceInvitationMock = vi.fn();
 const removeWorkspaceMemberMock = vi.fn();
 const changeWorkspaceMemberRoleMock = vi.fn();
 const transferWorkspaceOwnershipMock = vi.fn();
+const setWorkspaceMemberPermissionMock = vi.fn();
 const recordAuditEventSafelyMock = vi.fn();
 const revalidatePathMock = vi.fn();
 
@@ -16,6 +17,7 @@ vi.mock("@/modules/identity/repository", () => ({
   removeWorkspaceMember: (...args: unknown[]) => removeWorkspaceMemberMock(...args),
   changeWorkspaceMemberRole: (...args: unknown[]) => changeWorkspaceMemberRoleMock(...args),
   transferWorkspaceOwnership: (...args: unknown[]) => transferWorkspaceOwnershipMock(...args),
+  setWorkspaceMemberPermission: (...args: unknown[]) => setWorkspaceMemberPermissionMock(...args),
 }));
 vi.mock("@/modules/audit/repository", () => ({
   recordAuditEventSafely: (...args: unknown[]) => recordAuditEventSafelyMock(...args),
@@ -29,6 +31,7 @@ const {
   inviteMemberAction,
   removeMemberAction,
   revokeInvitationAction,
+  setMemberPermissionAction,
   transferOwnershipAction,
 } = await import("./actions");
 
@@ -278,5 +281,88 @@ describe("transferOwnershipAction", () => {
 
     expect(result.status).toBe("error");
     expect(transferWorkspaceOwnershipMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("setMemberPermissionAction", () => {
+  beforeEach(() => {
+    requireUserMock.mockReset().mockResolvedValue(sessionAs("OWNER"));
+    setWorkspaceMemberPermissionMock.mockReset().mockResolvedValue("ok");
+    recordAuditEventSafelyMock.mockReset();
+    revalidatePathMock.mockReset();
+  });
+
+  it("lets the owner set an override and audits codes only", async () => {
+    const result = await setMemberPermissionAction({
+      userId: "user-2",
+      permission: "read-internal-rates",
+      effect: "ALLOW",
+    });
+
+    expect(result.status).toBe("ok");
+    expect(setWorkspaceMemberPermissionMock).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      actorId: "user-1",
+      targetUserId: "user-2",
+      permission: "read-internal-rates",
+      effect: "ALLOW",
+    });
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: "ws-1",
+        actorId: "user-1",
+        action: "workspace.member_permission_change",
+        entityType: "USER",
+        entityId: "user-2",
+        outcome: "SUCCESS",
+        metadata: { permission: "read-internal-rates", effect: "ALLOW" },
+      }),
+    );
+    expect(revalidatePathMock).toHaveBeenCalledWith("/members");
+  });
+
+  it("records an inherited override as INHERIT", async () => {
+    await setMemberPermissionAction({ userId: "user-2", permission: "export", effect: null });
+
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: { permission: "export", effect: "INHERIT" } }),
+    );
+  });
+
+  it("refuses an admin before any repository call", async () => {
+    requireUserMock.mockResolvedValue(sessionAs("ADMIN"));
+
+    const result = await setMemberPermissionAction({
+      userId: "user-2",
+      permission: "export",
+      effect: "ALLOW",
+    });
+
+    expect(result.status).toBe("error");
+    expect(setWorkspaceMemberPermissionMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown permission or effect from the browser", async () => {
+    expect(
+      (await setMemberPermissionAction({ userId: "user-2", permission: "root", effect: "ALLOW" })).status,
+    ).toBe("invalid");
+    expect(
+      (await setMemberPermissionAction({ userId: "user-2", permission: "export", effect: "ALLOWANCE" })).status,
+    ).toBe("invalid");
+    expect(setWorkspaceMemberPermissionMock).not.toHaveBeenCalled();
+  });
+
+  it("reports a forbidden or unknown target without auditing", async () => {
+    setWorkspaceMemberPermissionMock.mockResolvedValue("forbidden");
+    expect(
+      (await setMemberPermissionAction({ userId: "user-2", permission: "export", effect: "ALLOW" })).status,
+    ).toBe("invalid");
+
+    setWorkspaceMemberPermissionMock.mockResolvedValue("not_found");
+    expect(
+      (await setMemberPermissionAction({ userId: "user-2", permission: "export", effect: "ALLOW" })).status,
+    ).toBe("invalid");
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
   });
 });

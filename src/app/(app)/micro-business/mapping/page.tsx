@@ -1,6 +1,6 @@
 import { Badge, Card, EmptyState, Notice, PageHeader, TableShell, tdClass, thClass } from "@/components/ui";
 import { ModuleDisabled } from "@/components/module-disabled";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { hasModule } from "@/modules/catalog/catalog";
 import { canManageBusinessRecords } from "@/modules/identity/workspace";
 import { MAPPING_SELECTOR_LABELS, MAPPING_SELECTORS } from "@/modules/micro-business/mapping";
@@ -24,13 +24,13 @@ export const dynamic = "force-dynamic";
  * synchronised snapshots it reads.
  */
 export default async function MappingPage() {
-  const user = await requireUser();
+  const user = await requirePermission("read-financial");
 
   if (!hasModule(user.workspace, "micro-business")) {
     return <ModuleDisabled moduleKey="micro-business" workspace={user.workspace} />;
   }
 
-  const canManage = canManageBusinessRecords(user.workspace.role);
+  const canManage = canManageBusinessRecords(user.workspace);
   const withActivity = hasModule(user.workspace, "development");
   const [mappings, projects, repositories, queue] = await Promise.all([
     listProjectMappings(user.workspace.id),

@@ -26,6 +26,7 @@ import {
 } from "@/modules/budget/repository";
 import type { SessionUser } from "@/lib/auth/guard";
 import type { ModuleKey } from "@/modules/catalog/catalog";
+import { readableModules } from "@/modules/identity/permissions";
 import { viewerOf } from "@/modules/identity/scope";
 import { listProperties } from "@/modules/real-estate/repository";
 
@@ -714,7 +715,8 @@ export async function exportAlerts(
     take: READ_LIMIT,
   });
 
-  const visible = alerts.filter((alert) => isAlertVisible(alert.kind, user.workspace.modules));
+  const readable = readableModules(user.workspace, user.workspace.modules);
+  const visible = alerts.filter((alert) => isAlertVisible(alert.kind, readable));
   const rows: AlertRow[] = visible.slice(0, EXPORT_ROW_LIMIT).map((alert) => ({
     kind: alert.kind,
     status: alert.status,

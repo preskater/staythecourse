@@ -109,7 +109,7 @@ docs/                architecture/overview.md, decisions/
   workspace + year + month) are effective-dated change points. `resolveEffectiveRate`
   is pure and returns `null` before the first point; saving an existing month upserts.
   The two are never merged, and internal rows are read only with
-  `read-internal-rates` (owner preset).
+  `read-internal-rates` (owner preset, adjustable by owner override).
 - `BusinessExpense` stores a recurring business definition only (positive amount,
   currency, `RecurrenceFrequency`, start/end dates, kind). No occurrence table exists:
   `upcomingBusinessExpenses` computes the renewals on read with the budget's cadence and
@@ -279,7 +279,7 @@ http://dashboard.localhost:8888 (the proxy belongs to the `full` profile).
   confidential internal loaded-cost rates, as separate change points (most recent at or
   before the month; none before the first). Saving a month corrects its point; nothing
   is deleted and no stored amount is recomputed. Internal rates need
-  `read-internal-rates` (owner only until M18-01); without it the rows are never queried.
+  `read-internal-rates` (owner preset, adjustable by owner override since M18-01); without it the rows are never queried.
 - Recurring business expenses (`/micro-business/expenses`): definitions with a kind
   (`EXPENSE`, `OBLIGATION`, `RESERVE`), positive amount, currency, cadence and
   start/end dates. Occurrences are computed on read with the budget's day-of-month and

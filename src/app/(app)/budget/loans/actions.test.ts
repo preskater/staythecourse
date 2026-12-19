@@ -153,7 +153,7 @@ describe("createLoanAction", () => {
     requireModuleMock.mockRejectedValue(new Error("not-found"));
 
     await expect(createLoanAction(VALID)).rejects.toThrow("not-found");
-    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write");
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write-financial");
     expect(createLoanMock).not.toHaveBeenCalled();
   });
 

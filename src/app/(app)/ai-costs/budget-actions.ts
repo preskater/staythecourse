@@ -34,7 +34,7 @@ function refreshPages(): void {
 }
 
 export async function saveAiBudgetAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("ai-costs", "write");
+  const user = await requireModule("ai-costs", "write-developer");
 
   const parsed = aiBudgetInputSchema.safeParse(values);
   if (!parsed.success) {
@@ -71,7 +71,7 @@ export async function saveAiBudgetAction(values: unknown): Promise<ActionResult>
 }
 
 export async function deleteAiBudgetAction(values: unknown): Promise<ActionResult> {
-  const user = await requireModule("ai-costs", "write");
+  const user = await requireModule("ai-costs", "write-developer");
 
   const parsed = recordIdInput.safeParse(values);
   if (!parsed.success) {

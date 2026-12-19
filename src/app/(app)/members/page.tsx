@@ -17,9 +17,12 @@ import {
   type InvitationStatus,
 } from "@/modules/identity/invitations";
 import {
+  PERMISSIONS,
+  PERMISSION_LABELS,
   canChangeMemberRole,
   canGrantRole,
   canRemoveMember,
+  effectivePermissions,
 } from "@/modules/identity/permissions";
 import {
   listWorkspaceInvitations,
@@ -28,6 +31,7 @@ import {
 import type { WorkspaceRole } from "@/modules/identity/workspace";
 import { InviteMemberForm, type InvitableRoleOption } from "./invite-form";
 import {
+  MemberPermissionForm,
   MemberRoleForm,
   RemoveMemberButton,
   RevokeInvitationButton,
@@ -74,7 +78,7 @@ export default async function MembersPage() {
   ]);
 
   const inviteRoles = roleOptions(
-    INVITABLE_ROLES.filter((role) => canGrantRole(workspace.role, role)),
+    INVITABLE_ROLES.filter((role) => canGrantRole(workspace, role)),
   );
 
   const now = new Date();
@@ -92,11 +96,11 @@ export default async function MembersPage() {
         il est affiché une seule fois. Réinviter une adresse révoque le lien précédent.
       </Notice>
 
-      <Notice tone="warning">
-        Les scopes privés et partagés (M8-02) n&apos;existent pas encore : une personne
-        invitée accède à toutes les données de cet espace, avec les droits de son rôle
-        (un membre peut les modifier, une lecture seule peut les consulter). N&apos;invitez
-        que des personnes de confiance.
+      <Notice tone="info">
+        Chaque rôle reste un preset par défaut ; le propriétaire peut ajouter ou retirer
+        une permission fine par membre (M18-01). Le propriétaire conserve tous les droits.
+        Les scopes privé, partagé et lecture seule (M8-02) s&apos;appliquent aux données
+        budgétaires et immobilières.
       </Notice>
 
       <Card
@@ -131,10 +135,10 @@ export default async function MembersPage() {
                 const memberLabel = member.name ?? member.email;
                 const manageableRoles = roleOptions(
                   INVITABLE_ROLES.filter((role) =>
-                    canChangeMemberRole(workspace.role, member.role, role),
+                    canChangeMemberRole(workspace, member.role, role),
                   ),
                 );
-                const canRemove = canRemoveMember(workspace.role, member.role);
+                const canRemove = canRemoveMember(workspace, member.role);
                 const canTransfer =
                   workspace.role === "OWNER" && member.role !== "OWNER";
 
@@ -188,6 +192,77 @@ export default async function MembersPage() {
             </tbody>
           </TableShell>
         )}
+      </Card>
+
+      <Card
+        title="Permissions fines"
+        description="Une permission héritée vient du rôle ; un ajustement explicite l'ajoute (Autoriser) ou la retire (Refuser). Seul le propriétaire peut les ajuster."
+      >
+        <div className="flex flex-col gap-4">
+          {members.map((member) => {
+            const effective = effectivePermissions({
+              role: member.role,
+              permissionOverrides: member.permissionOverrides,
+            });
+            const granted = PERMISSIONS.filter((permission) => effective.has(permission)).map(
+              (permission) => {
+                const override = member.permissionOverrides.find(
+                  (entry) => entry.permission === permission,
+                );
+                return override?.effect === "ALLOW"
+                  ? `${PERMISSION_LABELS[permission]} (ajoutée)`
+                  : PERMISSION_LABELS[permission];
+              },
+            );
+            const denied = PERMISSIONS.filter(
+              (permission) =>
+                !effective.has(permission) &&
+                member.permissionOverrides.some(
+                  (entry) => entry.permission === permission && entry.effect === "DENY",
+                ),
+            ).map((permission) => PERMISSION_LABELS[permission]);
+
+            return (
+              <div key={member.id} className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-2 font-medium">
+                  {member.name ?? member.email}
+                  <Badge tone={member.role === "OWNER" ? "positive" : "neutral"}>
+                    {ROLE_LABELS[member.role]}
+                  </Badge>
+                </div>
+                {member.role === "OWNER" ? (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Le propriétaire détient toutes les permissions.
+                  </p>
+                ) : (
+                  <>
+                    <ul className="flex flex-wrap gap-1">
+                      {granted.map((label) => (
+                        <li
+                          key={label}
+                          className="rounded-full border border-zinc-200 px-2 py-0.5 text-xs dark:border-zinc-800"
+                        >
+                          {label}
+                        </li>
+                      ))}
+                    </ul>
+                    {denied.length > 0 ? (
+                      <p className="text-xs text-rose-700 dark:text-rose-400">
+                        Retirées par ajustement : {denied.join(", ")}
+                      </p>
+                    ) : null}
+                    {workspace.role === "OWNER" ? (
+                      <MemberPermissionForm
+                        userId={member.userId}
+                        overrides={member.permissionOverrides}
+                      />
+                    ) : null}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </Card>
 
       <Card

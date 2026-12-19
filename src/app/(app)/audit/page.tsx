@@ -105,6 +105,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "workspace.invitation_accept": "Invitation acceptée",
   "workspace.member_remove": "Membre retiré",
   "workspace.member_role_change": "Rôle modifié",
+  "workspace.member_permission_change": "Permission ajustée",
   "workspace.ownership_transfer": "Propriété transférée",
   "integration.connect": "Connexion d'intégration",
   "integration.sync": "Synchronisation",

@@ -1,18 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { WorkspaceRole } from "@/modules/identity/workspace";
 
 /**
  * Server Actions are public endpoints: these tests call them as a forged request would.
- * A member without the right reaches no flow, and the secret never ends up in the
- * redirect URL. The secret is fictitious.
+ * The credential permission is enforced by the guard, and the secret never ends up in
+ * the redirect URL. The secret is fictitious.
  */
 
-let role: WorkspaceRole = "OWNER";
+const requireModuleMock = vi.fn();
 const redirectMock = vi.fn();
 const flows = { connectAiProvider: vi.fn(), revalidateAiConnection: vi.fn(), revokeAiConnection: vi.fn() };
 
 vi.mock("@/lib/auth/guard", () => ({
-  requireModule: async () => ({ id: "user-1", workspace: { id: "ws-1", role } }),
+  requireModule: (...args: unknown[]) => requireModuleMock(...args),
 }));
 vi.mock("@/modules/ai-costs/connections", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/modules/ai-costs/connections")>()),
@@ -42,16 +41,27 @@ async function redirectedTo(action: (data: FormData) => Promise<void>, data: For
 }
 
 beforeEach(() => {
-  role = "OWNER";
   vi.clearAllMocks();
+  requireModuleMock.mockReset().mockResolvedValue({
+    id: "user-1",
+    workspace: { id: "ws-1", role: "OWNER", permissionOverrides: [] },
+  });
 });
 
 describe("AI connection actions", () => {
-  it("refuses a member before any flow runs", async () => {
-    role = "MEMBER";
-    const url = await redirectedTo(connectAiProviderAction, form({ provider: "ANTHROPIC", secret: SECRET }));
+  it("requires the manage-credentials permission before any flow runs", async () => {
+    flows.connectAiProvider.mockResolvedValue({ status: "rejected", code: "UNAUTHORIZED" });
+    await redirectedTo(connectAiProviderAction, form({ provider: "ANTHROPIC", secret: SECRET }));
 
-    expect(url).toBe("/ai-costs/connections?status=forbidden");
+    expect(requireModuleMock).toHaveBeenCalledWith("ai-costs", "manage-credentials");
+  });
+
+  it("propagates a guard refusal and runs no flow", async () => {
+    requireModuleMock.mockRejectedValue(new Error("not-found"));
+
+    await expect(
+      connectAiProviderAction(form({ provider: "ANTHROPIC", secret: SECRET })),
+    ).rejects.toThrow("not-found");
     expect(flows.connectAiProvider).not.toHaveBeenCalled();
   });
 

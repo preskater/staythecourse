@@ -11,7 +11,7 @@ import {
   tdClass,
   thClass,
 } from "@/components/ui";
-import { requireUser } from "@/lib/auth/guard";
+import { requirePermission } from "@/lib/auth/guard";
 import { formatInstant } from "@/lib/dates";
 import { readSearchParam, type SearchParamsInput } from "@/lib/search-params";
 import { hasModule } from "@/modules/catalog/catalog";
@@ -151,7 +151,7 @@ export default async function BankPage({
 }: {
   searchParams: Promise<SearchParamsInput>;
 }) {
-  const user = await requireUser();
+  const user = await requirePermission("read-financial");
   // A personal workspace is owner-only for bank data; company/family keep the
   // workspace permission. Server-side, not a hidden button.
   if (!isBankOwnerAllowed(user.workspace)) {

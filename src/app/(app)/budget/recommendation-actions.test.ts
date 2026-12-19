@@ -95,7 +95,7 @@ beforeEach(() => {
 describe("applyRecommendationAction", () => {
   it("requires the budget write permission and a valid payload", async () => {
     await applyRecommendationAction(VALID_INPUT);
-    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write");
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write-financial");
 
     const invalid = await applyRecommendationAction({ ...VALID_INPUT, month: "2026-13" });
     expect(invalid.status).toBe("invalid");
