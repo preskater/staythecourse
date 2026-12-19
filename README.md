@@ -612,6 +612,13 @@ Transient failures (network errors, HTTP 429, HTTP 5xx, a spent GitHub quota) ar
 retried with bounded backoff; authentication, permission and not-found refusals are
 final. The number of retries is kept on the run.
 
+Connector diagnostics live at `/diagnostics/connectors` (tab **Connecteurs** of the
+**Diagnostic** page, M19-03): per connector family — GitHub/GitLab, AI providers and
+bank — it shows state (never synced, fresh, stale, partial, failed, rate-limited,
+reauthorisation required...), permissions, stored quota, read position, freshness and a
+safe error message, with a retry that reuses the bounded flow above and a link to the
+audited reconnection page. No secret is read or displayed.
+
 Bank synchronisation is a separate job (M20-04/M20-05). `npm run bank:sync` processes
 at most 100 eligible connections one at a time, skips any connection already attempted
 today (UTC), and prints a JSON summary of statuses and counters. It is idempotent and

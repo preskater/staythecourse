@@ -1759,6 +1759,31 @@ What it cannot see, it says (a warning), rather than reporting a reassuring "ok"
 migration folder or a backup folder that is not visible from the running app. Backup
 age is not restorability: that verification is SO-04.
 
+### Connector diagnostics (M19-03)
+
+`/diagnostics/connectors` shares the **Diagnostic** tabs with the system checks and
+answers, per connector family (GitHub/GitLab, AI providers, bank), what state a source
+is in without exposing a secret. `src/modules/diagnostics/connectors.ts` maps
+credential-free observations to states (`NOT_CONFIGURED`, `NOT_CONNECTED`,
+`NEVER_SYNCED`, `OK`, `STALE`, `PARTIAL`, `FAILED`, `RATE_LIMITED`, `REAUTH_REQUIRED`,
+`PENDING`, `REVOKED`, `DISCONNECTED`), formats permissions (required scopes from the
+adapters vs reported/stored scopes), quotas (latest GitHub Actions billing or GitLab
+compute snapshot, bank `X/4` updates today), rate limits, the stored read position
+(GitHub/GitLab conditional-cache summary, bank re-read window since last success − 7
+days, AI « non suivi » — no cursor is persisted), freshness, and a safe error message.
+Stored error strings are interpreted only when they match an allowlisted bare code
+shape; anything else becomes a generic sentence, so no raw payload can reach the page.
+
+`connector-run.ts` reads only active modules, hides the bank family unless
+`isBankOwnerAllowed` holds (personal workspace: owner only), scopes every query by
+workspace and returns no credential. Retry actions reuse the existing bounded flows
+(`synchroniseConnection`, `revalidateAiConnection`, `synchroniseBankConnection` with
+`trigger: "manual"`) with the same module guards and the signed-in actor, so the
+existing `integration.sync`, `ai_connection.validate` and `bank.sync` audit entries
+record who retried. Reconnection is a link to the existing setup page, where replacing
+a credential is already audited. Redirects carry only a fixed status and an allowlisted
+skip code. Responses are `force-dynamic` and never cached.
+
 ## Not implemented in this base
 
 - No bank connector, no payment, no accounting or tax advice. The CSV import is

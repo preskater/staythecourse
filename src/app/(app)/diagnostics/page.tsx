@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth/guard";
 import { formatInstant } from "@/lib/dates";
 import type { CheckStatus } from "@/modules/diagnostics/checks";
 import { runDiagnostics } from "@/modules/diagnostics/run";
+import { DiagnosticsTabs } from "./diagnostics-tabs";
 
 // Read on every visit, never cached: the answer is about the system right now.
 export const dynamic = "force-dynamic";
@@ -30,6 +31,8 @@ export default async function DiagnosticsPage() {
         title="Diagnostic"
         description={`État du système au ${formatInstant(new Date(report.generatedAt))}. Lecture seule : aucune valeur secrète n'est affichée.`}
       />
+
+      <DiagnosticsTabs current="system" />
 
       {report.status !== "ok" ? (
         <Notice tone={report.status === "error" ? "error" : "warning"}>
