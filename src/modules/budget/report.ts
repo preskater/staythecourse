@@ -5,7 +5,7 @@ import type { BudgetRecord, CategoryKind, TransactionRecord } from "./domain";
 /**
  * Budget follow-up: planned versus actual for one month, per category and currency.
  *
- * Definitions (also documented in `docs/architecture/overview.md` — an undocumented
+ * Definitions (also documented in `docs/reference/formulas.md` — an undocumented
  * indicator is not verifiable):
  *
  * - `planned` — the budget amount, a positive magnitude whatever the category's kind.

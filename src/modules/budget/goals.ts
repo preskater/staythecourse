@@ -26,7 +26,7 @@ import {
  * the progress is **unknown** and is displayed as unknown, never as zero: the app only
  * knows what was recorded, and "nothing recorded" is not "nothing saved".
  *
- * Conventions, also documented in `docs/architecture/overview.md`:
+ * Conventions, also documented in `docs/reference/formulas.md`:
  *
  * - **percentage** = current ÷ target × 100, rounded half-up to one decimal. A
  *   non-positive current reads 0 % — the overdraft is told by the amount, not by a

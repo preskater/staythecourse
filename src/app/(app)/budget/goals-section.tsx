@@ -165,7 +165,7 @@ function ContributionCell({ progress, currency }: { progress: GoalProgress; curr
  * progress shows the reason instead of a zero — "nothing recorded" is not "nothing
  * saved". The monthly contribution is the remaining amount divided by the whole calendar
  * months left, rounded half-up on cents (documented in
- * `docs/architecture/overview.md`), and it is not defined once the deadline has passed
+ * `docs/reference/formulas.md`), and it is not defined once the deadline has passed
  * or the goal is reached.
  */
 export async function GoalsSection({

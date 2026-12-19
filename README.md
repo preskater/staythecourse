@@ -546,7 +546,7 @@ secret must never be added to that block.
 | `npm run db:deploy` | Apply pending migrations (deployment) |
 | `npm run db:seed` | Create the owner, their personal workspace and initial modules, or refresh the owner name (the stored password is kept); seed the quotes from `reference/devis.local.json` when present, or the fictitious demo with `SEED_QUOTE_DEMO=true` |
 | `npm run db:verify-seed` | Check a fresh or throwaway database has one owner, one personal `OWNER` workspace and the selected modules, after running the seed twice |
-| `npm run db:cleanup` | Delete synchronisation runs older than 90 days (keeps the latest success per connection) and audit events older than 365 days |
+| `npm run db:cleanup` | Delete synchronisation runs older than 90 days (keeps the latest success per connection), delivery history older than 395 days and audit events older than 365 days |
 | `npm run audit:operation -- backup.run SUCCESS` | Record an operator backup/restore in the audit trail |
 | `npm run bank:sync` | One bounded scheduled bank pass: connections not attempted today, run sequentially. Wire it to cron/systemd at most once a day |
 | `npm run db:studio` | Browse the database |
@@ -564,7 +564,7 @@ src/
   generated/prisma/    # generated client, not committed
 prisma/                # schema, migrations, seed
 infra/backups/         # backup and restore scripts
-docs/                  # architecture and decisions
+docs/                  # architecture, decisions, operations and reference
 compose.yaml
 ```
 
@@ -573,8 +573,8 @@ compose.yaml
 - Money uses exact decimals, never floats. Negative amounts are outflows.
 - A transfer counts as a real movement: the monthly balance **includes** it, on the side its
   sign puts it (negative → expenses, positive → income), and its volume is shown separately
-  as a subset. Every indicator definition is documented in
-  `docs/architecture/overview.md`.
+  as a subset. Every indicator definition, alert rule and allocation policy is
+  documented in `docs/reference/formulas.md`.
 - Operation dates are calendar days; instants are stored in UTC.
 - Secrets stay server-side. `.env` is git-ignored; only `.env.example` is
   versioned, with fictitious values.
@@ -649,7 +649,7 @@ truncation header, owner scoping, audit entries), the audit metadata redaction a
 append-only invariant, the audit entries written by transaction, password, module and
 synchronisation actions (including denials that write nothing), the password policy
 and the session guard, retention boundaries, provider failure cases, issue filters and
-milestones.
+milestones, and the documentation links and anchors.
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request:
 install, generate the Prisma client, lint, type check, unit tests, apply the
@@ -667,6 +667,17 @@ Operational runbooks live in [`docs/operations/`](docs/operations/README.md): lo
 setup, migration deployment, backup and restore, provider token rotation, failed
 synchronisation recovery, smoke verification and production diagnostics. They use the
 repository's own scripts and fictitious values only.
+
+## Reference documentation
+
+Product reference for operators and workspace members lives in
+[`docs/reference/`](docs/reference/README.md): [permissions and
+scopes](docs/reference/permissions-and-scopes.md), [retention and
+privacy](docs/reference/retention-and-privacy.md),
+[reconciliation](docs/reference/reconciliation.md), [formulas and allocation
+policies](docs/reference/formulas.md) and [limitations and non-accounting
+scope](docs/reference/limitations.md). Architecture and design decisions stay in
+[`docs/architecture/overview.md`](docs/architecture/overview.md).
 
 ## Before production
 

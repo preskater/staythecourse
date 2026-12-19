@@ -15,7 +15,7 @@ import { describeMilestoneDue, type MilestoneLike } from "./milestones";
  * different question — "what needs attention now?". Every rule below is defined here
  * and nowhere else, reuses the predicates the explorer and the badges already use (so
  * a queue rule and a badge can never disagree), and is documented in
- * `docs/architecture/overview.md` before being displayed.
+ * `docs/reference/formulas.md` before being displayed.
  *
  * Everything is computed from **already stored** data (open issues/PRs and
  * milestones): no new provider call is made. The one signal that would need one —

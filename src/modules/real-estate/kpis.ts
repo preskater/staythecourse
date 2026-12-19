@@ -13,7 +13,7 @@ import type { LoanSummary } from "./loans";
  *
  * Every figure is a deterministic function of the rows the property already owns —
  * no projection, no market benchmark, no extrapolation. Definitions live in
- * `docs/architecture/overview.md`; the conventions below are the ones the rest of the
+ * `docs/reference/formulas.md`; the conventions below are the ones the rest of the
  * module already uses, and the tests pin them down:
  *
  * - **Period**: the window is always twelve whole months, so a sum over the window is

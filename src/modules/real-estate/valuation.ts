@@ -37,7 +37,7 @@ export function computeEquity(
  *
  * The figures below are **projections**, not recommendations: they compare the
  * owner's own recorded amounts and never forecast a market price. The definition of
- * each one is written in `docs/architecture/overview.md`.
+ * each one is written in `docs/reference/formulas.md`.
  *
  * Conventions inherited from the rest of the module:
  * - a missing amount is **unknown**, never zero (`null` travels all the way to the

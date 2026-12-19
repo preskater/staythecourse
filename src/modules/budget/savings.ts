@@ -15,7 +15,7 @@ import {
  * average. Nothing is stored: the figure is recomputed from the series on every page,
  * so it follows reality the moment a series changes.
  *
- * Conventions, also documented in `docs/architecture/overview.md`:
+ * Conventions, also documented in `docs/reference/formulas.md`:
  *
  * - the window is the **current month and the five following ones**: the money must
  *   cover what is still ahead, including the month being lived through;
