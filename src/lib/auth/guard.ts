@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { passwordTag } from "@/lib/auth/password";
@@ -5,7 +6,11 @@ import { hasModule, type ModuleKey } from "@/modules/catalog/catalog";
 import { findActiveSession, touchSession } from "@/modules/identity/sessions";
 import { findOwnerById, listMemberships } from "@/modules/identity/repository";
 import { hasPermission, type Permission } from "@/modules/identity/permissions";
-import { type ActiveWorkspace, resolveActiveWorkspace } from "@/modules/identity/workspace";
+import {
+  type ActiveWorkspace,
+  ACTIVE_WORKSPACE_COOKIE,
+  resolveSessionWorkspace,
+} from "@/modules/identity/workspace";
 
 /**
  * Server-side authorisation.
@@ -77,9 +82,10 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     return null;
   }
 
-  // ponytail: always the oldest membership; the switcher (second membership) will pass
-  // the chosen identifier here.
-  const workspace = resolveActiveWorkspace(memberships);
+  // The switcher cookie names a workspace only; membership is checked against the
+  // database rows above, and a stale or foreign value falls back to the oldest one.
+  const requestedWorkspace = (await cookies()).get(ACTIVE_WORKSPACE_COOKIE)?.value ?? null;
+  const workspace = resolveSessionWorkspace(memberships, requestedWorkspace);
   if (!workspace || !hasPermission(workspace.role, "read")) {
     return null;
   }

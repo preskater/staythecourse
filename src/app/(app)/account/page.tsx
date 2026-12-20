@@ -12,8 +12,11 @@ import {
 import { requireUser } from "@/lib/auth/guard";
 import { formatInstant } from "@/lib/dates";
 import { PASSWORD_MIN_LENGTH } from "@/modules/identity/domain";
+import { listMemberships } from "@/modules/identity/repository";
 import { listActiveSessions } from "@/modules/identity/sessions";
+import { WORKSPACE_KIND_LABELS } from "@/modules/identity/workspace";
 import { ChangePasswordForm } from "./change-password-form";
+import { CreateWorkspaceForm } from "./create-workspace-form";
 import { RevokeOtherSessionsButton, RevokeSessionButton } from "./session-buttons";
 
 export const dynamic = "force-dynamic";
@@ -36,7 +39,10 @@ const CLIENT_LABELS = {
  */
 export default async function AccountPage() {
   const user = await requireUser();
-  const sessions = await listActiveSessions(user.id);
+  const [sessions, memberships] = await Promise.all([
+    listActiveSessions(user.id),
+    listMemberships(user.id),
+  ]);
   const otherSessionCount = sessions.filter((session) => session.id !== user.sessionId).length;
 
   // Read at request time: with this flag the seed would overwrite the stored hash at
@@ -84,6 +90,26 @@ export default async function AccountPage() {
             <dd className="mt-0.5 font-medium">{user.name ?? "Non renseigné"}</dd>
           </div>
         </dl>
+      </Card>
+
+      <Card
+        title="Espaces"
+        description="Vos espaces de travail : personnel, famille ou entreprise. Un espace entreprise et un espace personnel ou familial peuvent échanger des virements typés (rémunération, apport, remboursement, prélèvement) depuis Budget. L'espace actif se choisit dans l'en-tête."
+      >
+        <ul className="mb-4 flex flex-col gap-1 text-sm">
+          {memberships.map((membership) => (
+            <li key={membership.id} className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{membership.name}</span>
+              <span className="text-zinc-500 dark:text-zinc-400">
+                {WORKSPACE_KIND_LABELS[membership.kind]}
+              </span>
+              {membership.id === user.workspace.id ? (
+                <Badge tone="positive">Espace actif</Badge>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+        <CreateWorkspaceForm />
       </Card>
 
       <Card

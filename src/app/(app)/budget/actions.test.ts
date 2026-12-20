@@ -38,10 +38,24 @@ const createTransferGroupMock = vi.fn();
 const setTransactionReconciledMock = vi.fn();
 const copyBudgetsMock = vi.fn();
 const recordAuditEventSafelyMock = vi.fn();
+const listMembershipsMock = vi.fn();
+const createWorkspaceTransferMock = vi.fn();
+const deleteWorkspaceTransferMock = vi.fn();
+const findWorkspaceTransferMock = vi.fn();
+const listWorkspaceTransferLegsMock = vi.fn();
 
 vi.mock("@/lib/auth/guard", () => ({ requireModule: (key: string) => requireUserMock(key) }));
 vi.mock("@/modules/audit/repository", () => ({
   recordAuditEventSafely: (...args: unknown[]) => recordAuditEventSafelyMock(...args),
+}));
+vi.mock("@/modules/identity/repository", () => ({
+  listMemberships: (...args: unknown[]) => listMembershipsMock(...args),
+}));
+vi.mock("@/modules/budget/workspace-transfers.repository", () => ({
+  createWorkspaceTransfer: (...args: unknown[]) => createWorkspaceTransferMock(...args),
+  deleteWorkspaceTransfer: (...args: unknown[]) => deleteWorkspaceTransferMock(...args),
+  findWorkspaceTransfer: (...args: unknown[]) => findWorkspaceTransferMock(...args),
+  listWorkspaceTransferLegs: (...args: unknown[]) => listWorkspaceTransferLegsMock(...args),
 }));
 vi.mock("@/modules/budget/repository", () => ({
   deleteTransaction: (...args: unknown[]) => deleteTransactionMock(...args),
@@ -96,6 +110,7 @@ const {
   createBudgetAction,
   createTransactionAction,
   createTransferAction,
+  createWorkspaceTransferAction,
   cycleWorkDayAction,
   deleteBudgetAction,
   deleteCategoryAction,
@@ -132,6 +147,11 @@ describe("deleteTransactionAction", () => {
       .mockReset()
       .mockResolvedValue({ deleted: true, deletedCount: 1, grouped: false });
     findCashflowLinkedToTransactionMock.mockReset().mockResolvedValue(null);
+    findTransactionMock.mockReset();
+    findWorkspaceTransferMock.mockReset().mockResolvedValue(null);
+    listMembershipsMock.mockReset().mockResolvedValue([]);
+    listWorkspaceTransferLegsMock.mockReset().mockResolvedValue([]);
+    deleteWorkspaceTransferMock.mockReset().mockResolvedValue({ deleted: true, deletedCount: 2 });
     revalidatePathMock.mockReset();
   });
 
@@ -223,6 +243,168 @@ describe("deleteTransactionAction", () => {
     await expect(deleteTransactionAction({ id: "tx-1" })).rejects.toThrow("not-found");
     expect(requireUserMock).toHaveBeenCalledWith("budget");
     expect(deleteTransactionMock).not.toHaveBeenCalled();
+  });
+
+  describe("cross-workspace typed transfer", () => {
+    const COMPANY_WORKSPACE = {
+      id: "ws-company",
+      name: "Entreprise",
+      kind: "COMPANY" as const,
+      role: "OWNER" as const,
+      modules: ["budget", "micro-business"] as const,
+    };
+    const PERSONAL_WORKSPACE = {
+      id: "ws-personal",
+      name: "Personnel",
+      kind: "PERSONAL" as const,
+      role: "OWNER" as const,
+      modules: ["budget"] as const,
+    };
+    const COMPANY_OWNER = { ...OWNER, workspace: COMPANY_WORKSPACE };
+    const TRANSFER = {
+      id: "group-1",
+      flow: "WITHDRAWAL" as const,
+      fromWorkspaceId: COMPANY_WORKSPACE.id,
+      toWorkspaceId: PERSONAL_WORKSPACE.id,
+      userId: OWNER.id,
+      createdAt: new Date("2026-11-20T10:00:00.000Z"),
+    };
+    const LEGS = [
+      { id: "tx-company", workspaceId: COMPANY_WORKSPACE.id, scope: "PRIVATE" as const, externalRef: null },
+      { id: "tx-personal", workspaceId: PERSONAL_WORKSPACE.id, scope: "PRIVATE" as const, externalRef: null },
+    ];
+
+    beforeEach(() => {
+      requireUserMock.mockResolvedValue(COMPANY_OWNER);
+      findTransactionMock.mockResolvedValue({
+        id: "tx-company",
+        transferGroupId: TRANSFER.id,
+        scope: "PRIVATE",
+      });
+      findWorkspaceTransferMock.mockResolvedValue(TRANSFER);
+      listMembershipsMock.mockResolvedValue([PERSONAL_WORKSPACE, COMPANY_WORKSPACE]);
+      listWorkspaceTransferLegsMock.mockResolvedValue(LEGS);
+    });
+
+    it("deletes both legs and the typed record, auditing each workspace", async () => {
+      const result = await deleteTransactionAction({ id: "tx-company" });
+
+      expect(result.status).toBe("ok");
+      expect(result.status === "ok" && result.message).toMatch(/deux mouvements/);
+      expect(deleteWorkspaceTransferMock).toHaveBeenCalledWith(
+        { workspaceId: COMPANY_WORKSPACE.id, userId: OWNER.id },
+        TRANSFER.id,
+      );
+      expect(deleteTransactionMock).not.toHaveBeenCalled();
+      expect(findCashflowLinkedToTransactionMock).toHaveBeenCalledWith(
+        { workspaceId: COMPANY_WORKSPACE.id, userId: OWNER.id },
+        "tx-company",
+      );
+      expect(findCashflowLinkedToTransactionMock).toHaveBeenCalledWith(
+        { workspaceId: PERSONAL_WORKSPACE.id, userId: OWNER.id },
+        "tx-personal",
+      );
+      expect(recordAuditEventSafelyMock).toHaveBeenCalledTimes(2);
+      expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceId: COMPANY_WORKSPACE.id,
+          action: "transaction.workspace_transfer_delete",
+          entityType: "TRANSFER",
+          entityId: TRANSFER.id,
+          metadata: { flow: "WITHDRAWAL", side: "source", scope: "PRIVATE" },
+        }),
+      );
+      expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceId: PERSONAL_WORKSPACE.id,
+          action: "transaction.workspace_transfer_delete",
+          metadata: { flow: "WITHDRAWAL", side: "destination", scope: "PRIVATE" },
+        }),
+      );
+    });
+
+    it("refuses when the actor has no write access in the other workspace", async () => {
+      listMembershipsMock.mockResolvedValue([
+        { ...PERSONAL_WORKSPACE, role: "VIEWER" },
+        COMPANY_WORKSPACE,
+      ]);
+
+      const result = await deleteTransactionAction({ id: "tx-company" });
+
+      expect(result.status).toBe("invalid");
+      expect(deleteWorkspaceTransferMock).not.toHaveBeenCalled();
+      expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses when the other workspace has the budget module disabled", async () => {
+      listMembershipsMock.mockResolvedValue([
+        { ...PERSONAL_WORKSPACE, modules: [] },
+        COMPANY_WORKSPACE,
+      ]);
+
+      const result = await deleteTransactionAction({ id: "tx-company" });
+
+      expect(result.status).toBe("invalid");
+      expect(deleteWorkspaceTransferMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses when the actor is no longer a member of the other workspace", async () => {
+      listMembershipsMock.mockResolvedValue([COMPANY_WORKSPACE]);
+
+      const result = await deleteTransactionAction({ id: "tx-company" });
+
+      expect(result.status).toBe("invalid");
+      expect(deleteWorkspaceTransferMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses when either leg is linked to a property cashflow", async () => {
+      findCashflowLinkedToTransactionMock.mockImplementation(
+        (_viewer: { workspaceId: string }, id: string) =>
+          Promise.resolve(
+            id === "tx-personal"
+              ? { id: "cashflow-1", propertyName: "Appartement de test" }
+              : null,
+          ),
+      );
+
+      const result = await deleteTransactionAction({ id: "tx-company" });
+
+      expect(result.status).toBe("invalid");
+      expect(result.status === "invalid" && result.message).toContain("Appartement de test");
+      expect(deleteWorkspaceTransferMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses an incomplete pair instead of deleting half of it", async () => {
+      listWorkspaceTransferLegsMock.mockResolvedValue([LEGS[0]]);
+
+      const result = await deleteTransactionAction({ id: "tx-company" });
+
+      expect(result.status).toBe("invalid");
+      expect(deleteWorkspaceTransferMock).not.toHaveBeenCalled();
+    });
+
+    it("works from the personal side too, checking access to the company side", async () => {
+      requireUserMock.mockResolvedValue({ ...OWNER, workspace: PERSONAL_WORKSPACE });
+      findTransactionMock.mockResolvedValue({
+        id: "tx-personal",
+        transferGroupId: TRANSFER.id,
+        scope: "PRIVATE",
+      });
+
+      const result = await deleteTransactionAction({ id: "tx-personal" });
+
+      expect(result.status).toBe("ok");
+      expect(deleteWorkspaceTransferMock).toHaveBeenCalledWith(
+        { workspaceId: PERSONAL_WORKSPACE.id, userId: OWNER.id },
+        TRANSFER.id,
+      );
+      expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceId: PERSONAL_WORKSPACE.id,
+          metadata: expect.objectContaining({ side: "destination" }),
+        }),
+      );
+    });
   });
 });
 
@@ -1839,5 +2021,312 @@ describe("copyBudgetsAction", () => {
 
     expect(result.status).toBe("ok");
     expect(result.status === "ok" && result.message).toMatch(/aucun budget/);
+  });
+});
+
+describe("createWorkspaceTransferAction", () => {
+  const COMPANY = {
+    id: "ws-company",
+    name: "Entreprise fictive",
+    kind: "COMPANY" as const,
+    role: "OWNER" as const,
+    modules: ["budget", "micro-business"] as const,
+  };
+  const PERSONAL = {
+    id: "ws-personal",
+    name: "Personnel",
+    kind: "PERSONAL" as const,
+    role: "OWNER" as const,
+    modules: ["budget"] as const,
+  };
+  const ACTIVE_USER = { ...OWNER, workspace: COMPANY };
+  const COMPANY_ACCOUNT = {
+    id: "acct-company",
+    name: "Compte pro",
+    type: "CHECKING" as const,
+    currency: "EUR" as const,
+  };
+  const COMPANY_ACCOUNT_2 = {
+    id: "acct-company-2",
+    name: "Compte pro épargne",
+    type: "SAVINGS" as const,
+    currency: "EUR" as const,
+  };
+  const PERSONAL_ACCOUNT = {
+    id: "acct-personal",
+    name: "Compte perso",
+    type: "CHECKING" as const,
+    currency: "EUR" as const,
+  };
+  const PERSONAL_ACCOUNT_USD = {
+    id: "acct-personal-usd",
+    name: "Compte perso USD",
+    type: "CHECKING" as const,
+    currency: "USD" as const,
+  };
+
+  const PAYLOAD = {
+    flow: "COMPENSATION",
+    companyAccountId: COMPANY_ACCOUNT.id,
+    personalAccountId: PERSONAL_ACCOUNT.id,
+    direction: "COMPANY_TO_PERSONAL",
+    amount: "500,00",
+    operationDate: "2026-11-20",
+    label: "",
+    notes: "",
+  };
+
+  beforeEach(() => {
+    requireUserMock.mockReset().mockResolvedValue(ACTIVE_USER);
+    listMembershipsMock.mockReset().mockResolvedValue([PERSONAL, COMPANY]);
+    findAccountMock.mockReset().mockImplementation(
+      (viewer: { workspaceId: string }, id: string) => {
+        if (viewer.workspaceId === COMPANY.id) {
+          if (id === COMPANY_ACCOUNT.id) return Promise.resolve(COMPANY_ACCOUNT);
+          if (id === COMPANY_ACCOUNT_2.id) return Promise.resolve(COMPANY_ACCOUNT_2);
+        }
+        if (viewer.workspaceId === PERSONAL.id) {
+          if (id === PERSONAL_ACCOUNT.id) return Promise.resolve(PERSONAL_ACCOUNT);
+          if (id === PERSONAL_ACCOUNT_USD.id) return Promise.resolve(PERSONAL_ACCOUNT_USD);
+        }
+        return Promise.resolve(null);
+      },
+    );
+    createWorkspaceTransferMock
+      .mockReset()
+      .mockResolvedValue({ groupId: "group-1", transactionIds: ["tx-out", "tx-in"] });
+    recordAuditEventSafelyMock.mockReset();
+    revalidatePathMock.mockReset();
+  });
+
+  it("writes a compensation from the company account to the personal account", async () => {
+    const result = await createWorkspaceTransferAction(PAYLOAD);
+
+    expect(result.status).toBe("ok");
+    expect(createWorkspaceTransferMock).toHaveBeenCalledTimes(1);
+    const [call] = createWorkspaceTransferMock.mock.calls[0] as [Record<string, unknown>];
+    expect(call).toMatchObject({
+      userId: OWNER.id,
+      flow: "COMPENSATION",
+      fromWorkspaceId: COMPANY.id,
+      toWorkspaceId: PERSONAL.id,
+      fromAccountId: COMPANY_ACCOUNT.id,
+      toAccountId: PERSONAL_ACCOUNT.id,
+      currency: "EUR",
+      notes: null,
+      sourceLabel: "Virement vers Compte perso",
+      destinationLabel: "Virement depuis Compte pro",
+    });
+    expect((call.amount as Decimal).toFixed(2)).toBe("500.00");
+    expect(call.operationDate).toBeInstanceOf(Date);
+
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledTimes(2);
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: COMPANY.id,
+        actorId: OWNER.id,
+        action: "transaction.workspace_transfer",
+        entityType: "TRANSFER",
+        entityId: "group-1",
+        metadata: {
+          flow: "COMPENSATION",
+          side: "business",
+          direction: "company-to-personal",
+          scope: "PRIVATE",
+        },
+      }),
+    );
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: PERSONAL.id,
+        metadata: {
+          flow: "COMPENSATION",
+          side: "personal",
+          direction: "company-to-personal",
+          scope: "PRIVATE",
+        },
+      }),
+    );
+    expect(revalidatePathMock).toHaveBeenCalledWith("/budget");
+    expect(revalidatePathMock).toHaveBeenCalledWith("/dashboard");
+  });
+
+  it("writes a contribution from the personal account to the company account", async () => {
+    await createWorkspaceTransferAction({ ...PAYLOAD, flow: "CONTRIBUTION" });
+
+    expect(createWorkspaceTransferMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        flow: "CONTRIBUTION",
+        fromWorkspaceId: PERSONAL.id,
+        toWorkspaceId: COMPANY.id,
+        fromAccountId: PERSONAL_ACCOUNT.id,
+        toAccountId: COMPANY_ACCOUNT.id,
+      }),
+    );
+  });
+
+  it("lets a reimbursement go either way, following the chosen direction", async () => {
+    await createWorkspaceTransferAction({
+      ...PAYLOAD,
+      flow: "REIMBURSEMENT",
+      direction: "PERSONAL_TO_COMPANY",
+    });
+    expect(createWorkspaceTransferMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fromWorkspaceId: PERSONAL.id,
+        toWorkspaceId: COMPANY.id,
+      }),
+    );
+
+    await createWorkspaceTransferAction({
+      ...PAYLOAD,
+      flow: "REIMBURSEMENT",
+      direction: "COMPANY_TO_PERSONAL",
+    });
+    expect(createWorkspaceTransferMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fromWorkspaceId: COMPANY.id,
+        toWorkspaceId: PERSONAL.id,
+      }),
+    );
+  });
+
+  it("keeps a withdrawal company → personal even when another direction is sent", async () => {
+    await createWorkspaceTransferAction({
+      ...PAYLOAD,
+      flow: "WITHDRAWAL",
+      direction: "PERSONAL_TO_COMPANY",
+    });
+
+    expect(createWorkspaceTransferMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        flow: "WITHDRAWAL",
+        fromWorkspaceId: COMPANY.id,
+        toWorkspaceId: PERSONAL.id,
+      }),
+    );
+  });
+
+  it("uses a typed label on both legs when one is given", async () => {
+    await createWorkspaceTransferAction({ ...PAYLOAD, label: "Rémunération de novembre" });
+
+    expect(createWorkspaceTransferMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceLabel: "Rémunération de novembre",
+        destinationLabel: "Rémunération de novembre",
+      }),
+    );
+  });
+
+  it("refuses a currency mismatch before writing", async () => {
+    const result = await createWorkspaceTransferAction({
+      ...PAYLOAD,
+      personalAccountId: PERSONAL_ACCOUNT_USD.id,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.message).toMatch(/devises/);
+    expect(createWorkspaceTransferMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an account that does not belong to a company workspace", async () => {
+    const result = await createWorkspaceTransferAction({
+      ...PAYLOAD,
+      companyAccountId: PERSONAL_ACCOUNT.id,
+      personalAccountId: PERSONAL_ACCOUNT_USD.id,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(createWorkspaceTransferMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an account that does not belong to a personal or family workspace", async () => {
+    const result = await createWorkspaceTransferAction({
+      ...PAYLOAD,
+      personalAccountId: COMPANY_ACCOUNT_2.id,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(createWorkspaceTransferMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["missing write permission on the other workspace", [{ ...PERSONAL, role: "VIEWER" }, COMPANY], /droit d'écriture/],
+    ["budget module disabled on the other workspace", [{ ...PERSONAL, modules: [] }, COMPANY], /module Budget/],
+    ["micro-business module disabled on the company workspace", [PERSONAL, { ...COMPANY, modules: ["budget"] }], /Micro-entreprise/],
+  ])("refuses when %s", async (_label, memberships, message) => {
+    listMembershipsMock.mockResolvedValue(memberships);
+
+    const result = await createWorkspaceTransferAction(PAYLOAD);
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.message).toMatch(message);
+    expect(createWorkspaceTransferMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the active workspace is neither side of the transfer", async () => {
+    requireUserMock.mockResolvedValue({
+      ...OWNER,
+      workspace: {
+        id: "ws-other",
+        name: "Autre",
+        kind: "PERSONAL",
+        role: "OWNER",
+        modules: ["budget"],
+      },
+    });
+
+    const result = await createWorkspaceTransferAction(PAYLOAD);
+
+    expect(result.status).toBe("invalid");
+    expect(createWorkspaceTransferMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a reimbursement without a direction", async () => {
+    const result = await createWorkspaceTransferAction({
+      ...PAYLOAD,
+      flow: "REIMBURSEMENT",
+      direction: undefined,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.fieldErrors.direction).toBeDefined();
+    expect(createWorkspaceTransferMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses the same account on both sides and a zero amount", async () => {
+    expect(
+      (
+        await createWorkspaceTransferAction({
+          ...PAYLOAD,
+          personalAccountId: COMPANY_ACCOUNT.id,
+        })
+      ).status,
+    ).toBe("invalid");
+    expect(
+      (await createWorkspaceTransferAction({ ...PAYLOAD, amount: "0" })).status,
+    ).toBe("invalid");
+    expect(createWorkspaceTransferMock).not.toHaveBeenCalled();
+  });
+
+  it("reports a database failure without pretending success", async () => {
+    createWorkspaceTransferMock.mockRejectedValue(new Error("connection lost"));
+
+    const result = await createWorkspaceTransferAction(PAYLOAD);
+
+    expect(result).toEqual({
+      status: "error",
+      message: "Enregistrement impossible pour le moment. Réessayez dans un instant.",
+    });
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("checks the session and module before reading anything", async () => {
+    requireUserMock.mockRejectedValue(new Error("not-found"));
+
+    await expect(createWorkspaceTransferAction(PAYLOAD)).rejects.toThrow("not-found");
+    expect(listMembershipsMock).not.toHaveBeenCalled();
+    expect(createWorkspaceTransferMock).not.toHaveBeenCalled();
   });
 });

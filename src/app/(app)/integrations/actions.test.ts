@@ -22,6 +22,9 @@ vi.mock("@/modules/identity/repository", () => ({
   findOwnerById: (...args: unknown[]) => findOwnerByIdMock(...args),
   listMemberships: (...args: unknown[]) => listMembershipsMock(...args),
 }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: () => undefined }),
+}));
 vi.mock("@/modules/integrations/repository", () => ({
   upsertConnection: (...args: unknown[]) => upsertConnectionMock(...args),
 }));

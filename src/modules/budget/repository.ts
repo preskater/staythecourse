@@ -414,6 +414,19 @@ export async function deleteTransaction(
     return { deleted: false, deletedCount: 0, grouped: false };
   }
 
+  if (row.transferGroupId) {
+    // A typed transfer across two workspaces is deleted as a pair through
+    // `deleteWorkspaceTransfer`, never one side here: a single-leg deletion would leave
+    // the other workspace's movement dangling.
+    const typed = await prisma.workspaceTransfer.findUnique({
+      where: { id: row.transferGroupId },
+      select: { id: true },
+    });
+    if (typed) {
+      return { deleted: false, deletedCount: 0, grouped: true };
+    }
+  }
+
   const where = row.transferGroupId
     ? {
         workspaceId: viewer.workspaceId,

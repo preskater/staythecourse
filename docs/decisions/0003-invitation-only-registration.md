@@ -70,7 +70,8 @@ workspace until a switcher lands; that limitation is accepted for this milestone
 - A user with several memberships keeps resolving the oldest one until a workspace
   switcher exists (M7-01 anticipated it). Invited accounts created by this flow have
   only the household membership, so they land there; an account that already owns a
-  workspace does not.
+  workspace does not. *(Updated by M10-06: a switcher cookie, re-validated against the
+  user's memberships on every request, now selects the active workspace.)*
 - Until M8-02 adds private/shared scopes, an invited member reaches **every** record of
   the workspace with the rights of their role (a MEMBER can write, a VIEWER reads). The
   members page displays this warning; invitations are for trusted people only.

@@ -17,6 +17,7 @@ import { GoalsSection } from "./goals-section";
 import { LoansSection } from "./loans/loans-section";
 import { HouseholdSection } from "./household-section";
 import { OperationsSection } from "./operations-section";
+import { loadWorkspaceTransferOptions } from "./workspace-transfer-options";
 import { ReportSection } from "./report-section";
 import { SalarySection } from "./salary-section";
 import { SavingsThresholdCard } from "./savings-threshold-card";
@@ -226,6 +227,11 @@ export default async function BudgetPage({
           dir={dir}
           page={page}
           scopeAll={scopeAll}
+          workspaceTransfer={
+            hasModule(user.workspace, "budget")
+              ? await loadWorkspaceTransferOptions(user, accounts)
+              : null
+          }
         />
       ) : null}
 

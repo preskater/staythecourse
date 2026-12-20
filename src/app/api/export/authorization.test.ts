@@ -17,6 +17,9 @@ vi.mock("@/modules/identity/repository", () => ({
   findOwnerById: (...args: unknown[]) => findOwnerByIdMock(...args),
   listMemberships: (...args: unknown[]) => listMembershipsMock(...args),
 }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: () => undefined }),
+}));
 
 const listAlertsMock = vi.fn();
 const listBudgetsMock = vi.fn();

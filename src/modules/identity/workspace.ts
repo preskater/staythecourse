@@ -6,10 +6,46 @@
  * on its own.
  */
 
+import { z } from "zod";
 import type { ModuleKey } from "@/modules/catalog/catalog";
 
 export type WorkspaceRole = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
 export type WorkspaceKind = "PERSONAL" | "FAMILY" | "COMPANY";
+
+export const WORKSPACE_KIND_LABELS: Record<WorkspaceKind, string> = {
+  PERSONAL: "Personnel",
+  FAMILY: "Famille",
+  COMPANY: "Entreprise",
+};
+
+/** Cookie naming the workspace a browser chose; validated against the user's memberships. */
+export const ACTIVE_WORKSPACE_COOKIE = "dashboard-workspace";
+
+/** Kinds a user may create from the account page; the personal one comes from the seed. */
+export const CREATEABLE_WORKSPACE_KINDS = ["COMPANY", "FAMILY"] as const;
+export type CreateableWorkspaceKind = (typeof CREATEABLE_WORKSPACE_KINDS)[number];
+
+export const createWorkspaceSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Le nom de l'espace est requis.")
+    .max(80, "Le nom de l'espace est limité à 80 caractères."),
+  kind: z.enum(CREATEABLE_WORKSPACE_KINDS, { message: "Type d'espace invalide." }),
+});
+
+export type CreateWorkspaceInput = z.input<typeof createWorkspaceSchema>;
+
+const INITIAL_MODULES: Record<WorkspaceKind, readonly ModuleKey[]> = {
+  PERSONAL: ["budget"],
+  FAMILY: ["budget"],
+  COMPANY: ["budget", "micro-business"],
+};
+
+/** Modules enabled on a freshly created workspace; the owner enables others on /modules. */
+export function initialModulesForWorkspaceKind(kind: WorkspaceKind): readonly ModuleKey[] {
+  return INITIAL_MODULES[kind];
+}
 
 /**
  * One of the session user's memberships, with the role it grants there and the
@@ -46,6 +82,21 @@ export function resolveActiveWorkspace(
   }
 
   return memberships[0] ?? null;
+}
+
+/**
+ * The workspace a request runs in when the browser holds a chosen identifier.
+ *
+ * A valid choice wins; a stale or foreign choice (membership removed since) falls back
+ * to the oldest membership instead of turning a live session into a sign-out.
+ */
+export function resolveSessionWorkspace(
+  memberships: readonly ActiveWorkspace[],
+  requestedId?: string | null,
+): ActiveWorkspace | null {
+  return (
+    resolveActiveWorkspace(memberships, requestedId) ?? resolveActiveWorkspace(memberships)
+  );
 }
 
 /**

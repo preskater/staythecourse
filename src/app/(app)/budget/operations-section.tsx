@@ -21,6 +21,8 @@ import {
   type TransactionSort,
 } from "@/modules/budget/repository";
 import { buildLabelSuggestions } from "@/modules/budget/suggestions";
+import { WORKSPACE_TRANSFER_FLOW_LABELS } from "@/modules/budget/workspace-transfers";
+import { listWorkspaceTransferFlows } from "@/modules/budget/workspace-transfers.repository";
 import type { Viewer } from "@/modules/identity/scope";
 import { findCashflowLinkedToTransaction } from "@/modules/real-estate/repository";
 import { AccountForm } from "./account-form";
@@ -29,6 +31,8 @@ import { CategoryForm } from "./category-form";
 import { OperationsTable, type OperationsTableRow } from "./operations-table";
 import { TransactionForm } from "./transaction-form";
 import { TransferForm } from "./transfer-form";
+import { WorkspaceTransferForm } from "./workspace-transfer-form";
+import type { WorkspaceTransferOptions } from "./workspace-transfer-options";
 
 const TYPE_LABELS: Record<"INCOME" | "EXPENSE" | "TRANSFER", string> = {
   INCOME: "Recette",
@@ -56,6 +60,7 @@ export async function OperationsSection({
   dir,
   page,
   scopeAll,
+  workspaceTransfer,
 }: {
   viewer: Viewer;
   /** `YYYY-MM`, the month shared by every tab. */
@@ -71,6 +76,8 @@ export async function OperationsSection({
   page: number;
   /** True when the search was widened to every month. */
   scopeAll: boolean;
+  /** Compatible company/personal spaces for a typed transfer; null when not offered. */
+  workspaceTransfer: WorkspaceTransferOptions | null;
 }) {
   const { year, month } = parseMonthKey(monthKey);
   const range = monthRange(year, month);
@@ -202,21 +209,37 @@ export async function OperationsSection({
     }),
   );
 
-  const rows: OperationsTableRow[] = transactions.map((transaction) => ({
-    id: transaction.id,
-    values: toTransactionFormInitialValues(transaction),
-    accountName: transaction.accountName ?? "—",
-    categoryName: transaction.categoryName,
-    typeLabel: TYPE_LABELS[transaction.type],
-    amountLabel: formatMoney({ amount: transaction.amount, currency: transaction.currency }),
-    dateLabel: formatDateOnly(transaction.operationDate),
-    isNegative: transaction.amount.isNegative(),
-    reconciled: transaction.reconciledAt !== null,
-    reconciledLabel:
-      transaction.reconciledAt === null ? null : formatDateOnly(transaction.reconciledAt),
-    externalRef: transaction.externalRef,
-    transferGroupId: transaction.transferGroupId,
-  }));
+  const typedGroupIds = [
+    ...new Set(
+      transactions
+        .map((transaction) => transaction.transferGroupId)
+        .filter((groupId): groupId is string => groupId !== null),
+    ),
+  ];
+  const transferFlows = await listWorkspaceTransferFlows(viewer.workspaceId, typedGroupIds);
+
+  const rows: OperationsTableRow[] = transactions.map((transaction) => {
+    const flow = transaction.transferGroupId
+      ? transferFlows.get(transaction.transferGroupId)
+      : undefined;
+
+    return {
+      id: transaction.id,
+      values: toTransactionFormInitialValues(transaction),
+      accountName: transaction.accountName ?? "—",
+      categoryName: transaction.categoryName,
+      typeLabel: TYPE_LABELS[transaction.type],
+      amountLabel: formatMoney({ amount: transaction.amount, currency: transaction.currency }),
+      dateLabel: formatDateOnly(transaction.operationDate),
+      isNegative: transaction.amount.isNegative(),
+      reconciled: transaction.reconciledAt !== null,
+      reconciledLabel:
+        transaction.reconciledAt === null ? null : formatDateOnly(transaction.reconciledAt),
+      externalRef: transaction.externalRef,
+      transferGroupId: transaction.transferGroupId,
+      transferFlowLabel: flow ? WORKSPACE_TRANSFER_FLOW_LABELS[flow] : null,
+    };
+  });
 
   const hasAccounts = accounts.length > 0;
 
@@ -311,6 +334,37 @@ export async function OperationsSection({
               <TransferForm accounts={accounts} today={today} />
             </div>
           </details>
+
+          {workspaceTransfer ? (
+            workspaceTransfer.partners.length > 0 && workspaceTransfer.active.accounts.length > 0 ? (
+              <details>
+                <summary className="cursor-pointer text-sm font-medium">
+                  Virement entreprise ↔ personnel ou famille (deux espaces)
+                </summary>
+                <div className="pt-3">
+                  <WorkspaceTransferForm
+                    active={{
+                      name: workspaceTransfer.active.name,
+                      kind: workspaceTransfer.active.kind,
+                      accounts: workspaceTransfer.active.accounts,
+                    }}
+                    partners={workspaceTransfer.partners}
+                    today={today}
+                  />
+                </div>
+              </details>
+            ) : (
+              <Notice tone="info">
+                Virement entreprise ↔ personnel disponible : il faut un compte dans chaque
+                espace, ainsi qu&apos;un espace entreprise et un espace personnel ou familial
+                dont vous êtes membre. Créez un espace depuis la page{" "}
+                <Link href="/account" className="underline">
+                  Compte
+                </Link>
+                .
+              </Notice>
+            )
+          ) : null}
 
           <details>
             <summary className="cursor-pointer text-sm font-medium">Nouveau compte</summary>

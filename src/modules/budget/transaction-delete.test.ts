@@ -9,6 +9,7 @@ const findFirst = vi.fn();
 const findMany = vi.fn();
 const deleteMany = vi.fn();
 const tombstoneCreateMany = vi.fn();
+const findWorkspaceTransferUnique = vi.fn();
 const transaction = vi.fn(async (callback: (tx: unknown) => unknown) =>
   callback(prisma),
 );
@@ -18,6 +19,9 @@ const prisma = {
     findFirst: (...args: unknown[]) => findFirst(...args),
     findMany: (...args: unknown[]) => findMany(...args),
     deleteMany: (...args: unknown[]) => deleteMany(...args),
+  },
+  workspaceTransfer: {
+    findUnique: (...args: unknown[]) => findWorkspaceTransferUnique(...args),
   },
   bankIgnoredTransaction: {
     createMany: (...args: unknown[]) => tombstoneCreateMany(...args),
@@ -37,6 +41,7 @@ beforeEach(() => {
   findMany.mockReset().mockResolvedValue([]);
   deleteMany.mockReset().mockResolvedValue({ count: 1 });
   tombstoneCreateMany.mockReset().mockResolvedValue({ count: 1 });
+  findWorkspaceTransferUnique.mockReset().mockResolvedValue(null);
   transaction.mockClear();
 });
 
@@ -96,6 +101,20 @@ describe("deleteTransaction — bank tombstones", () => {
     await deleteTransaction(VIEWER, "tx-1");
 
     expect(tombstoneCreateMany).not.toHaveBeenCalled();
+  });
+
+  it("never deletes one leg of a typed cross-workspace transfer here", async () => {
+    findFirst.mockResolvedValue({ transferGroupId: "group-1" });
+    findWorkspaceTransferUnique.mockResolvedValue({ id: "group-1" });
+
+    await expect(deleteTransaction(VIEWER, "tx-leg-1")).resolves.toEqual({
+      deleted: false,
+      deletedCount: 0,
+      grouped: true,
+    });
+    // The pair is deleted by deleteWorkspaceTransfer after both workspaces are authorised.
+    expect(transaction).not.toHaveBeenCalled();
+    expect(deleteMany).not.toHaveBeenCalled();
   });
 
   it("writes nothing for an unknown or foreign transaction", async () => {

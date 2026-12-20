@@ -16,6 +16,15 @@ vi.mock("@/modules/identity/repository", () => ({
   findOwnerById: (id: string) => findOwnerByIdMock(id),
   listMemberships: (id: string) => listMembershipsMock(id),
 }));
+let requestedWorkspace: string | null = null;
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: () =>
+      requestedWorkspace === null
+        ? undefined
+        : { name: "dashboard-workspace", value: requestedWorkspace },
+  }),
+}));
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
     throw new Error(`redirect:${url}`);
@@ -67,6 +76,7 @@ const personal = {
 
 describe("getSessionUser", () => {
   beforeEach(() => {
+    requestedWorkspace = null;
     authMock.mockReset();
     findActiveSessionMock.mockReset().mockResolvedValue(sessionRecord);
     touchSessionMock.mockReset().mockResolvedValue(undefined);
@@ -119,6 +129,33 @@ describe("getSessionUser", () => {
     );
     expect(findOwnerByIdMock).toHaveBeenCalledWith(owner.id);
     expect(listMembershipsMock).toHaveBeenCalledWith(owner.id);
+  });
+
+  it("uses the workspace chosen in the switcher cookie when it is a membership", async () => {
+    const company = {
+      id: "ws-company-1",
+      name: "Entreprise",
+      kind: "COMPANY",
+      role: "OWNER",
+      modules: ["budget", "micro-business"],
+    };
+    authMock.mockResolvedValue(validSession);
+    listMembershipsMock.mockResolvedValue([personal, company]);
+    requestedWorkspace = company.id;
+
+    const user = await getSessionUser();
+
+    expect(user?.workspace).toEqual(company);
+  });
+
+  it("falls back to the oldest membership when the cookie names a foreign or removed workspace", async () => {
+    authMock.mockResolvedValue(validSession);
+    listMembershipsMock.mockResolvedValue([personal]);
+    requestedWorkspace = "ws-someone-else";
+
+    const user = await getSessionUser();
+
+    expect(user?.workspace).toEqual(personal);
   });
 
   it("refuses an owner without any workspace membership", async () => {

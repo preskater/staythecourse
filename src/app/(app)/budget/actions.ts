@@ -14,7 +14,9 @@ import { formatMonthLabel, monthRange, parseMonthKey, shiftMonthKey } from "@/li
 import type { Currency } from "@/lib/money";
 import { recordIdInput } from "@/lib/validation";
 import { recordAuditEventSafely } from "@/modules/audit/repository";
-import { canManageCategories } from "@/modules/identity/permissions";
+import { hasModule } from "@/modules/catalog/catalog";
+import { canManageCategories, hasPermission } from "@/modules/identity/permissions";
+import { listMemberships } from "@/modules/identity/repository";
 import { appliedRecordScope, viewerOf, type Viewer } from "@/modules/identity/scope";
 import {
   accountArchiveSchema,
@@ -88,6 +90,21 @@ import {
 } from "@/modules/budget/salary";
 import { resolveTransactionInput } from "@/modules/budget/transactions";
 import { defaultTransferLabels, transferLegEditRefusedReason } from "@/modules/budget/transfers";
+import {
+  WORKSPACE_TRANSFER_FLOW_LABELS,
+  workspaceTransferDirection,
+  workspaceTransferInputSchema,
+  workspaceTransferKindsError,
+  workspaceTransferSourceSide,
+} from "@/modules/budget/workspace-transfers";
+import {
+  createWorkspaceTransfer,
+  deleteWorkspaceTransfer,
+  findWorkspaceTransfer,
+  listWorkspaceTransferLegs,
+  type WorkspaceTransferLeg,
+  type WorkspaceTransferRecord,
+} from "@/modules/budget/workspace-transfers.repository";
 import { findCashflowLinkedToTransaction } from "@/modules/real-estate/repository";
 import { expenseSimulationSchema } from "@/modules/budget/simulation";
 import {
@@ -364,47 +381,138 @@ export async function deleteTransactionAction(values: unknown): Promise<ActionRe
     return invalidResult(parsed.error);
   }
 
-  const link = await findCashflowLinkedToTransaction(viewerOf(user), parsed.data.id);
-  if (link) {
-    return rejectedResult(
-      "id",
-      `Cette opération est rattachée au flux du bien « ${link.propertyName} ». Supprimez d'abord ce flux dans Immobilier.`,
-    );
-  }
+  const viewer = viewerOf(user);
+  const transactionId = parsed.data.id;
 
   let grouped = false;
   let deletedScope: "PRIVATE" | "SHARED" | "READ_ONLY" = "PRIVATE";
+  let crossWorkspace: {
+    transfer: WorkspaceTransferRecord;
+    legs: WorkspaceTransferLeg[];
+  } | null = null;
 
   try {
-    const existing = await findTransaction(viewerOf(user), parsed.data.id);
+    const existing = await findTransaction(viewer, transactionId);
     deletedScope = existing?.scope ?? "PRIVATE";
 
-    const outcome = await deleteTransaction(viewerOf(user), parsed.data.id);
-    if (!outcome.deleted) {
-      return rejectedResult("id", "Opération introuvable : elle a peut-être déjà été supprimée.");
+    if (existing?.transferGroupId) {
+      const transfer = await findWorkspaceTransfer(viewer, existing.transferGroupId);
+      if (transfer) {
+        // A typed pair spans two workspaces: only someone who can write in both may
+        // delete it, and both legs must be free of property cashflow links first.
+        const otherWorkspaceId =
+          transfer.fromWorkspaceId === viewer.workspaceId
+            ? transfer.toWorkspaceId
+            : transfer.fromWorkspaceId;
+        const memberships = await listMemberships(user.id);
+        const other = memberships.find((membership) => membership.id === otherWorkspaceId);
+        if (
+          !other ||
+          !hasPermission(other.role, "write") ||
+          !hasModule(other, "budget")
+        ) {
+          return rejectedResult(
+            "id",
+            "Ce virement entre espaces ne peut être supprimé que par un membre disposant du droit d'écriture dans les deux espaces.",
+          );
+        }
+
+        const legs = await listWorkspaceTransferLegs(viewer, transfer.id);
+        if (legs.length !== 2) {
+          return rejectedResult(
+            "id",
+            "Virement entre espaces introuvable : il a peut-être déjà été supprimé.",
+          );
+        }
+
+        for (const leg of legs) {
+          const linked = await findCashflowLinkedToTransaction(
+            { workspaceId: leg.workspaceId, userId: user.id },
+            leg.id,
+          );
+          if (linked) {
+            return rejectedResult(
+              "id",
+              `Cette opération est rattachée au flux du bien « ${linked.propertyName} ». Supprimez d'abord ce flux dans Immobilier.`,
+            );
+          }
+        }
+
+        crossWorkspace = { transfer, legs };
+      }
     }
-    grouped = outcome.grouped;
+
+    if (crossWorkspace) {
+      const outcome = await deleteWorkspaceTransfer(viewer, crossWorkspace.transfer.id);
+      if (!outcome.deleted) {
+        return rejectedResult(
+          "id",
+          "Virement entre espaces introuvable : il a peut-être déjà été supprimé.",
+        );
+      }
+      grouped = true;
+    } else {
+      const link = await findCashflowLinkedToTransaction(viewer, transactionId);
+      if (link) {
+        return rejectedResult(
+          "id",
+          `Cette opération est rattachée au flux du bien « ${link.propertyName} ». Supprimez d'abord ce flux dans Immobilier.`,
+        );
+      }
+
+      const outcome = await deleteTransaction(viewer, transactionId);
+      if (!outcome.deleted) {
+        return rejectedResult(
+          "id",
+          "Opération introuvable : elle a peut-être déjà été supprimée.",
+        );
+      }
+      grouped = outcome.grouped;
+    }
   } catch (error) {
     return unexpectedResult("deleteTransaction", error);
   }
 
-  await recordAuditEventSafely({
-    workspaceId: user.workspace.id,
-    actorId: user.id,
-    action: "transaction.delete",
-    entityType: "TRANSACTION",
-    entityId: parsed.data.id,
-    outcome: "SUCCESS",
-    metadata: { grouped, scope: deletedScope },
-  });
+  if (crossWorkspace) {
+    for (const leg of crossWorkspace.legs) {
+      await recordAuditEventSafely({
+        workspaceId: leg.workspaceId,
+        actorId: user.id,
+        action: "transaction.workspace_transfer_delete",
+        entityType: "TRANSFER",
+        entityId: crossWorkspace.transfer.id,
+        outcome: "SUCCESS",
+        metadata: {
+          flow: crossWorkspace.transfer.flow,
+          side: leg.workspaceId === crossWorkspace.transfer.fromWorkspaceId ? "source" : "destination",
+          scope: leg.scope,
+        },
+      });
+    }
+  } else {
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "transaction.delete",
+      entityType: "TRANSACTION",
+      entityId: transactionId,
+      outcome: "SUCCESS",
+      metadata: { grouped, scope: deletedScope },
+    });
+  }
 
   revalidatePath("/budget");
   revalidatePath("/dashboard");
   return {
     status: "ok",
-    ...(grouped
-      ? { message: "Virement supprimé : ses deux mouvements ont été retirés ensemble." }
-      : {}),
+    ...(crossWorkspace
+      ? {
+          message:
+            "Virement entre espaces supprimé : ses deux mouvements ont été retirés de leurs espaces respectifs.",
+        }
+      : grouped
+        ? { message: "Virement supprimé : ses deux mouvements ont été retirés ensemble." }
+        : {}),
   };
 }
 
@@ -1249,6 +1357,184 @@ export async function createTransferAction(values: unknown): Promise<ActionResul
     status: "ok",
     message:
       "Virement enregistré : les deux mouvements sont liés et se suppriment ensemble.",
+  };
+}
+
+/**
+ * Records a typed transfer between a company workspace and a personal or family
+ * workspace (M10-06).
+ *
+ * Both accounts are looked up among the user's memberships and the account rows decide
+ * their workspace — no workspace identifier comes from the browser. The actor must hold
+ * the write permission in both workspaces with the budget module active on both (and
+ * micro-business on the company side). The two legs are written in a single database
+ * transaction with the typed record; deleting either leg removes both.
+ */
+export async function createWorkspaceTransferAction(values: unknown): Promise<ActionResult> {
+  const user = await requireModule("budget", "write");
+
+  const parsed = workspaceTransferInputSchema.safeParse(values);
+  if (!parsed.success) {
+    return invalidResult(parsed.error);
+  }
+
+  const input = parsed.data;
+  const viewer = viewerOf(user);
+
+  let transfer: { groupId: string; transactionIds: string[] };
+  let flowLabel: string;
+  let directionCode: string;
+  let companyWorkspaceId: string;
+  let personalWorkspaceId: string;
+
+  try {
+    const memberships = await listMemberships(user.id);
+    const activeMembership =
+      memberships.find((membership) => membership.id === viewer.workspaceId) ??
+      user.workspace;
+
+    async function locateAccount(accountId: string) {
+      for (const membership of memberships) {
+        const account = await findAccount(
+          { workspaceId: membership.id, userId: user.id },
+          accountId,
+        );
+        if (account) {
+          return { account, membership };
+        }
+      }
+      return null;
+    }
+
+    const companyLocated = await locateAccount(input.companyAccountId);
+    if (!companyLocated) {
+      return rejectedResult("companyAccountId", "Compte d'entreprise introuvable.");
+    }
+    const personalLocated = await locateAccount(input.personalAccountId);
+    if (!personalLocated) {
+      return rejectedResult(
+        "personalAccountId",
+        "Compte personnel ou familial introuvable.",
+      );
+    }
+
+    if (companyLocated.membership.kind !== "COMPANY") {
+      return rejectedResult(
+        "companyAccountId",
+        "Le compte choisi n'appartient pas à un espace entreprise.",
+      );
+    }
+    if (
+      personalLocated.membership.kind !== "PERSONAL" &&
+      personalLocated.membership.kind !== "FAMILY"
+    ) {
+      return rejectedResult(
+        "personalAccountId",
+        "Le compte choisi n'appartient pas à un espace personnel ou familial.",
+      );
+    }
+
+    if (
+      activeMembership.id !== companyLocated.membership.id &&
+      activeMembership.id !== personalLocated.membership.id
+    ) {
+      return rejectedResult(
+        "companyAccountId",
+        "Enregistrez le virement depuis l'un des deux espaces concernés.",
+      );
+    }
+
+    const kindsError = workspaceTransferKindsError(
+      companyLocated.membership.kind,
+      personalLocated.membership.kind,
+    );
+    if (kindsError) {
+      return rejectedResult("companyAccountId", kindsError);
+    }
+
+    for (const membership of [companyLocated.membership, personalLocated.membership]) {
+      if (!hasPermission(membership.role, "write")) {
+        return rejectedResult(
+          "companyAccountId",
+          `Vous n'avez pas le droit d'écriture dans l'espace « ${membership.name} ».`,
+        );
+      }
+      if (!hasModule(membership, "budget")) {
+        return rejectedResult(
+          "companyAccountId",
+          `Le module Budget n'est pas actif dans l'espace « ${membership.name} ».`,
+        );
+      }
+    }
+    if (!hasModule(companyLocated.membership, "micro-business")) {
+      return rejectedResult(
+        "companyAccountId",
+        "Le module Micro-entreprise doit être actif dans l'espace entreprise.",
+      );
+    }
+
+    if (companyLocated.account.currency !== personalLocated.account.currency) {
+      return rejectedResult(
+        "personalAccountId",
+        `Le compte entreprise est en ${companyLocated.account.currency} et le compte personnel ou familial en ${personalLocated.account.currency} : un virement lié ne traverse pas les devises, aucune conversion n'est faite.`,
+      );
+    }
+
+    const sourceSide = workspaceTransferSourceSide(input.flow, input.direction);
+    const source = sourceSide === "COMPANY" ? companyLocated : personalLocated;
+    const destination = sourceSide === "COMPANY" ? personalLocated : companyLocated;
+    const direction = workspaceTransferDirection(input.flow, sourceSide);
+
+    const labels = input.label
+      ? { source: input.label, destination: input.label }
+      : defaultTransferLabels(source.account.name, destination.account.name);
+
+    transfer = await createWorkspaceTransfer({
+      userId: user.id,
+      flow: input.flow,
+      fromWorkspaceId: source.membership.id,
+      toWorkspaceId: destination.membership.id,
+      fromAccountId: source.account.id,
+      toAccountId: destination.account.id,
+      currency: source.account.currency,
+      amount: input.amount,
+      operationDate: input.operationDate,
+      sourceLabel: labels.source,
+      destinationLabel: labels.destination,
+      notes: input.notes,
+    });
+
+    flowLabel = WORKSPACE_TRANSFER_FLOW_LABELS[input.flow];
+    directionCode =
+      direction === "COMPANY_TO_PERSONAL" ? "company-to-personal" : "personal-to-company";
+    companyWorkspaceId = companyLocated.membership.id;
+    personalWorkspaceId = personalLocated.membership.id;
+  } catch (error) {
+    return unexpectedResult("createWorkspaceTransfer", error);
+  }
+
+  for (const workspaceId of [companyWorkspaceId, personalWorkspaceId]) {
+    await recordAuditEventSafely({
+      workspaceId,
+      actorId: user.id,
+      action: "transaction.workspace_transfer",
+      entityType: "TRANSFER",
+      entityId: transfer.groupId,
+      outcome: "SUCCESS",
+      metadata: {
+        flow: input.flow,
+        side: workspaceId === companyWorkspaceId ? "business" : "personal",
+        direction: directionCode,
+        scope: "PRIVATE",
+      },
+    });
+  }
+
+  revalidatePath("/budget");
+  revalidatePath("/dashboard");
+  return {
+    status: "ok",
+    message: `Virement « ${flowLabel} » enregistré : un mouvement dans chaque espace, liés et supprimables ensemble.`,
   };
 }
 

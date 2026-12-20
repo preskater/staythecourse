@@ -44,6 +44,7 @@ export type ModuleIsPlain<M> = true extends {
 
 export type ClientModules = {
   "src/app/(app)/account/change-password-form.tsx": typeof import("@/app/(app)/account/change-password-form");
+  "src/app/(app)/account/create-workspace-form.tsx": typeof import("@/app/(app)/account/create-workspace-form");
   "src/app/(app)/account/session-buttons.tsx": typeof import("@/app/(app)/account/session-buttons");
   "src/app/(app)/ai-costs/ai-budget-form.tsx": typeof import("@/app/(app)/ai-costs/ai-budget-form");
   "src/app/(app)/ai-costs/cancel-subscription-button.tsx": typeof import("@/app/(app)/ai-costs/cancel-subscription-button");
@@ -85,6 +86,7 @@ export type ClientModules = {
   "src/app/(app)/budget/salary-form.tsx": typeof import("@/app/(app)/budget/salary-form");
   "src/app/(app)/budget/transaction-form.tsx": typeof import("@/app/(app)/budget/transaction-form");
   "src/app/(app)/budget/transfer-form.tsx": typeof import("@/app/(app)/budget/transfer-form");
+  "src/app/(app)/budget/workspace-transfer-form.tsx": typeof import("@/app/(app)/budget/workspace-transfer-form");
   "src/app/(app)/budget/work-calendar.tsx": typeof import("@/app/(app)/budget/work-calendar");
   "src/app/(app)/integrations/issue-filters-form.tsx": typeof import("@/app/(app)/integrations/issue-filters-form");
   "src/app/(app)/members/invite-form.tsx": typeof import("@/app/(app)/members/invite-form");

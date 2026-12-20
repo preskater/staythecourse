@@ -19,12 +19,15 @@ export function DeleteTransactionButton({
   transactionId,
   label,
   grouped = false,
+  crossWorkspace = false,
 }: {
   transactionId: string;
   /** Shown in the confirmation so the row is unambiguous. */
   label: string;
   /** True when the row belongs to a linked transfer: both legs disappear together. */
   grouped?: boolean;
+  /** True when the pair spans two workspaces: both legs disappear from their spaces. */
+  crossWorkspace?: boolean;
 }) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
@@ -75,7 +78,9 @@ export function DeleteTransactionButton({
     <span className="flex flex-col items-start gap-1">
       <span className="text-xs">
         {grouped
-          ? `Supprimer le virement lié à « ${label} » et ses deux mouvements ?`
+          ? crossWorkspace
+            ? `Supprimer le virement entre espaces lié à « ${label} » et ses deux mouvements dans leurs espaces respectifs ?`
+            : `Supprimer le virement lié à « ${label} » et ses deux mouvements ?`
           : `Supprimer « ${label} » ?`}
       </span>
       <span className="flex gap-1">

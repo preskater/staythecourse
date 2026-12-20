@@ -10,17 +10,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const updateUserMock = vi.fn();
 const updateSessionMock = vi.fn();
+const workspaceCreateMock = vi.fn();
 const transactionMock = vi.fn();
 
 const prisma = {
   user: { updateMany: updateUserMock },
   session: { updateMany: updateSessionMock },
+  workspace: { create: workspaceCreateMock },
   $transaction: transactionMock,
 };
 
 vi.mock("@/lib/db", () => ({ getPrisma: () => prisma }));
 
-const { updateOwnerPassword } = await import("./repository");
+const { createWorkspace, updateOwnerPassword } = await import("./repository");
 
 describe("updateOwnerPassword", () => {
   beforeEach(() => {
@@ -49,5 +51,64 @@ describe("updateOwnerPassword", () => {
     updateUserMock.mockResolvedValue({ count: 0 });
 
     expect(await updateOwnerPassword("recreated-away", "$2b$12$replacement")).toBe(false);
+  });
+});
+
+describe("createWorkspace", () => {
+  beforeEach(() => {
+    workspaceCreateMock.mockReset().mockResolvedValue({
+      id: "ws-company",
+      name: "Entreprise fictive",
+      kind: "COMPANY",
+    });
+  });
+
+  it("creates the workspace, its OWNER membership and its baseline modules together", async () => {
+    const created = await createWorkspace({
+      userId: "owner-1",
+      name: "Entreprise fictive",
+      kind: "COMPANY",
+    });
+
+    expect(workspaceCreateMock).toHaveBeenCalledWith({
+      data: {
+        name: "Entreprise fictive",
+        kind: "COMPANY",
+        members: { create: { userId: "owner-1", role: "OWNER" } },
+        modules: {
+          create: [{ moduleKey: "budget" }, { moduleKey: "micro-business" }],
+        },
+      },
+      select: { id: true, name: true, kind: true },
+    });
+    expect(created).toEqual({
+      id: "ws-company",
+      name: "Entreprise fictive",
+      kind: "COMPANY",
+      modules: ["budget", "micro-business"],
+    });
+  });
+
+  it("enables only the budget module on a family workspace", async () => {
+    workspaceCreateMock.mockResolvedValue({
+      id: "ws-family",
+      name: "Famille",
+      kind: "FAMILY",
+    });
+
+    const created = await createWorkspace({
+      userId: "owner-1",
+      name: "Famille",
+      kind: "FAMILY",
+    });
+
+    expect(workspaceCreateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          modules: { create: [{ moduleKey: "budget" }] },
+        }),
+      }),
+    );
+    expect(created.modules).toEqual(["budget"]);
   });
 });

@@ -3,9 +3,11 @@ import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import { MainNav, MobileNav, type NavLink } from "@/components/main-nav";
 import { SearchForm } from "@/components/search-form";
 import { UtilityNav } from "@/components/utility-nav";
+import { WorkspaceSwitcher } from "@/components/workspace-switcher";
 import { requireUser } from "@/lib/auth/guard";
 import { moduleNavLinks } from "@/modules/catalog/catalog";
 import { hasPermission } from "@/modules/identity/permissions";
+import { listMemberships } from "@/modules/identity/repository";
 import { signOutAction } from "../login/actions";
 
 /**
@@ -17,6 +19,7 @@ import { signOutAction } from "../login/actions";
  */
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
+  const memberships = await listMemberships(user.id);
 
   const signOut = (
     <form action={signOutAction}>
@@ -75,7 +78,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               className="order-last w-full sm:order-none sm:ml-auto sm:w-72"
             />
 
-            <div className="hidden items-center gap-3 lg:flex">{accountControls}</div>
+            <div className="hidden items-center gap-3 lg:flex">
+              <WorkspaceSwitcher memberships={memberships} currentId={user.workspace.id} />
+              {accountControls}
+            </div>
 
             <MobileNav links={moduleLinks}>
               {/* Small screens: the utility links and the account controls live in the
@@ -83,6 +89,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               <UtilityNav
                 links={utilityLinks}
                 className="flex flex-col gap-1 border-t border-zinc-200 pt-3 dark:border-zinc-800"
+              />
+              <WorkspaceSwitcher
+                memberships={memberships}
+                currentId={user.workspace.id}
+                className="flex-wrap border-t border-zinc-200 pt-3 dark:border-zinc-800"
               />
               <div className="flex items-center justify-between gap-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
                 <span className="truncate text-xs text-zinc-500 dark:text-zinc-400">

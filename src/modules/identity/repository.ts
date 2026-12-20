@@ -11,6 +11,8 @@ import {
 import {
   type ActiveWorkspace,
   defaultWorkspaceId,
+  initialModulesForWorkspaceKind,
+  type WorkspaceKind,
   type WorkspaceRole,
 } from "@/modules/identity/workspace";
 
@@ -164,6 +166,34 @@ export async function ensureDefaultWorkspace(
       skipDuplicates: true,
     }),
   ]);
+}
+
+/**
+ * Creates a company or family workspace owned by the signed-in user.
+ *
+ * The workspace, its OWNER membership and its initial modules are written together by
+ * one nested create: a failure leaves none of them behind. The personal workspace is
+ * still created by the seed; this adds the other kinds a user needs to separate
+ * company and household data.
+ */
+export async function createWorkspace(input: {
+  userId: string;
+  name: string;
+  kind: "COMPANY" | "FAMILY";
+}): Promise<{ id: string; name: string; kind: WorkspaceKind; modules: ModuleKey[] }> {
+  const modules = [...initialModulesForWorkspaceKind(input.kind)];
+
+  const row = await getPrisma().workspace.create({
+    data: {
+      name: input.name,
+      kind: input.kind,
+      members: { create: { userId: input.userId, role: "OWNER" } },
+      modules: { create: modules.map((moduleKey) => ({ moduleKey })) },
+    },
+    select: { id: true, name: true, kind: true },
+  });
+
+  return { id: row.id, name: row.name, kind: row.kind, modules };
 }
 
 /* -------------------------------------------------------------------------- */

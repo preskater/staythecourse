@@ -52,6 +52,17 @@ docs/                architecture/overview.md, decisions/
 - `Transaction.transferGroupId` links the two legs of one internal transfer (source
   negative, destination positive, written in a single database transaction, same
   currency); deleting either leg deletes the group, editing one leg alone is refused.
+- `WorkspaceTransfer` (M10-06) is the typed record of a transfer between a `COMPANY`
+  workspace and a `PERSONAL`/`FAMILY` workspace: `flow` (`COMPENSATION`,
+  `CONTRIBUTION`, `REIMBURSEMENT`, `WITHDRAWAL`), `fromWorkspaceId`, `toWorkspaceId`,
+  `userId` (creator). Its id is the shared `transferGroupId` of the two `TRANSFER` legs,
+  one per workspace, written atomically; each leg is `PRIVATE` and visible only in its
+  own workspace. Deleting either leg deletes both legs and the record atomically and
+  requires write access and budget on both sides; editing a leg is refused. Only
+  explicit flows cross the boundary — no aggregation, totals, dashboard or currency
+  conversion joins the two workspaces. A workspace switcher (cookie re-validated by
+  `getSessionUser`) appears when the user has more than one membership; `/account`
+  creates `COMPANY`/`FAMILY` workspaces.
 - `Transaction.reconciledAt` (DATE?) is the day the line was checked against a bank
   statement; empty = not checked yet (a state, not a missing value).
 - `Budget.amount` is `Decimal(18, 2)` and always positive (a planned magnitude);
