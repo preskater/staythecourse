@@ -79,8 +79,24 @@ export const ALERT_KIND_MODULES: Record<AlertKind, ModuleKey> = {
   AI_COST_ACCEPTANCE_DROP: "agents",
 };
 
-export function isAlertVisible(kind: AlertKind, modules: readonly ModuleKey[]): boolean {
-  return modules.includes(ALERT_KIND_MODULES[kind]);
+/**
+ * Alert kinds whose stored inputs carry confidential costs, margins or revenue (M15):
+ * their episodes are shown, counted and exported only with `read-internal-rates`.
+ */
+const CONFIDENTIAL_ALERT_KINDS: ReadonlySet<AlertKind> = new Set<AlertKind>([
+  "PROJECT_BUDGET_OVERRUN",
+  "PROJECT_MARGIN_EROSION",
+  "AI_COST_ACCEPTANCE_DROP",
+]);
+
+export function isAlertVisible(
+  kind: AlertKind,
+  modules: readonly ModuleKey[],
+  options: { canReadConfidential?: boolean } = {},
+): boolean {
+  if (!modules.includes(ALERT_KIND_MODULES[kind])) return false;
+  if (CONFIDENTIAL_ALERT_KINDS.has(kind) && options.canReadConfidential !== true) return false;
+  return true;
 }
 
 export const ALERT_KIND_LABELS: Record<AlertKind, string> = {

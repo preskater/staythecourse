@@ -19,6 +19,7 @@ import {
   type AlertKind,
 } from "@/modules/alerts/domain";
 import { listAlerts } from "@/modules/alerts/repository";
+import { hasPermission } from "@/modules/identity/permissions";
 import type { AccountType, TransactionRecord } from "@/modules/budget/domain";
 import { computeGoalProgress, type GoalProgress, type GoalStatus } from "@/modules/budget/goals";
 import { buildSimulatedBalances } from "@/modules/budget/projection";
@@ -1149,7 +1150,9 @@ export async function readSituationSummary(input: {
       alerts
         .filter(
           (alert) =>
-            isAlertVisible(alert.kind, workspace.modules) &&
+            isAlertVisible(alert.kind, workspace.modules, {
+              canReadConfidential: hasPermission(workspace.role, "read-internal-rates"),
+            }) &&
             scoped(ALERT_KIND_MODULES[alert.kind]),
         )
         .map((alert) => {

@@ -1112,7 +1112,11 @@ rather than accuse on half-read data.
 The four margin-risk rules are evaluated only when enabled; a read that hits its bound
 leaves the rule quiet rather than firing on partial data. Their configuration uses the
 existing `AlertRule.thresholdPercent` (no new column) and saving rules stays audited as
-`alert_rules.save`. Like every alert, they are observations of the owner's own data —
+`alert_rules.save`. `PROJECT_BUDGET_OVERRUN`, `PROJECT_MARGIN_EROSION` and
+`AI_COST_ACCEPTANCE_DROP` carry cost, margin or revenue figures: their episodes are
+shown, counted and exported only with `read-internal-rates` (owner only), like the
+other M15 confidential figures; `GROWING_REWORK` holds signal counts only and follows
+its module. Like every alert, they are observations of the owner's own data —
 never investment, accounting or tax advice.
 
 **Duplicates and the lifecycle.** Each alert carries a fingerprint — rule + entity +

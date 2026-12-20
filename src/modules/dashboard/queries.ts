@@ -102,7 +102,7 @@ export type DashboardOverview = {
 
 export async function getDashboardOverview(
   viewer: Viewer,
-  options: { modules: readonly ModuleKey[]; now?: Date },
+  options: { modules: readonly ModuleKey[]; canReadConfidentialAlerts?: boolean; now?: Date },
 ): Promise<DashboardOverview> {
   const now = options.now ?? new Date();
   const monthKey = currentMonthKey(now);
@@ -142,7 +142,13 @@ export async function getDashboardOverview(
       })) ?? null,
     alerts: {
       active: alerts
-        .filter((alert) => alert.status === "ACTIVE" && isAlertVisible(alert.kind, options.modules))
+        .filter(
+          (alert) =>
+            alert.status === "ACTIVE" &&
+            isAlertVisible(alert.kind, options.modules, {
+              canReadConfidential: options.canReadConfidentialAlerts,
+            }),
+        )
         .map((alert) => ({
           id: alert.id,
           kind: alert.kind,

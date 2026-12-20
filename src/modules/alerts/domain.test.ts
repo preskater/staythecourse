@@ -10,6 +10,7 @@ import {
   clientConcentrationFingerprint,
   describeAlert,
   growingReworkFingerprint,
+  isAlertVisible,
   lowBalanceFingerprint,
   overdueEventFingerprint,
   overdueInvoiceFingerprint,
@@ -648,5 +649,24 @@ describe("describeAlert — margin-risk kinds", () => {
     for (const forbidden of [/conseil en investissement/i, /conseil fiscal/i, /avantage fiscal/i, /rendement attendu/i, /recommandation d'investissement/i]) {
       expect(copy).not.toMatch(forbidden);
     }
+  });
+});
+
+describe("isAlertVisible — confidential margin-risk kinds", () => {
+  it("hides cost and margin alert kinds without read-internal-rates, even when their module is active", () => {
+    for (const kind of ["PROJECT_BUDGET_OVERRUN", "PROJECT_MARGIN_EROSION", "AI_COST_ACCEPTANCE_DROP"] as const) {
+      const moduleKey = kind === "AI_COST_ACCEPTANCE_DROP" ? "agents" : "micro-business";
+      expect(isAlertVisible(kind, [moduleKey])).toBe(false);
+      expect(isAlertVisible(kind, [moduleKey], { canReadConfidential: false })).toBe(false);
+      expect(isAlertVisible(kind, [moduleKey], { canReadConfidential: true })).toBe(true);
+      expect(isAlertVisible(kind, [], { canReadConfidential: true })).toBe(false);
+    }
+  });
+
+  it("keeps the count-only rework alert and the existing kinds on their module rule", () => {
+    expect(isAlertVisible("GROWING_REWORK", ["agents"])).toBe(true);
+    expect(isAlertVisible("GROWING_REWORK", [])).toBe(false);
+    expect(isAlertVisible("LOW_BALANCE", ["budget"])).toBe(true);
+    expect(isAlertVisible("LOW_BALANCE", [])).toBe(false);
   });
 });
