@@ -198,6 +198,18 @@ export async function createProjectForecastOverride(
   });
 }
 
+/**
+ * True when the workspace has at least one manual estimate. Lets the margin-risk
+ * alert pass skip the full forecast read when nothing could overrun an estimate.
+ */
+export async function hasForecastEstimates(workspaceId: string): Promise<boolean> {
+  const row = await getPrisma().projectEstimate.findFirst({
+    where: { workspaceId },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
 /** Stamps an override as revoked; a foreign or already revoked row is "not found". */
 export async function revokeProjectForecastOverride(input: {
   workspaceId: string;

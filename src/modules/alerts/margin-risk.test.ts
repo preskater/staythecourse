@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseDateOnly } from "@/lib/dates";
 
 const readForecastInputsMock = vi.fn();
+const hasForecastEstimatesMock = vi.fn();
 const readProfitabilityInputsMock = vi.fn();
 const readReworkSignalCountsMock = vi.fn();
 const readAiCostByMonthMock = vi.fn();
@@ -13,6 +14,7 @@ class FakeProfitabilityTooLarge extends Error {}
 
 vi.mock("@/modules/profitability/forecast.repository", () => ({
   readForecastInputs: (...args: unknown[]) => readForecastInputsMock(...args),
+  hasForecastEstimates: (...args: unknown[]) => hasForecastEstimatesMock(...args),
   ForecastInputTooLargeError: FakeForecastTooLarge,
 }));
 vi.mock("@/modules/profitability/repository", () => ({
@@ -35,6 +37,7 @@ const ruleFor = (kind: (typeof rules)[number]["kind"]) => rules.find((rule) => r
 
 beforeEach(() => {
   vi.clearAllMocks();
+  hasForecastEstimatesMock.mockResolvedValue(true);
 
   // Forecast inputs: cost of 500 on 06-20 (after the 06-15 estimate of 100 remaining),
   // so the implied estimate is 100 while the retained forecast total is 600.
@@ -170,6 +173,7 @@ describe("evaluateMarginRiskCandidates", () => {
 
     expect(candidates).toEqual([]);
     for (const mock of [
+      hasForecastEstimatesMock,
       readForecastInputsMock,
       readProfitabilityInputsMock,
       readReworkSignalCountsMock,
@@ -178,6 +182,24 @@ describe("evaluateMarginRiskCandidates", () => {
     ]) {
       expect(mock).not.toHaveBeenCalled();
     }
+  });
+
+  it("skips the full forecast read when the workspace has no estimate", async () => {
+    hasForecastEstimatesMock.mockResolvedValue(false);
+
+    const candidates = await evaluateMarginRiskCandidates("ws-1", {
+      asOf: AS_OF,
+      timeZone: TZ,
+      ruleFor,
+    });
+
+    expect(hasForecastEstimatesMock).toHaveBeenCalledWith("ws-1");
+    expect(readForecastInputsMock).not.toHaveBeenCalled();
+    expect(candidates.map((candidate) => candidate.kind)).toEqual([
+      "PROJECT_MARGIN_EROSION",
+      "GROWING_REWORK",
+      "AI_COST_ACCEPTANCE_DROP",
+    ]);
   });
 
   it("stays quiet on over-bound or truncated reads without hiding the other rules", async () => {

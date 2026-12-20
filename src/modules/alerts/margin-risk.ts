@@ -15,6 +15,7 @@ import { calculateEstimateVariance } from "@/modules/profitability/economics";
 import { calculateForecast } from "@/modules/profitability/forecast";
 import {
   ForecastInputTooLargeError,
+  hasForecastEstimates,
   readForecastInputs,
 } from "@/modules/profitability/forecast.repository";
 import {
@@ -58,6 +59,8 @@ async function budgetOverrunCandidates(
   rule: AlertRuleConfig,
 ): Promise<AlertCandidate[]> {
   if (!rule.enabled) return [];
+  // Nothing can overrun an estimate when none exists: skip the full forecast read.
+  if (!(await hasForecastEstimates(workspaceId))) return [];
 
   let inputs;
   try {
