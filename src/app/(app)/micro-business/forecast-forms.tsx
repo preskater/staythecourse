@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { FormFeedback, SubmitButton, useRecordedAction } from "@/components/forms";
 import { Field, inputClass } from "@/components/ui";
@@ -44,23 +44,24 @@ function RecordForm({
     },
   });
 
-  // A manual figure defaults to the selected project's reference currency; it stays
-  // editable for a project that also carries costs in another currency.
-  const selectedProjectId = form.watch("projectId");
-  useEffect(() => {
-    const project = projects.find((candidate) => candidate.id === selectedProjectId);
-    if (project && form.getValues("currency") !== project.currency) {
-      form.setValue("currency", project.currency);
-    }
-  }, [selectedProjectId, projects, form]);
-
   const { result, submit } = useRecordedAction(form, (values) => action(values));
   const { errors, isSubmitting } = form.formState;
 
   return (
     <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2" noValidate>
       <Field label="Projet" htmlFor="forecast-project" error={errors.projectId?.message}>
-        <select id="forecast-project" className={inputClass} {...form.register("projectId")}>
+        <select
+          id="forecast-project"
+          className={inputClass}
+          {...form.register("projectId", {
+            // A manual figure defaults to the selected project's reference currency; it
+            // stays editable for a project that also carries costs in another currency.
+            onChange: (event) => {
+              const project = projects.find((candidate) => candidate.id === event.target.value);
+              if (project) form.setValue("currency", project.currency);
+            },
+          })}
+        >
           {projects.map((project) => (
             <option key={project.id} value={project.id}>
               {project.name}
