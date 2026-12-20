@@ -39,7 +39,7 @@ CREATE TABLE "ProjectForecastOverride" (
 CREATE INDEX "ProjectEstimate_workspaceId_projectId_currency_recordedOn_idx" ON "ProjectEstimate"("workspaceId", "projectId", "currency", "recordedOn");
 
 -- CreateIndex
-CREATE INDEX "ProjectForecastOverride_workspaceId_projectId_currency_recordedOn_idx" ON "ProjectForecastOverride"("workspaceId", "projectId", "currency", "recordedOn");
+CREATE INDEX "ProjectForecastOverride_workspaceId_projectId_currency_reco_idx" ON "ProjectForecastOverride"("workspaceId", "projectId", "currency", "recordedOn");
 
 -- AddForeignKey
 ALTER TABLE "ProjectEstimate" ADD CONSTRAINT "ProjectEstimate_workspaceId_fkey" FOREIGN KEY ("workspaceId") REFERENCES "Workspace"("id") ON DELETE CASCADE ON UPDATE CASCADE;

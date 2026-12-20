@@ -252,6 +252,7 @@ export default async function ForecastPage() {
     ? (await listProjects(user.workspace.id)).map((project) => ({
         id: project.id,
         name: project.name,
+        currency: project.currency,
       }))
     : [];
   const defaultDate = toDateOnlyString(asOf);

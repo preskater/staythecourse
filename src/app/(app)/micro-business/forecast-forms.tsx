@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { FormFeedback, SubmitButton, useRecordedAction } from "@/components/forms";
 import { Field, inputClass } from "@/components/ui";
@@ -18,7 +18,7 @@ import {
   revokeProjectForecastOverrideAction,
 } from "./forecast-actions";
 
-type ProjectOption = { id: string; name: string };
+type ProjectOption = { id: string; name: string; currency: string };
 
 function RecordForm({
   action,
@@ -37,12 +37,22 @@ function RecordForm({
     resolver: zodResolver(forecastRecordInputSchema, undefined, { raw: true }),
     defaultValues: {
       projectId: projects[0]?.id ?? "",
-      currency: "EUR",
+      currency: projects[0]?.currency ?? "EUR",
       amount: "",
       rationale: "",
       recordedOn: defaultDate,
     },
   });
+
+  // A manual figure defaults to the selected project's reference currency; it stays
+  // editable for a project that also carries costs in another currency.
+  const selectedProjectId = form.watch("projectId");
+  useEffect(() => {
+    const project = projects.find((candidate) => candidate.id === selectedProjectId);
+    if (project && form.getValues("currency") !== project.currency) {
+      form.setValue("currency", project.currency);
+    }
+  }, [selectedProjectId, projects, form]);
 
   const { result, submit } = useRecordedAction(form, (values) => action(values));
   const { errors, isSubmitting } = form.formState;
