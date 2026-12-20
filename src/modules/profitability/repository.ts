@@ -24,10 +24,11 @@ const decimal = (value: Decimal.Value) => new Decimal(value.toString());
 
 export async function readProfitabilityInputs(
   workspaceId: string,
-  period: { from: Date; to: Date },
+  period: { from?: Date | null; to: Date },
 ): Promise<ProfitabilityInputs> {
   const prisma = getPrisma();
-  const inRange = { gte: period.from, lte: period.to };
+  // No lower bound reads the project's whole history: what the forecast (M15-02) needs.
+  const inRange = period.from ? { gte: period.from, lte: period.to } : { lte: period.to };
 
   const [projects, documents, entries] = await Promise.all([
     prisma.project.findMany({ where: { workspaceId }, select: { id: true, name: true } }),

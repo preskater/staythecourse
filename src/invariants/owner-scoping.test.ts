@@ -440,6 +440,7 @@ const MODULES = {
   aiCosts: () => import("@/modules/ai-costs/repository"),
   projectMappings: () => import("@/modules/micro-business/mapping.repository"),
   profitability: () => import("@/modules/profitability/repository"),
+  forecast: () => import("@/modules/profitability/forecast.repository"),
   aiSubscriptions: () => import("@/modules/ai-costs/subscription.repository"),
   aiConnections: () => import("@/modules/ai-costs/connections.repository"),
   agents: () => import("@/modules/agents/repository"),

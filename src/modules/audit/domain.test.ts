@@ -204,6 +204,9 @@ describe("AUDIT_ACTIONS", () => {
       "billing.sync",
       "billing_match.confirm",
       "billing_match.dismiss",
+      "project_estimate.record",
+      "project_forecast.override",
+      "project_forecast.override_revoke",
       "backup.run",
       "restore.run",
     ]);

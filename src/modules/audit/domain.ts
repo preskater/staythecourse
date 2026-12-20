@@ -143,6 +143,11 @@ export const AUDIT_ACTIONS = [
   // Invoice-to-project matching decisions (M16-03): the invoice and project identifiers only.
   "billing_match.confirm",
   "billing_match.dismiss",
+  // Forecast at completion (M15-02): identifiers, currency and calendar day only —
+  // never the amount or the rationale text.
+  "project_estimate.record",
+  "project_forecast.override",
+  "project_forecast.override_revoke",
   // Operator procedures, recorded by a server-side job rather than the browser.
   "backup.run",
   "restore.run",
@@ -179,6 +184,8 @@ export const AUDIT_ENTITY_TYPES = [
   "TIME_PERSON_MAPPING",
   "BUSINESS_EXPENSE",
   "PROJECT_MAPPING",
+  "PROJECT_ESTIMATE",
+  "PROJECT_FORECAST_OVERRIDE",
   "COST_IMPORT",
   "COST_ENTRY",
   "LOAN",
