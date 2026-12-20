@@ -126,6 +126,9 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "billing.sync": "Synchronisation de facturation",
   "billing_match.confirm": "Suggestion de rapprochement confirmée",
   "billing_match.dismiss": "Suggestion de rapprochement écartée",
+  "project_estimate.record": "Estimé de reste à faire enregistré",
+  "project_forecast.override": "Coût final surchargé",
+  "project_forecast.override_revoke": "Surcharge de coût final retirée",
   "backup.run": "Sauvegarde",
   "restore.run": "Restauration",
 };
@@ -149,6 +152,8 @@ const ENTITY_LABELS: Record<AuditEntityType, string> = {
   TIME_PERSON_MAPPING: "Correspondance de temps",
   BUSINESS_EXPENSE: "Charge récurrente",
   PROJECT_MAPPING: "Règle dépôt → projet",
+  PROJECT_ESTIMATE: "Estimé de reste à faire",
+  PROJECT_FORECAST_OVERRIDE: "Surcharge de coût final",
   COST_IMPORT: "Import de coûts",
   COST_ENTRY: "Coût",
   LOAN: "Prêt",

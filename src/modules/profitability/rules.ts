@@ -120,8 +120,11 @@ function recognised(document: RevenueDocumentInput): { day: Date; cents: bigint 
     : { day: document.issuedOn, cents: toCents(document.amount) };
 }
 
-/** Where each cent of an entry lands: `[projectId | null, cents]`, summing to the entry. */
-function attribute(entry: CostEntryInput): [string | null, bigint][] {
+/**
+ * Where each cent of an entry lands: `[projectId | null, cents]`, summing to the entry.
+ * Exported so the forecast (M15-02) attributes costs with the same v1 rule.
+ */
+export function attributeCostEntry(entry: CostEntryInput): [string | null, bigint][] {
   const total = toCents(entry.amount);
   const parts = entry.allocations.map((allocation): [string | null, bigint] => [
     allocation.projectId,
@@ -158,7 +161,7 @@ export function calculateProfitability(
   for (const entry of inputs.costEntries) {
     if (!inRange(entry.periodStart, period.from, period.to)) continue;
     add(totalCostByCurrency, entry.currency, toCents(entry.amount));
-    for (const [projectId, cents] of attribute(entry)) {
+    for (const [projectId, cents] of attributeCostEntry(entry)) {
       if (projectId === null) add(overheadByCurrency, entry.currency, cents);
       else bucket(projectId, entry.currency).directCost += cents;
     }

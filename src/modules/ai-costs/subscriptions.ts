@@ -109,6 +109,26 @@ export function dueRenewals(
   return scheduledDates(subscription, from, until).slice(-MAX_RENEWALS_PER_PASS);
 }
 
+/**
+ * Every scheduled renewal strictly after `after` and on or before `until`.
+ * Nothing on or after `cancelledOn` (the first unbilled day) is returned.
+ */
+export function renewalsBetween(
+  subscription: Pick<AiSubscription, "startDate" | "frequency" | "cancelledOn">,
+  after: Date,
+  until: Date,
+): Date[] {
+  const capped =
+    subscription.cancelledOn && subscription.cancelledOn <= until
+      ? new Date(subscription.cancelledOn.getTime() - DAY_MS)
+      : until;
+  const from = new Date(after.getTime() + DAY_MS);
+  const start = from > subscription.startDate ? from : subscription.startDate;
+  if (capped < start) return [];
+
+  return scheduledDates(subscription, start, capped);
+}
+
 /** The first scheduled date strictly after `after`, ignoring cancellation. */
 function nextScheduled(subscription: Pick<AiSubscription, "startDate" | "frequency">, after: Date): Date {
   const from = new Date(after.getTime() + DAY_MS);

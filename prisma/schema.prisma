@@ -502,6 +502,8 @@ model Workspace {
   ciMinuteRates           CiMinuteRate[]
   timeEntries             TimeEntry[]
   timePersonMappings      TimePersonMapping[]
+  projectEstimates        ProjectEstimate[]
+  projectForecastOverrides ProjectForecastOverride[]
 }
 
 /// Activation of one catalog module (`src/modules/catalog`) in one workspace. The key is
@@ -1230,6 +1232,8 @@ model Project {
   mappings         ProjectMapping[]
   billingInvoices  BillingInvoice[]
   billingMatchDecisions BillingInvoiceMatchDecision[]
+  estimates        ProjectEstimate[]
+  forecastOverrides ProjectForecastOverride[]
 
   @@unique([workspaceId, name])
   @@unique([workspaceId, billingReference])
@@ -2831,6 +2835,56 @@ model ProjectMapping {
 
   @@unique([workspaceId, repository, selector, value])
   @@index([workspaceId, projectId])
+}
+
+/// One manual remaining-work estimate for a project (M15-02), append-only.
+///
+/// The latest record for a project and currency dated on or before the forecast day
+/// is the estimate the forecast uses; older rows stay as history. Nothing is updated
+/// or deleted, and the reason the owner gave is always kept with the figure.
+model ProjectEstimate {
+  id          String   @id @default(cuid())
+  workspaceId String
+  projectId   String
+  currency    String   @db.Char(3)
+  amount      Decimal  @db.Decimal(18, 2)
+  rationale   String
+  /// Calendar day the estimate is stated for; a forecast ignores later days.
+  recordedOn  DateTime @db.Date
+  /// The user who stated it: the actor of the manual figure.
+  createdBy   String
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, projectId, currency, recordedOn])
+}
+
+/// One manual override of a project's forecast-at-completion total (M15-02),
+/// append-only.
+///
+/// The latest non-revoked record dated on or before the forecast day replaces the
+/// computed total for that project and currency. Revoking stamps `revokedAt` and
+/// never deletes the row, so the trail keeps who overrode what and why.
+model ProjectForecastOverride {
+  id          String    @id @default(cuid())
+  workspaceId String
+  projectId   String
+  currency    String    @db.Char(3)
+  amount      Decimal   @db.Decimal(18, 2)
+  rationale   String
+  /// Calendar day the override is stated for; a forecast ignores later days.
+  recordedOn  DateTime  @db.Date
+  createdBy   String
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  revokedBy   String?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, projectId, currency, recordedOn])
 }
 
 /// One execution of an agent version (M13-02). Metadata only: no prompt or
