@@ -2,7 +2,7 @@ import Decimal from "decimal.js";
 import { dateOnlyInTimeZone } from "@/lib/dates";
 import { getPrisma } from "@/lib/db";
 import { normalizeRepository } from "@/modules/micro-business/mapping";
-import { listRevenueDocuments } from "@/modules/micro-business/repository";
+import { listRevenueDocumentsForProject } from "@/modules/micro-business/repository";
 import type { RevenueDocumentRecord } from "@/modules/micro-business/revenue";
 import type { ForecastEstimateInput } from "./forecast";
 
@@ -28,13 +28,12 @@ export class EconomicsInputTooLargeError extends Error {
 
 const decimal = (value: Decimal.Value) => new Decimal(value.toString());
 
-/** The project's manual revenue documents with their settling rows. */
+/** The project's manual revenue documents with their settling rows (project-scoped, bounded). */
 export async function listProjectRevenueDocuments(
   workspaceId: string,
   projectId: string,
 ): Promise<RevenueDocumentRecord[]> {
-  const documents = await listRevenueDocuments(workspaceId);
-  return documents.filter((document) => document.projectId === projectId);
+  return listRevenueDocumentsForProject(workspaceId, projectId);
 }
 
 export type ImportedInvoiceRow = {

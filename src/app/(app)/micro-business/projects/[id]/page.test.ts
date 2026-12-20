@@ -72,6 +72,7 @@ const BASE: ProjectEconomicsView = {
     },
   ],
   documents: [],
+  revenueError: null,
   importedInvoices: { rows: [], truncated: false },
   confidential: null,
   confidentialError: null,
@@ -210,6 +211,22 @@ describe("project economics page", () => {
     expect(html).toContain("masquées plutôt que partielles");
     expect(html).not.toContain("Coûts directs et frais généraux");
     expect(html).not.toContain("réservée au propriétaire");
+  });
+
+  it("hides revenue honestly when its documents exceed the bound", async () => {
+    getProjectEconomicsMock.mockResolvedValue({
+      ...BASE,
+      revenue: [],
+      documents: [],
+      revenueError: "too-large",
+    });
+
+    const html = await render();
+
+    expect(html).toContain("Trop de documents de revenu");
+    expect(html).toContain("Indisponible");
+    expect(html).not.toContain("Aucune facture ni avoir");
+    expect(html).not.toContain("Aucun revenu enregistré");
   });
 
   it("answers not-found for an unknown or foreign project", async () => {

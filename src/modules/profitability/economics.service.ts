@@ -6,7 +6,7 @@ import { hasModule } from "@/modules/catalog/catalog";
 import type { MappingSelector } from "@/modules/micro-business/mapping";
 import { listProjectMappings } from "@/modules/micro-business/mapping.repository";
 import type { ProjectSummary } from "@/modules/micro-business/domain";
-import { findProject } from "@/modules/micro-business/repository";
+import { findProject, ProjectRevenueTooLargeError } from "@/modules/micro-business/repository";
 import {
   calculateEstimateVariance,
   calculateProjectCosts,
@@ -62,6 +62,8 @@ export type ProjectEconomicsView = {
   currencies: string[];
   revenue: RevenueSummary[];
   documents: RevenueDocumentDrillRow[];
+  /** Set when the project's revenue documents exceed their bound: hidden, never partial. */
+  revenueError: "too-large" | null;
   importedInvoices: { rows: ImportedInvoiceRow[]; truncated: boolean };
   /** `null` when the role may not read internal costs: nothing confidential was read. */
   confidential: ProjectEconomicsConfidential | null;
@@ -91,8 +93,17 @@ export async function getProjectEconomics(
   const canReadCosts = canReadProfitability(user);
   const developmentEnabled = hasModule(workspace, "development");
 
-  const [documents, importedInvoices, mappings, time] = await Promise.all([
-    listProjectRevenueDocuments(workspace.id, projectId),
+  const revenueRead = listProjectRevenueDocuments(workspace.id, projectId)
+    .then((documents) => ({ documents, error: null as "too-large" | null }))
+    .catch((error: unknown) => {
+      if (error instanceof ProjectRevenueTooLargeError) {
+        return { documents: [], error: "too-large" as const };
+      }
+      throw error;
+    });
+
+  const [revenueResult, importedInvoices, mappings, time] = await Promise.all([
+    revenueRead,
     readProjectImportedInvoices(workspace.id, projectId, timeZone),
     listProjectMappings(workspace.id),
     developmentEnabled
@@ -100,7 +111,7 @@ export async function getProjectEconomics(
       : Promise.resolve(null),
   ]);
 
-  const revenue = calculateProjectRevenue(projectId, documents, asOf);
+  const revenue = calculateProjectRevenue(projectId, revenueResult.documents, asOf);
   const projectMappings = mappings
     .filter((mapping) => mapping.projectId === projectId)
     .map(({ repository, selector, value }) => ({ repository, selector, value }));
@@ -185,6 +196,7 @@ export async function getProjectEconomics(
     currencies,
     revenue: revenue.summaries,
     documents: revenue.documents,
+    revenueError: revenueResult.error,
     importedInvoices: { rows: importedInvoices.invoices, truncated: importedInvoices.truncated },
     confidential,
     confidentialError,

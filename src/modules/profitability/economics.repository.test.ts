@@ -1,6 +1,10 @@
 import Decimal from "decimal.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseDateOnly } from "@/lib/dates";
+import {
+  MAX_PROJECT_REVENUE_DOCUMENTS,
+  ProjectRevenueTooLargeError,
+} from "@/modules/micro-business/repository";
 
 const revenueDocument = { findMany: vi.fn() };
 const billingInvoice = { findMany: vi.fn() };
@@ -58,7 +62,7 @@ function revenueRow(id: string, projectId: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  revenueDocument.findMany = vi.fn().mockResolvedValue([revenueRow("D1", "P1"), revenueRow("D2", "P2")]);
+  revenueDocument.findMany = vi.fn().mockResolvedValue([revenueRow("D1", "P1")]);
   billingInvoice.findMany = vi.fn().mockResolvedValue([
     {
       id: "bi-1",
@@ -102,11 +106,24 @@ beforeEach(() => {
 });
 
 describe("listProjectRevenueDocuments", () => {
-  it("reads the workspace's documents and keeps only the project's", async () => {
+  it("reads only the project's documents, workspace-scoped and bounded", async () => {
     const documents = await listProjectRevenueDocuments("ws-1", "P1");
 
-    expect(revenueDocument.findMany.mock.calls[0][0].where).toEqual({ workspaceId: "ws-1" });
+    expect(revenueDocument.findMany.mock.calls[0][0].where).toEqual({
+      workspaceId: "ws-1",
+      projectId: "P1",
+    });
+    expect(revenueDocument.findMany.mock.calls[0][0].take).toBe(MAX_PROJECT_REVENUE_DOCUMENTS + 1);
     expect(documents.map((document) => document.id)).toEqual(["D1"]);
+  });
+
+  it("refuses a truncated project history rather than computing on part of it", async () => {
+    revenueDocument.findMany.mockResolvedValue(
+      Array.from({ length: MAX_PROJECT_REVENUE_DOCUMENTS + 1 }, () => ({})),
+    );
+    await expect(listProjectRevenueDocuments("ws-1", "P1")).rejects.toBeInstanceOf(
+      ProjectRevenueTooLargeError,
+    );
   });
 });
 

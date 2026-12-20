@@ -168,10 +168,17 @@ function SummaryCard({ view }: { view: ProjectEconomicsView }) {
       description="Cumul depuis l'origine jusqu'au jour d'arrêté. Une devise sans revenu ou sans coût l'écrit plutôt que d'afficher un zéro trompeur ; les colonnes confidentielles ne sont affichées qu'avec la permission « taux internes »."
     >
       {view.currencies.length === 0 ? (
-        <EmptyState
-          title="Aucune donnée économique"
-          description="Dès qu'une facture, un coût, un import ou un estimé existera pour ce projet, la synthèse apparaîtra ici."
-        />
+        view.revenueError === "too-large" ? (
+          <Notice tone="warning">
+            Revenus indisponibles : trop de documents pour calculer la synthèse plutôt qu&apos;un
+            total partiel.
+          </Notice>
+        ) : (
+          <EmptyState
+            title="Aucune donnée économique"
+            description="Dès qu'une facture, un coût, un import ou un estimé existera pour ce projet, la synthèse apparaîtra ici."
+          />
+        )
       ) : (
         <TableShell caption="Synthèse économique du projet par devise">
           <thead>
@@ -205,6 +212,10 @@ function SummaryCard({ view }: { view: ProjectEconomicsView }) {
                       <td className={`${tdClass} tabular-nums`}>{displayAmount(revenue.collected, currency)}</td>
                       <td className={`${tdClass} tabular-nums`}>{displayAmount(revenue.outstanding, currency)}</td>
                     </>
+                  ) : view.revenueError === "too-large" ? (
+                    <td className={tdClass} colSpan={5}>
+                      <Badge>Indisponible</Badge>
+                    </td>
                   ) : (
                     <td className="text-xs text-zinc-500 dark:text-zinc-400" colSpan={5}>
                       Aucun revenu enregistré
@@ -249,7 +260,12 @@ function RevenueDocumentsCard({ view }: { view: ProjectEconomicsView }) {
           Gérer les revenus
         </Link>
       </p>
-      {view.documents.length === 0 ? (
+      {view.revenueError === "too-large" ? (
+        <Notice tone="warning">
+          Trop de documents de revenu pour établir le détail : aucun chiffre de revenu n&apos;est
+          affiché plutôt qu&apos;un total partiel.
+        </Notice>
+      ) : view.documents.length === 0 ? (
         <EmptyState
           title="Aucune facture ni avoir"
           description="Les documents de revenu du projet apparaîtront ici avec leur reconnaissance et leurs règlements."
@@ -875,6 +891,13 @@ export default async function ProjectEconomicsPage({
       {view.project.archived ? (
         <Notice tone="info">
           Ce projet est archivé : ses chiffres restent consultables tels quels.
+        </Notice>
+      ) : null}
+
+      {view.revenueError === "too-large" ? (
+        <Notice tone="warning">
+          Trop de documents de revenu pour lire ce projet en entier : les revenus ne sont pas
+          calculés plutôt que partiels. Les coûts et l&apos;activité de livraison restent affichés.
         </Notice>
       ) : null}
 

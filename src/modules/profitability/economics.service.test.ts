@@ -14,11 +14,13 @@ const readProjectTimeEntriesMock = vi.fn();
 const readRepositoryNamesMock = vi.fn();
 
 class FakeEconomicsTooLarge extends Error {}
+class FakeRevenueTooLarge extends Error {}
 class FakeProfitabilityTooLarge extends Error {}
 class FakeForecastTooLarge extends Error {}
 
 vi.mock("@/modules/micro-business/repository", () => ({
   findProject: (...args: unknown[]) => findProjectMock(...args),
+  ProjectRevenueTooLargeError: FakeRevenueTooLarge,
 }));
 vi.mock("@/modules/micro-business/mapping.repository", () => ({
   listProjectMappings: (...args: unknown[]) => listProjectMappingsMock(...args),
@@ -189,6 +191,18 @@ describe("getProjectEconomics", () => {
     expect(findProjectMock).toHaveBeenCalledWith("ws-1", "P-foreign");
     expect(listProjectRevenueDocumentsMock).not.toHaveBeenCalled();
     expect(readProfitabilityInputsMock).not.toHaveBeenCalled();
+  });
+
+  it("hides the revenue sections honestly when the project's documents exceed their bound", async () => {
+    listProjectRevenueDocumentsMock.mockRejectedValue(new FakeRevenueTooLarge());
+
+    const view = await getProjectEconomics(sessionAs("MEMBER"), "P1", { asOf: AS_OF });
+
+    expect(view).not.toBeNull();
+    expect(view!.revenueError).toBe("too-large");
+    expect(view!.revenue).toEqual([]);
+    expect(view!.documents).toEqual([]);
+    expect(view!.delivery.repositories).toHaveLength(1);
   });
 
   it("returns only revenue, imports and delivery for a role without read-internal-rates", async () => {
