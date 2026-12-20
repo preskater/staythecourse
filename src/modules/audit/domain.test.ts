@@ -207,6 +207,9 @@ describe("AUDIT_ACTIONS", () => {
       "project_estimate.record",
       "project_forecast.override",
       "project_forecast.override_revoke",
+      "unbilled.link_invoice",
+      "unbilled.dismiss",
+      "unbilled.draft",
       "backup.run",
       "restore.run",
     ]);

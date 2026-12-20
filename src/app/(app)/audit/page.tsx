@@ -129,6 +129,9 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "project_estimate.record": "Estimé de reste à faire enregistré",
   "project_forecast.override": "Coût final surchargé",
   "project_forecast.override_revoke": "Surcharge de coût final retirée",
+  "unbilled.link_invoice": "Facture rattachée à une période fusionnée",
+  "unbilled.dismiss": "Période fusionnée écartée",
+  "unbilled.draft": "Brouillon d'action de facturation enregistré",
   "backup.run": "Sauvegarde",
   "restore.run": "Restauration",
 };
@@ -154,6 +157,7 @@ const ENTITY_LABELS: Record<AuditEntityType, string> = {
   PROJECT_MAPPING: "Règle dépôt → projet",
   PROJECT_ESTIMATE: "Estimé de reste à faire",
   PROJECT_FORECAST_OVERRIDE: "Surcharge de coût final",
+  UNBILLED_WORK: "Travail à facturer",
   COST_IMPORT: "Import de coûts",
   COST_ENTRY: "Coût",
   LOAN: "Prêt",

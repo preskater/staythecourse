@@ -10,6 +10,7 @@ export const MICRO_BUSINESS_TABS = [
   { href: "/micro-business", label: "Clients et projets" },
   { href: "/micro-business/forecast", label: "Coût final" },
   { href: "/micro-business/revenue", label: "Revenus" },
+  { href: "/micro-business/unbilled", label: "À facturer" },
   { href: "/micro-business/matching", label: "Rapprochement" },
   { href: "/micro-business/treasury", label: "Trésorerie" },
   { href: "/micro-business/rates", label: "Tarifs" },
