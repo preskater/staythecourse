@@ -48,6 +48,11 @@ export async function readProfitabilityInputs(
     prisma.costEntry.findMany({
       where: { workspaceId, periodStart: inRange },
       select: {
+        id: true,
+        notes: true,
+        sourceKind: true,
+        sourceProvider: true,
+        actuality: true,
         amount: true,
         currency: true,
         periodStart: true,

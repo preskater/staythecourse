@@ -1,4 +1,5 @@
 import type Decimal from "decimal.js";
+import Link from "next/link";
 import {
   Badge,
   Card,
@@ -147,10 +148,17 @@ function ForecastTable({ result }: { result: ForecastResult }) {
         {result.projects.map((row) => (
           <tr key={`${row.currency}:${row.projectId}`}>
             <td className={tdClass}>
-              {row.projectName ?? (
+              {row.projectName === null ? (
                 <span className="text-xs text-zinc-500 dark:text-zinc-400">
                   Projet inconnu ({row.projectId})
                 </span>
+              ) : (
+                <Link
+                  href={`/micro-business/projects/${row.projectId}`}
+                  className="underline-offset-2 hover:underline"
+                >
+                  {row.projectName}
+                </Link>
               )}
             </td>
             <td className={tdClass}>{row.currency}</td>

@@ -288,7 +288,12 @@ export default async function MicroBusinessPage({
                   return (
                     <tr key={project.id}>
                       <td className={tdClass}>
-                        <span className="font-medium">{project.name}</span>
+                        <Link
+                          href={`/micro-business/projects/${project.id}`}
+                          className="font-medium underline-offset-2 hover:underline"
+                        >
+                          {project.name}
+                        </Link>
                         {project.notes ? (
                           <span className="block max-w-64 truncate text-xs text-zinc-500 dark:text-zinc-400">
                             {project.notes}

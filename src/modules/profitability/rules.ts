@@ -68,6 +68,12 @@ export type CostEntryInput = {
   periodStart: Date;
   projectId: string | null;
   allocations: readonly { amount: Decimal; projectId: string | null }[];
+  /** Drill-down metadata (M15-03): never read by the calculation. */
+  id?: string;
+  notes?: string | null;
+  sourceKind?: string;
+  sourceProvider?: string | null;
+  actuality?: string;
 };
 
 export type ProfitabilityInputs = {
@@ -110,8 +116,11 @@ function inRange(day: Date, from: Date, to: Date): boolean {
   return day >= from && day <= to;
 }
 
-/** Revenue events v1: one signed amount in cents and a day per document. */
-function recognised(document: RevenueDocumentInput): { day: Date; cents: bigint } {
+/**
+ * Revenue events v1: one signed amount in cents and a day per document.
+ * Exported so the economics page (M15-03) computes recognised revenue with the same rule.
+ */
+export function recognisedRevenue(document: RevenueDocumentInput): { day: Date; cents: bigint } {
   if (document.kind === "CREDIT_NOTE") {
     return { day: document.issuedOn, cents: -toCents(document.amount) };
   }
@@ -154,7 +163,7 @@ export function calculateProfitability(
   const add = (map: Map<string, bigint>, key: string, cents: bigint) => map.set(key, (map.get(key) ?? BigInt(0)) + cents);
 
   for (const document of inputs.revenueDocuments) {
-    const { day, cents } = recognised(document);
+    const { day, cents } = recognisedRevenue(document);
     if (inRange(day, period.from, period.to)) bucket(document.projectId, document.currency).revenue += cents;
   }
 
