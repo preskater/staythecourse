@@ -277,6 +277,10 @@ function ruleRowData(rule: AlertRuleConfig): {
     case "AI_BUDGET_OVERRUN":
     case "AI_BUDGET_THRESHOLD":
     case "CLIENT_CONCENTRATION":
+    case "PROJECT_BUDGET_OVERRUN":
+    case "PROJECT_MARGIN_EROSION":
+    case "GROWING_REWORK":
+    case "AI_COST_ACCEPTANCE_DROP":
       return { ...empty, thresholdPercent: rule.thresholdPercent?.toFixed(2) ?? null };
     case "STALE_INTEGRATION":
     case "OVERDUE_EVENT":

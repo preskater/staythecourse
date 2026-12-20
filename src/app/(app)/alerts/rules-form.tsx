@@ -523,6 +523,150 @@ export function RulesForm({ defaults }: { defaults: AlertRulesFormValues }) {
         </div>
       </fieldset>
 
+      <fieldset className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+        <legend className="px-1 text-sm font-medium">
+          {ALERT_KIND_LABELS.PROJECT_BUDGET_OVERRUN}
+        </legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+          {ALERT_RULE_DESCRIPTIONS.PROJECT_BUDGET_OVERRUN}
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              {...form.register("projectBudgetOverrun.enabled")}
+            />
+            Surveillance active
+          </label>
+
+          <Field
+            label="Marge de dépassement (%)"
+            htmlFor="alert-project-budget-overrun-percent"
+            error={errors.projectBudgetOverrun?.thresholdPercent?.message}
+            hint="Vide : 0 (tout dépassement de l'estimé)."
+          >
+            <input
+              id="alert-project-budget-overrun-percent"
+              className={inputClass}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0"
+              {...form.register("projectBudgetOverrun.thresholdPercent")}
+            />
+          </Field>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+        <legend className="px-1 text-sm font-medium">
+          {ALERT_KIND_LABELS.PROJECT_MARGIN_EROSION}
+        </legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+          {ALERT_RULE_DESCRIPTIONS.PROJECT_MARGIN_EROSION}
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              {...form.register("projectMarginErosion.enabled")}
+            />
+            Surveillance active
+          </label>
+
+          <Field
+            label="Marge cible (%)"
+            htmlFor="alert-project-margin-erosion-percent"
+            error={errors.projectMarginErosion?.thresholdPercent?.message}
+            hint="Vide : 20 (marge cible minimale du mois en cours)."
+          >
+            <input
+              id="alert-project-margin-erosion-percent"
+              className={inputClass}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="20"
+              {...form.register("projectMarginErosion.thresholdPercent")}
+            />
+          </Field>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+        <legend className="px-1 text-sm font-medium">
+          {ALERT_KIND_LABELS.GROWING_REWORK}
+        </legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+          {ALERT_RULE_DESCRIPTIONS.GROWING_REWORK}
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              {...form.register("growingRework.enabled")}
+            />
+            Surveillance active
+          </label>
+
+          <Field
+            label="Hausse des signaux (%)"
+            htmlFor="alert-growing-rework-percent"
+            error={errors.growingRework?.thresholdPercent?.message}
+            hint="Vide : 50."
+          >
+            <input
+              id="alert-growing-rework-percent"
+              className={inputClass}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="50"
+              {...form.register("growingRework.thresholdPercent")}
+            />
+          </Field>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+        <legend className="px-1 text-sm font-medium">
+          {ALERT_KIND_LABELS.AI_COST_ACCEPTANCE_DROP}
+        </legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+          {ALERT_RULE_DESCRIPTIONS.AI_COST_ACCEPTANCE_DROP}
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              {...form.register("aiCostAcceptance.enabled")}
+            />
+            Surveillance active
+          </label>
+
+          <Field
+            label="Hausse du coût IA (%)"
+            htmlFor="alert-ai-cost-acceptance-percent"
+            error={errors.aiCostAcceptance?.thresholdPercent?.message}
+            hint="Vide : 20."
+          >
+            <input
+              id="alert-ai-cost-acceptance-percent"
+              className={inputClass}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="20"
+              {...form.register("aiCostAcceptance.thresholdPercent")}
+            />
+          </Field>
+        </div>
+      </fieldset>
+
       <div className="flex flex-wrap items-center gap-2">
         <SubmitButton label="Enregistrer les règles" pending={isSubmitting} />
       </div>

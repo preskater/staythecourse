@@ -446,6 +446,7 @@ const MODULES = {
   aiConnections: () => import("@/modules/ai-costs/connections.repository"),
   agents: () => import("@/modules/agents/repository"),
   agentCoverage: () => import("@/modules/agents/coverage.repository"),
+  agentAlerts: () => import("@/modules/agents/alerts.repository"),
   billingConnections: () => import("@/modules/micro-business/billing-connections.repository"),
   billing: () => import("@/modules/micro-business/billing.repository"),
   billingMatching: () => import("@/modules/micro-business/billing-matching.repository"),

@@ -48,6 +48,10 @@ export const ALERT_KINDS = [
   "CLIENT_CONCENTRATION",
   "RUNWAY_DETERIORATION",
   "UPCOMING_OBLIGATION",
+  "PROJECT_BUDGET_OVERRUN",
+  "PROJECT_MARGIN_EROSION",
+  "GROWING_REWORK",
+  "AI_COST_ACCEPTANCE_DROP",
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
@@ -69,6 +73,10 @@ export const ALERT_KIND_MODULES: Record<AlertKind, ModuleKey> = {
   CLIENT_CONCENTRATION: "micro-business",
   RUNWAY_DETERIORATION: "micro-business",
   UPCOMING_OBLIGATION: "micro-business",
+  PROJECT_BUDGET_OVERRUN: "micro-business",
+  PROJECT_MARGIN_EROSION: "micro-business",
+  GROWING_REWORK: "agents",
+  AI_COST_ACCEPTANCE_DROP: "agents",
 };
 
 export function isAlertVisible(kind: AlertKind, modules: readonly ModuleKey[]): boolean {
@@ -89,6 +97,10 @@ export const ALERT_KIND_LABELS: Record<AlertKind, string> = {
   CLIENT_CONCENTRATION: "Concentration client",
   RUNWAY_DETERIORATION: "Détérioration de la trésorerie",
   UPCOMING_OBLIGATION: "Obligation à venir",
+  PROJECT_BUDGET_OVERRUN: "Dépassement de l'estimé",
+  PROJECT_MARGIN_EROSION: "Marge sous la cible",
+  GROWING_REWORK: "Reprise en hausse",
+  AI_COST_ACCEPTANCE_DROP: "Coût IA en hausse, acceptation en baisse",
 };
 
 /** The lifecycle. Kept in sync with the `AlertStatus` enum in the schema. */
@@ -172,6 +184,30 @@ export function runwayDeteriorationFingerprint(currency: string): string {
 
 export function upcomingObligationFingerprint(expenseId: string, dueDate: string): string {
   return `upcoming-obligation:${expenseId}:${dueDate}`;
+}
+
+export function projectBudgetOverrunFingerprint(
+  projectId: string,
+  currency: string,
+  monthKey: string,
+): string {
+  return `project-budget-overrun:${projectId}:${currency}:${monthKey}`;
+}
+
+export function projectMarginErosionFingerprint(
+  projectId: string,
+  currency: string,
+  monthKey: string,
+): string {
+  return `project-margin-erosion:${projectId}:${currency}:${monthKey}`;
+}
+
+export function growingReworkFingerprint(monthKey: string): string {
+  return `growing-rework:${monthKey}`;
+}
+
+export function aiCostAcceptanceFingerprint(currency: string, monthKey: string): string {
+  return `ai-cost-acceptance:${currency}:${monthKey}`;
 }
 
 /*
@@ -612,6 +648,117 @@ function describeUpcomingObligation(
   };
 }
 
+const PROJECT_BUDGET_OVERRUN_INPUTS = z.object({
+  projectName: z.string(),
+  currency: z.string(),
+  month: z.string(),
+  impliedTotal: z.string(),
+  retainedTotal: z.string(),
+  overrun: z.string(),
+  overrunPercent: z.string(),
+  estimateDate: z.string(),
+  thresholdPercent: z.string(),
+});
+
+function describeProjectBudgetOverrun(
+  inputs: z.infer<typeof PROJECT_BUDGET_OVERRUN_INPUTS>,
+): DescribedAlert {
+  const implied = money(inputs.impliedTotal, inputs.currency);
+  const retained = money(inputs.retainedTotal, inputs.currency);
+  const overrun = money(inputs.overrun, inputs.currency);
+  if (implied === null || retained === null || overrun === null) {
+    return unreadable(ALERT_KIND_LABELS.PROJECT_BUDGET_OVERRUN);
+  }
+
+  let estimateDateLabel = inputs.estimateDate;
+  try {
+    estimateDateLabel = formatDateOnly(parseDateOnly(inputs.estimateDate));
+  } catch {
+    // Display-only fallback.
+  }
+
+  return {
+    title: ALERT_KIND_LABELS.PROJECT_BUDGET_OVERRUN,
+    reason: `Projet « ${inputs.projectName} » (${inputs.currency}, ${monthLabelOf(inputs.month)}) : coût final prévu ${retained} pour un coût final estimé à ${implied} (estimé du ${estimateDateLabel}), soit un dépassement de ${overrun} (${frenchNumber(inputs.overrunPercent)} %) au-delà de la marge de ${frenchNumber(inputs.thresholdPercent)} %.`,
+    tone: "negative",
+  };
+}
+
+const PROJECT_MARGIN_EROSION_INPUTS = z.object({
+  projectName: z.string(),
+  currency: z.string(),
+  month: z.string(),
+  revenue: z.string(),
+  margin: z.string(),
+  marginPercent: z.string(),
+  thresholdPercent: z.string(),
+});
+
+function describeProjectMarginErosion(
+  inputs: z.infer<typeof PROJECT_MARGIN_EROSION_INPUTS>,
+): DescribedAlert {
+  const revenue = money(inputs.revenue, inputs.currency);
+  const margin = money(inputs.margin, inputs.currency);
+  if (revenue === null || margin === null) {
+    return unreadable(ALERT_KIND_LABELS.PROJECT_MARGIN_EROSION);
+  }
+
+  return {
+    title: ALERT_KIND_LABELS.PROJECT_MARGIN_EROSION,
+    reason: `Projet « ${inputs.projectName} » (${inputs.currency}, ${monthLabelOf(inputs.month)}) : marge sur coûts directs de ${margin} pour ${revenue} de revenu reconnu (${frenchNumber(inputs.marginPercent)} %), sous la cible de ${frenchNumber(inputs.thresholdPercent)} %.`,
+    tone: "warning",
+  };
+}
+
+const GROWING_REWORK_INPUTS = z.object({
+  month: z.string(),
+  previousMonth: z.string(),
+  currentSignals: z.string(),
+  previousSignals: z.string(),
+  growthPercent: z.string(),
+  thresholdPercent: z.string(),
+});
+
+function describeGrowingRework(inputs: z.infer<typeof GROWING_REWORK_INPUTS>): DescribedAlert {
+  return {
+    title: ALERT_KIND_LABELS.GROWING_REWORK,
+    reason: `Signaux de reprise distincts en ${monthLabelOf(inputs.month)} : ${inputs.currentSignals} contre ${inputs.previousSignals} en ${monthLabelOf(inputs.previousMonth)} (+${frenchNumber(inputs.growthPercent)} %), au-delà du seuil de ${frenchNumber(inputs.thresholdPercent)} %.`,
+    tone: "warning",
+  };
+}
+
+const AI_COST_ACCEPTANCE_DROP_INPUTS = z.object({
+  currency: z.string(),
+  month: z.string(),
+  previousMonth: z.string(),
+  currentCost: z.string(),
+  previousCost: z.string(),
+  costGrowthPercent: z.string(),
+  currentAcceptancePercent: z.string(),
+  previousAcceptancePercent: z.string(),
+  currentAccepted: z.string(),
+  currentKnown: z.string(),
+  previousAccepted: z.string(),
+  previousKnown: z.string(),
+  thresholdPercent: z.string(),
+});
+
+function describeAiCostAcceptanceDrop(
+  inputs: z.infer<typeof AI_COST_ACCEPTANCE_DROP_INPUTS>,
+): DescribedAlert {
+  const currentCost = money(inputs.currentCost, inputs.currency);
+  const previousCost = money(inputs.previousCost, inputs.currency);
+  if (currentCost === null || previousCost === null) {
+    return unreadable(ALERT_KIND_LABELS.AI_COST_ACCEPTANCE_DROP);
+  }
+
+  return {
+    title: ALERT_KIND_LABELS.AI_COST_ACCEPTANCE_DROP,
+    reason: `Coût IA en ${inputs.currency} en ${monthLabelOf(inputs.month)} : ${currentCost} contre ${previousCost} en ${monthLabelOf(inputs.previousMonth)} (+${frenchNumber(inputs.costGrowthPercent)} %), pendant que l'acceptation des runs passe de ${frenchNumber(inputs.previousAcceptancePercent)} % (${inputs.previousAccepted}/${inputs.previousKnown}) à ${frenchNumber(inputs.currentAcceptancePercent)} % (${inputs.currentAccepted}/${inputs.currentKnown}).`,
+    tone: "warning",
+  };
+}
+
 /** An alert whose stored inputs cannot be read is explained as such, never rendered blank. */
 function unreadable(title: string): DescribedAlert {
   return {
@@ -685,6 +832,24 @@ export function describeAlert(alert: { kind: AlertKind; inputs: unknown }): Desc
       const result = UPCOMING_OBLIGATION_INPUTS.safeParse(value);
       return result.success ? describeUpcomingObligation(result.data) : unreadable(ALERT_KIND_LABELS.UPCOMING_OBLIGATION);
     },
+    PROJECT_BUDGET_OVERRUN: (value) => {
+      const result = PROJECT_BUDGET_OVERRUN_INPUTS.safeParse(value);
+      return result.success ? describeProjectBudgetOverrun(result.data) : unreadable(ALERT_KIND_LABELS.PROJECT_BUDGET_OVERRUN);
+    },
+    PROJECT_MARGIN_EROSION: (value) => {
+      const result = PROJECT_MARGIN_EROSION_INPUTS.safeParse(value);
+      return result.success ? describeProjectMarginErosion(result.data) : unreadable(ALERT_KIND_LABELS.PROJECT_MARGIN_EROSION);
+    },
+    GROWING_REWORK: (value) => {
+      const result = GROWING_REWORK_INPUTS.safeParse(value);
+      return result.success ? describeGrowingRework(result.data) : unreadable(ALERT_KIND_LABELS.GROWING_REWORK);
+    },
+    AI_COST_ACCEPTANCE_DROP: (value) => {
+      const result = AI_COST_ACCEPTANCE_DROP_INPUTS.safeParse(value);
+      return result.success
+        ? describeAiCostAcceptanceDrop(result.data)
+        : unreadable(ALERT_KIND_LABELS.AI_COST_ACCEPTANCE_DROP);
+    },
   };
 
   return parsed[alert.kind](alert.inputs);
@@ -738,6 +903,14 @@ export const ALERT_RULE_DESCRIPTIONS: Record<AlertKind, string> = {
     "Déclenche quand la couverture prévisionnelle en jours passe sous le seuil, par devise, selon le scénario de base du prévisionnel 30/60/90 (M16-04) : couverture = 90 × (encaissements constatés + estimés) ÷ décaissements prévus. Aucun solde bancaire n'est lu ; une devise sans décaissement prévu reste silencieuse.",
   UPCOMING_OBLIGATION:
     "Déclenche pour chaque échéance de charge récurrente, obligation ou enveloppe de réserve (module Charges) tombant entre aujourd'hui et le seuil en jours inclus. Une alerte par échéance et par date ; elle se résout d'elle-même une fois la date passée. Montants de planification uniquement.",
+  PROJECT_BUDGET_OVERRUN:
+    "Déclenche quand le coût final prévu d'un projet (règle de coût final v1, surcharge comprise) dépasse le coût final implicite du dernier estimé de reste à faire (coût direct réalisé à la date de l'estimé + reste à faire estimé) de plus que la marge configurée en pourcentage. Silencieux sans estimé, sans date de fin ou si le coût final n'est pas calculable ; une alerte par projet, devise et mois calendaire.",
+  PROJECT_MARGIN_EROSION:
+    "Déclenche quand la marge sur coûts directs d'un projet, sur le mois calendaire en cours jusqu'au jour d'arrêté (revenu reconnu et coût direct des règles de rentabilité v1), est strictement sous la marge cible configurée en pourcentage. Silencieux sans revenu reconnu positif dans le mois ; une alerte par projet, devise et mois calendaire.",
+  GROWING_REWORK:
+    "Déclenche quand le nombre de signaux de reprise distincts du mois calendaire en cours (REVERT, DEFECT ou ROLLBACK, dédupliqués par type et URL, datés par leur création) dépasse celui du mois précédent d'au moins le pourcentage configuré. Le mois précédent doit porter au moins un signal, sinon la règle reste silencieuse ; une alerte par mois calendaire.",
+  AI_COST_ACCEPTANCE_DROP:
+    "Déclenche, par devise, quand le coût IA du mois calendaire en cours (entrées du registre classées IA : fournisseur IA ou étiquette ai, par période) augmente d'au moins le pourcentage configuré par rapport au mois précédent, pendant que le taux d'acceptation des runs baisse (runs ACCEPTED ÷ runs au résultat connu, par mois de création). Silencieux si le coût précédent est nul ou si l'un des deux mois compte moins de 5 runs au résultat connu ; une alerte par devise et mois calendaire.",
 };
 
 /** Applied when no row is stored yet, so the engine runs before any configuration. */
@@ -848,6 +1021,42 @@ export const ALERT_RULE_DEFAULTS: Record<AlertKind, AlertRuleConfig> = {
     thresholdCurrency: null,
     thresholdPercent: null,
     thresholdDays: 14,
+  },
+  PROJECT_BUDGET_OVERRUN: {
+    kind: "PROJECT_BUDGET_OVERRUN",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    // Zero margin: any strict overrun of the implied estimate fires.
+    thresholdPercent: new Decimal(0),
+    thresholdDays: null,
+  },
+  PROJECT_MARGIN_EROSION: {
+    kind: "PROJECT_MARGIN_EROSION",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    // Minimum target margin: 20 % of recognised revenue.
+    thresholdPercent: new Decimal(20),
+    thresholdDays: null,
+  },
+  GROWING_REWORK: {
+    kind: "GROWING_REWORK",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    // A 50 % month-over-month increase in distinct rework signals.
+    thresholdPercent: new Decimal(50),
+    thresholdDays: null,
+  },
+  AI_COST_ACCEPTANCE_DROP: {
+    kind: "AI_COST_ACCEPTANCE_DROP",
+    enabled: true,
+    thresholdAmount: null,
+    thresholdCurrency: null,
+    // A 20 % month-over-month AI cost increase while acceptance falls.
+    thresholdPercent: new Decimal(20),
+    thresholdDays: null,
   },
 };
 
@@ -1097,6 +1306,35 @@ export const alertRulesInputSchema = z.object({
     enabled: z.boolean(),
     thresholdDays: optionalDaysField,
   }),
+  projectBudgetOverrun: z.object({
+    enabled: z.boolean(),
+    thresholdPercent: optionalPercentField,
+  }),
+  projectMarginErosion: z
+    .object({
+      enabled: z.boolean(),
+      thresholdPercent: optionalPercentField,
+    })
+    .superRefine((value, ctx) => {
+      if (
+        value.thresholdPercent !== null &&
+        (value.thresholdPercent.lessThan(0) || value.thresholdPercent.greaterThan(100))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["thresholdPercent"],
+          message: "Pourcentage attendu entre 0 et 100.",
+        });
+      }
+    }),
+  growingRework: z.object({
+    enabled: z.boolean(),
+    thresholdPercent: optionalPercentField,
+  }),
+  aiCostAcceptance: z.object({
+    enabled: z.boolean(),
+    thresholdPercent: optionalPercentField,
+  }),
 });
 
 export type AlertRulesInput = z.output<typeof alertRulesInputSchema>;
@@ -1171,6 +1409,22 @@ export function toAlertRulesFormValues(
     upcomingObligation: {
       enabled: byKind.get("UPCOMING_OBLIGATION")?.enabled ?? true,
       thresholdDays: byKind.get("UPCOMING_OBLIGATION")?.thresholdDays?.toString() ?? "",
+    },
+    projectBudgetOverrun: {
+      enabled: byKind.get("PROJECT_BUDGET_OVERRUN")?.enabled ?? true,
+      thresholdPercent: byKind.get("PROJECT_BUDGET_OVERRUN")?.thresholdPercent?.toString() ?? "",
+    },
+    projectMarginErosion: {
+      enabled: byKind.get("PROJECT_MARGIN_EROSION")?.enabled ?? true,
+      thresholdPercent: byKind.get("PROJECT_MARGIN_EROSION")?.thresholdPercent?.toString() ?? "",
+    },
+    growingRework: {
+      enabled: byKind.get("GROWING_REWORK")?.enabled ?? true,
+      thresholdPercent: byKind.get("GROWING_REWORK")?.thresholdPercent?.toString() ?? "",
+    },
+    aiCostAcceptance: {
+      enabled: byKind.get("AI_COST_ACCEPTANCE_DROP")?.enabled ?? true,
+      thresholdPercent: byKind.get("AI_COST_ACCEPTANCE_DROP")?.thresholdPercent?.toString() ?? "",
     },
   };
 }

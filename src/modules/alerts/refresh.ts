@@ -39,6 +39,7 @@ import { evaluateOverdueEvent } from "@/modules/real-estate/alerts";
 import { listDueCashflows } from "@/modules/real-estate/repository";
 import type { Viewer } from "@/modules/identity/scope";
 import { planAlertChanges } from "./lifecycle";
+import { evaluateMarginRiskCandidates } from "./margin-risk";
 import { applyAlertPlan, listAlerts, listAlertRules } from "./repository";
 import { resolveAlertRules, type AlertKind } from "./domain";
 
@@ -129,6 +130,12 @@ export async function refreshAlerts(
 
   const cashForecast = computeCashForecast(cashData);
 
+  const marginRiskCandidates = await evaluateMarginRiskCandidates(viewer.workspaceId, {
+    asOf,
+    timeZone,
+    ruleFor,
+  });
+
   const candidates = [
     ...evaluateLowBalance(accountBalances, ruleFor("LOW_BALANCE")),
     ...evaluateBudgetOverrun(reportRows, ruleFor("BUDGET_OVERRUN"), budgetRuleOptions),
@@ -153,6 +160,7 @@ export async function refreshAlerts(
     ...evaluateUpcomingObligation(cashData.businessExpenses, ruleFor("UPCOMING_OBLIGATION"), {
       asOf,
     }),
+    ...marginRiskCandidates,
   ];
 
   const plan = planAlertChanges(
