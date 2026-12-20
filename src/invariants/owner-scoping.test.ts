@@ -109,6 +109,10 @@ const NOT_OWNER_SCOPED: Record<string, string> = {
   "integrations.saveDelivery": "keyed by an owner-checked connection (M14-02 delivery)",
   // Rows already resolved for the owner by the calling action.
   "budget.createImportedTransactions": "rows carry the owner id, validated by the import action",
+  // Cross-workspace transfers (M10-06): the pair spans both workspaces, so the read is
+  // matched on either side or on the group the caller already resolved workspace-scoped.
+  "workspaceTransfers.findWorkspaceTransfer": "matched on either side of the pair; the leg was already resolved workspace-scoped",
+  "workspaceTransfers.listWorkspaceTransferFlows": "labels the flow of legs already listed in the viewer's workspace",
   "realEstate.createCashflow": "keyed by a property the action found with findProperty(userId, id)",
   "realEstate.createLoan": "keyed by a property the action found with findProperty(userId, id)",
 };
@@ -130,6 +134,7 @@ function argumentsFor(name: string, fn: (...args: unknown[]) => unknown): unknow
     },
   );
   const special: Record<string, unknown[]> = {
+    createWorkspace: [{ userId: OWNER, name: "fixture", kind: "COMPANY" }],
     deleteWorkDay: [OWNER, date],
     dismissAlert: [VIEWER, "fixture", date],
     createImportedTransactions: [[{ userId: OWNER }]],
@@ -431,6 +436,7 @@ function placeholderFor(key: string, date: Date): unknown {
 
 const MODULES = {
   budget: () => import("@/modules/budget/repository"),
+  workspaceTransfers: () => import("@/modules/budget/workspace-transfers.repository"),
   realEstate: () => import("@/modules/real-estate/repository"),
   microBusiness: () => import("@/modules/micro-business/repository"),
   alerts: () => import("@/modules/alerts/repository"),

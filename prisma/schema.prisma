@@ -318,6 +318,16 @@ enum RecordScope {
   READ_ONLY
 }
 
+/// Typed transfers between a company workspace and a personal or family workspace
+/// (M10-06). Compensation and withdrawal go company → personal/family, contribution
+/// goes the other way, and reimbursement may go either direction.
+enum WorkspaceTransferFlow {
+  COMPENSATION
+  CONTRIBUTION
+  REIMBURSEMENT
+  WITHDRAWAL
+}
+
 /// What a member did with a budget recommendation (M8-05).
 ///
 /// Open recommendations are recomputed deterministically on every page load; only a
@@ -502,6 +512,29 @@ model Workspace {
   ciMinuteRates           CiMinuteRate[]
   timeEntries             TimeEntry[]
   timePersonMappings      TimePersonMapping[]
+  workspaceTransfersFrom  WorkspaceTransfer[] @relation("WorkspaceTransferFrom")
+  workspaceTransfersTo    WorkspaceTransfer[] @relation("WorkspaceTransferTo")
+}
+
+/// One typed transfer between a company workspace and a personal or family workspace
+/// (M10-06). Its `id` is the shared `transferGroupId` of the two Transaction legs: the
+/// source leg is negative in `fromWorkspaceId`, the destination leg positive in
+/// `toWorkspaceId`. Both legs are written, and deleted, together.
+model WorkspaceTransfer {
+  id              String                @id @default(cuid())
+  flow            WorkspaceTransferFlow
+  fromWorkspaceId String
+  toWorkspaceId   String
+  /// Creator of the pair; both legs carry it as `userId` and are private to it.
+  userId          String
+  createdAt       DateTime              @default(now()) @db.Timestamptz(3)
+
+  fromWorkspace Workspace @relation("WorkspaceTransferFrom", fields: [fromWorkspaceId], references: [id], onDelete: Cascade)
+  toWorkspace   Workspace @relation("WorkspaceTransferTo", fields: [toWorkspaceId], references: [id], onDelete: Cascade)
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([fromWorkspaceId])
+  @@index([toWorkspaceId])
 }
 
 /// Activation of one catalog module (`src/modules/catalog`) in one workspace. The key is
@@ -599,6 +632,7 @@ model User {
   sentInvitations      WorkspaceInvitation[]   @relation("InvitationInviter")
   acceptedInvitations  WorkspaceInvitation[]   @relation("InvitationAcceptor")
   billingMatchDecisions BillingInvoiceMatchDecision[]
+  workspaceTransfers   WorkspaceTransfer[]
 }
 
 /// One signed-in browser session, persisted so the owner can revoke it.
@@ -712,6 +746,7 @@ model Transaction {
   @@unique([accountId, externalRef])
   @@index([workspaceId, operationDate])
   @@index([workspaceId, categoryId])
+  @@index([transferGroupId])
 }
 
 /// A planned amount for one category, one month and one currency.

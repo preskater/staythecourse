@@ -33,6 +33,9 @@ export const AUDIT_ACTIONS = [
   "transaction.update",
   "transaction.delete",
   "transaction.transfer",
+  // Typed transfer between a company workspace and a personal/family workspace (M10-06).
+  "transaction.workspace_transfer",
+  "transaction.workspace_transfer_delete",
   "transaction.reconcile",
   "transaction.salary_book",
   // Scoped records (M8-04). The entry carries the row's scope code, never a name,
@@ -118,6 +121,7 @@ export const AUDIT_ACTIONS = [
   "workspace.member_remove",
   "workspace.member_role_change",
   "workspace.ownership_transfer",
+  "workspace.create",
   // Provider connections and deferred reads.
   "integration.connect",
   "integration.sync",
@@ -193,6 +197,7 @@ export const AUDIT_ENTITY_TYPES = [
   "AGENT_OVERRIDE",
   "AI_SUBSCRIPTION",
   "INVITATION",
+  "WORKSPACE",
   "INTEGRATION",
   "BANK_CONNECTION",
   "OPERATION",

@@ -86,6 +86,44 @@ only matrix; the guards compose it with the session and the active workspace.
 - **Server-side only.** Pages may hide a control for comfort, but no component decides
   access: the role is read from the session's membership on every request.
 
+### Business–personal transfers (M10-06)
+
+Personal and company scopes never mix implicitly. Four explicit flows cross the
+boundary between a company workspace (`Workspace.kind = COMPANY`, budget and
+micro-business active) and a personal or family workspace (`PERSONAL` or `FAMILY`,
+budget active): compensation (rémunération) and withdrawal (prélèvement) go company →
+personal/family, contribution (apport) goes personal/family → company, and
+reimbursement (remboursement) goes either way.
+
+- **Creation.** `/budget` offers the form when the active workspace is one side and the
+  user has at least one compatible counterpart. The action resolves both accounts among
+  the user's memberships — the account rows decide their workspace, never a workspace id
+  from the browser — and requires membership with `write` on both sides, budget active
+  on both, micro-business active on the company side, and the same currency (no
+  conversion). A `WorkspaceTransfer` row (its id is the shared `transferGroupId`) and
+  both `TRANSFER` legs (source negative in `fromWorkspaceId`, destination positive in
+  `toWorkspaceId`, `scope = PRIVATE`, no category) are written in one database
+  transaction.
+- **Reading.** Each leg is an ordinary transaction in its workspace and is visible only
+  there under the usual record scopes; the operations table labels its flow. No query
+  aggregates both workspaces, so nothing is counted twice: each workspace's totals read
+  its own leg by sign, as for any transfer.
+- **Deletion.** Deleting either leg removes both legs and the typed record atomically.
+  It requires write access and the budget module in both workspaces and is refused when
+  either leg is linked to a property cashflow. If the actor has lost write access to the
+  other workspace, deletion is refused and the pair stays (documented limitation);
+  editing one leg is always refused, as for internal transfers.
+- **Audit.** Creation and deletion write one entry in each workspace
+  (`transaction.workspace_transfer`, `transaction.workspace_transfer_delete`) carrying
+  the flow, side, direction and leg scope — never the amount, the label or a workspace
+  name.
+- **Workspaces and switching.** A signed-in user creates a company or family workspace
+  from `/account` (they become its OWNER; budget is enabled, plus micro-business on
+  company). The header shows a switcher when the user has more than one membership; it
+  sets the `dashboard-workspace` cookie. `getSessionUser` re-validates that id against
+  the user's memberships on every request and falls back to the oldest membership for a
+  stale or foreign value. Creating a workspace is audited (`workspace.create`).
+
 ### Bank connections (M20-02)
 
 `bank` is separate from `integrations`: finAPI is an AIS provider, and its hosted Web

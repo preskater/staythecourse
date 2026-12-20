@@ -52,6 +52,8 @@ export type OperationsTableRow = {
   reconciledLabel: string | null;
   externalRef: string | null;
   transferGroupId: string | null;
+  /** Flow label of a typed cross-workspace transfer; null for an internal one. */
+  transferFlowLabel: string | null;
 };
 
 type Draft = {
@@ -378,6 +380,7 @@ export function OperationsTable({
                     {grouped ? (
                       <span className="ml-2 text-xs text-zinc-500 dark:text-zinc-400">
                         virement lié
+                        {row.transferFlowLabel ? ` · ${row.transferFlowLabel}` : ""}
                       </span>
                     ) : null}
                   </td>
@@ -425,6 +428,7 @@ export function OperationsTable({
                           transactionId={row.id}
                           label={row.values.label}
                           grouped
+                          crossWorkspace={row.transferFlowLabel !== null}
                         />
                       ) : (
                         <>
