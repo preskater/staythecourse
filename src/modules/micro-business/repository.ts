@@ -482,6 +482,35 @@ export async function listRevenueDocuments(
   return rows.map(toRevenueDocumentRecord);
 }
 
+/** Upper bound of one project's revenue documents read in one pass (M15-03). */
+export const MAX_PROJECT_REVENUE_DOCUMENTS = 5000;
+
+export class ProjectRevenueTooLargeError extends Error {
+  constructor() {
+    super(`More than ${MAX_PROJECT_REVENUE_DOCUMENTS} revenue documents for this project.`);
+    this.name = "ProjectRevenueTooLargeError";
+  }
+}
+
+/** One project's documents with their settling rows, newest issue first, bounded. */
+export async function listRevenueDocumentsForProject(
+  workspaceId: string,
+  projectId: string,
+): Promise<RevenueDocumentRecord[]> {
+  const rows = await getPrisma().revenueDocument.findMany({
+    where: { workspaceId, projectId },
+    select: REVENUE_DOCUMENT_SELECT,
+    orderBy: [{ issuedOn: "desc" }, { createdAt: "desc" }],
+    take: MAX_PROJECT_REVENUE_DOCUMENTS + 1,
+  });
+
+  if (rows.length > MAX_PROJECT_REVENUE_DOCUMENTS) {
+    throw new ProjectRevenueTooLargeError();
+  }
+
+  return rows.map(toRevenueDocumentRecord);
+}
+
 /** One document by identifier, workspace-scoped, with every settling row. */
 export async function findRevenueDocument(
   workspaceId: string,
