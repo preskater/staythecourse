@@ -17,6 +17,7 @@ import { describeBudgetVariance } from "@/modules/budget/report";
 import { listAccounts, listCategories, listLabelHistory } from "@/modules/budget/repository";
 import { buildLabelSuggestions } from "@/modules/budget/suggestions";
 import { getDashboardOverview } from "@/modules/dashboard/queries";
+import { hasPermission } from "@/modules/identity/permissions";
 import { viewerOf } from "@/modules/identity/scope";
 import { QuickTransactionCard } from "../budget/quick-transaction-card";
 
@@ -34,7 +35,10 @@ export default async function DashboardPage() {
 	// Only the active modules are read and shown; the others leave no card behind.
 	const budgetActive = user.workspace.modules.includes("budget");
 	const [overview, accounts, categories, labelHistory] = await Promise.all([
-		getDashboardOverview(viewerOf(user), { modules: user.workspace.modules }),
+		getDashboardOverview(viewerOf(user), {
+			modules: user.workspace.modules,
+			canReadConfidentialAlerts: hasPermission(user.workspace.role, "read-internal-rates"),
+		}),
 		// The quick entry reads the same lists as the budget page's form, from the owner's data.
 		budgetActive ? listAccounts(viewerOf(user)) : [],
 		budgetActive ? listCategories(user.workspace.id) : [],

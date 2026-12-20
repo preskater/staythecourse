@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { AlertCandidate } from "./domain";
-import { planAlertChanges, type AlertLifecycleRow } from "./lifecycle";
+import {
+  excludeUnavailableResolves,
+  planAlertChanges,
+  type AlertLifecycleRow,
+} from "./lifecycle";
 
 /** Fictitious data only: the lifecycle is a pure function of rows and candidates. */
 
@@ -111,5 +115,27 @@ describe("planAlertChanges", () => {
     expect(plan.refreshes.map((entry) => entry.id).sort()).toEqual(["dismissed", "keep"]);
     expect(plan.reopens.map((entry) => entry.id)).toEqual(["resolved"]);
     expect(plan.resolves).toEqual(["gone"]);
+  });
+});
+
+describe("excludeUnavailableResolves", () => {
+  it("keeps the episodes of an unavailable rule untouched while resolving the others", () => {
+    const existing = [
+      { id: "a", kind: "LOW_BALANCE", fingerprint: "low-balance:a", status: "ACTIVE" as const },
+      { id: "b", kind: "GROWING_REWORK", fingerprint: "growing-rework:2026-06", status: "ACTIVE" as const },
+      { id: "c", kind: "GROWING_REWORK", fingerprint: "growing-rework:2026-05", status: "DISMISSED" as const },
+    ];
+    const plan = planAlertChanges(existing, []);
+
+    const adjusted = excludeUnavailableResolves(plan, existing, ["GROWING_REWORK"]);
+
+    expect(adjusted.resolves).toEqual(["a"]);
+    expect(plan.resolves).toEqual(["a", "b", "c"]);
+  });
+
+  it("returns the plan unchanged when nothing is unavailable", () => {
+    const existing = [{ id: "a", kind: "LOW_BALANCE", fingerprint: "low-balance:a", status: "ACTIVE" as const }];
+    const plan = planAlertChanges(existing, []);
+    expect(excludeUnavailableResolves(plan, existing, [])).toBe(plan);
   });
 });

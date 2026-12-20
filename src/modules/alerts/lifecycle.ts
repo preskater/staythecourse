@@ -23,6 +23,25 @@ import type { AlertCandidate, AlertStatus } from "./domain";
  * episode, not the rule. Once the condition disappears, the next re-trigger asks again.
  */
 
+/**
+ * Keeps the episodes of a rule whose data could not be read untouched: an unavailable
+ * rule must neither resolve its active episodes nor pretend the condition is gone.
+ * Disabled rules are not in `unavailableKinds`, so their episodes still close.
+ */
+export function excludeUnavailableResolves(
+  plan: AlertLifecyclePlan,
+  existing: readonly { id: string; kind: string }[],
+  unavailableKinds: readonly string[],
+): AlertLifecyclePlan {
+  if (unavailableKinds.length === 0 || plan.resolves.length === 0) return plan;
+  const unavailable = new Set(unavailableKinds);
+  const kindById = new Map(existing.map((row) => [row.id, row.kind]));
+  return {
+    ...plan,
+    resolves: plan.resolves.filter((id) => !unavailable.has(kindById.get(id) ?? "")),
+  };
+}
+
 export type AlertLifecycleRow = {
   id: string;
   fingerprint: string;

@@ -51,6 +51,10 @@ const VALID_RULES = {
   clientConcentration: { enabled: true, thresholdPercent: "40" },
   runwayDeterioration: { enabled: true, thresholdDays: "21" },
   upcomingObligation: { enabled: true, thresholdDays: "10" },
+  projectBudgetOverrun: { enabled: true, thresholdPercent: "5" },
+  projectMarginErosion: { enabled: true, thresholdPercent: "25" },
+  growingRework: { enabled: true, thresholdPercent: "60" },
+  aiCostAcceptance: { enabled: true, thresholdPercent: "30" },
 };
 
 beforeEach(() => {
@@ -139,6 +143,10 @@ describe("saveAlertRulesAction", () => {
       "CLIENT_CONCENTRATION",
       "RUNWAY_DETERIORATION",
       "UPCOMING_OBLIGATION",
+      "PROJECT_BUDGET_OVERRUN",
+      "PROJECT_MARGIN_EROSION",
+      "GROWING_REWORK",
+      "AI_COST_ACCEPTANCE_DROP",
     ]);
     expect(configs.find((config) => config.kind === "AI_BUDGET_THRESHOLD")?.thresholdPercent?.toString()).toBe("75");
     expect(configs.find((config) => config.kind === "OVERDUE_INVOICE")?.thresholdDays).toBe(1);
@@ -146,13 +154,17 @@ describe("saveAlertRulesAction", () => {
     expect(configs.find((config) => config.kind === "CLIENT_CONCENTRATION")?.thresholdPercent?.toString()).toBe("40");
     expect(configs.find((config) => config.kind === "RUNWAY_DETERIORATION")?.thresholdDays).toBe(21);
     expect(configs.find((config) => config.kind === "UPCOMING_OBLIGATION")?.thresholdDays).toBe(10);
+    expect(configs.find((config) => config.kind === "PROJECT_BUDGET_OVERRUN")?.thresholdPercent?.toString()).toBe("5");
+    expect(configs.find((config) => config.kind === "PROJECT_MARGIN_EROSION")?.thresholdPercent?.toString()).toBe("25");
+    expect(configs.find((config) => config.kind === "GROWING_REWORK")?.thresholdPercent?.toString()).toBe("60");
+    expect(configs.find((config) => config.kind === "AI_COST_ACCEPTANCE_DROP")?.thresholdPercent?.toString()).toBe("30");
     // The rule change is audited, with no threshold value in the trail.
     expect(recordAuditMock).toHaveBeenCalledWith(
       expect.objectContaining({
         workspaceId: OWNER.workspace.id,
         action: "alert_rules.save",
         entityType: "ALERT_RULE",
-        metadata: { enabledCount: 13 },
+        metadata: { enabledCount: 17 },
       }),
     );
 

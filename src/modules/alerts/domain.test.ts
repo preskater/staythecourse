@@ -1,15 +1,22 @@
 import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
 import {
+  aiCostAcceptanceFingerprint,
+  ALERT_KIND_LABELS,
   ALERT_KINDS,
+  ALERT_RULE_DESCRIPTIONS,
   alertRulesInputSchema,
   budgetOverrunFingerprint,
   clientConcentrationFingerprint,
   describeAlert,
+  growingReworkFingerprint,
+  isAlertVisible,
   lowBalanceFingerprint,
   overdueEventFingerprint,
   overdueInvoiceFingerprint,
   paymentDelayPatternFingerprint,
+  projectBudgetOverrunFingerprint,
+  projectMarginErosionFingerprint,
   resolveAlertRules,
   runwayDeteriorationFingerprint,
   staleIntegrationFingerprint,
@@ -291,6 +298,10 @@ describe("resolveAlertRules", () => {
     expect(rules.find((rule) => rule.kind === "CLIENT_CONCENTRATION")?.thresholdPercent?.toString()).toBe("50");
     expect(rules.find((rule) => rule.kind === "RUNWAY_DETERIORATION")?.thresholdDays).toBe(30);
     expect(rules.find((rule) => rule.kind === "UPCOMING_OBLIGATION")?.thresholdDays).toBe(14);
+    expect(rules.find((rule) => rule.kind === "PROJECT_BUDGET_OVERRUN")?.thresholdPercent?.toString()).toBe("0");
+    expect(rules.find((rule) => rule.kind === "PROJECT_MARGIN_EROSION")?.thresholdPercent?.toString()).toBe("20");
+    expect(rules.find((rule) => rule.kind === "GROWING_REWORK")?.thresholdPercent?.toString()).toBe("50");
+    expect(rules.find((rule) => rule.kind === "AI_COST_ACCEPTANCE_DROP")?.thresholdPercent?.toString()).toBe("20");
   });
 
   it("lets a stored row override the defaults, field by field", () => {
@@ -338,6 +349,10 @@ const VALID_FORM = {
   clientConcentration: { enabled: true, thresholdPercent: "50" },
   runwayDeterioration: { enabled: true, thresholdDays: "30" },
   upcomingObligation: { enabled: true, thresholdDays: "14" },
+  projectBudgetOverrun: { enabled: true, thresholdPercent: "5" },
+  projectMarginErosion: { enabled: true, thresholdPercent: "20" },
+  growingRework: { enabled: true, thresholdPercent: "50" },
+  aiCostAcceptance: { enabled: true, thresholdPercent: "20" },
 };
 
 describe("alertRulesInputSchema", () => {
@@ -368,6 +383,10 @@ describe("alertRulesInputSchema", () => {
       clientConcentration: { enabled: false, thresholdPercent: "" },
       runwayDeterioration: { enabled: false, thresholdDays: "" },
       upcomingObligation: { enabled: true, thresholdDays: "" },
+      projectBudgetOverrun: { enabled: false, thresholdPercent: "" },
+      projectMarginErosion: { enabled: true, thresholdPercent: "" },
+      growingRework: { enabled: false, thresholdPercent: "" },
+      aiCostAcceptance: { enabled: true, thresholdPercent: "" },
     });
 
     expect(parsed.success).toBe(true);
@@ -467,6 +486,27 @@ describe("alertRulesInputSchema", () => {
     expect(alertRulesInputSchema.safeParse({ ...VALID_FORM, clientConcentration: { enabled: true, thresholdPercent: "100" } }).success).toBe(true);
     expect(alertRulesInputSchema.safeParse({ ...VALID_FORM, upcomingObligation: { enabled: true, thresholdDays: "0" } }).success).toBe(true);
   });
+
+  it("bounds the target-margin percentage and accepts zero for the other margin-risk rules", () => {
+    expect(
+      alertRulesInputSchema.safeParse({ ...VALID_FORM, projectMarginErosion: { enabled: true, thresholdPercent: "101" } }).success,
+    ).toBe(false);
+    expect(
+      alertRulesInputSchema.safeParse({ ...VALID_FORM, projectMarginErosion: { enabled: true, thresholdPercent: "-1" } }).success,
+    ).toBe(false);
+    expect(
+      alertRulesInputSchema.safeParse({ ...VALID_FORM, projectMarginErosion: { enabled: true, thresholdPercent: "100" } }).success,
+    ).toBe(true);
+    expect(
+      alertRulesInputSchema.safeParse({ ...VALID_FORM, projectBudgetOverrun: { enabled: true, thresholdPercent: "0" } }).success,
+    ).toBe(true);
+    expect(
+      alertRulesInputSchema.safeParse({ ...VALID_FORM, growingRework: { enabled: true, thresholdPercent: "0" } }).success,
+    ).toBe(true);
+    expect(
+      alertRulesInputSchema.safeParse({ ...VALID_FORM, aiCostAcceptance: { enabled: true, thresholdPercent: "0" } }).success,
+    ).toBe(true);
+  });
 });
 
 describe("toAlertRulesFormValues", () => {
@@ -486,5 +526,147 @@ describe("toAlertRulesFormValues", () => {
 
     // The strings feed the same schema the action validates with.
     expect(alertRulesInputSchema.safeParse(values).success).toBe(true);
+  });
+});
+
+describe("describeAlert — margin-risk kinds", () => {
+  it("describes a project budget overrun against the implied estimate", () => {
+    const described = describeAlert({
+      kind: "PROJECT_BUDGET_OVERRUN",
+      inputs: {
+        projectName: "Refonte",
+        currency: "EUR",
+        month: "2026-06",
+        impliedTotal: "100.00",
+        retainedTotal: "600.00",
+        overrun: "500.00",
+        overrunPercent: "500.0",
+        estimateDate: "2026-06-15",
+        thresholdPercent: "10.0",
+      },
+    });
+
+    expect(described.title).toBe("Dépassement de l'estimé");
+    expect(described.reason).toContain("« Refonte »");
+    expect(described.reason).toContain("15/06/2026");
+    expect(described.reason).toMatch(/500,00/);
+    expect(described.reason).toContain("500 %");
+    expect(described.reason).toContain("10 %");
+    expect(described.tone).toBe("negative");
+  });
+
+  it("describes a project margin below target", () => {
+    const described = describeAlert({
+      kind: "PROJECT_MARGIN_EROSION",
+      inputs: {
+        projectName: "Refonte",
+        currency: "EUR",
+        month: "2026-06",
+        revenue: "800.00",
+        margin: "120.00",
+        marginPercent: "15.0",
+        thresholdPercent: "20.0",
+      },
+    });
+
+    expect(described.title).toBe("Marge sous la cible");
+    expect(described.reason).toContain("juin 2026");
+    expect(described.reason).toMatch(/800,00/);
+    expect(described.reason).toContain("15 %");
+    expect(described.reason).toContain("20 %");
+    expect(described.tone).toBe("warning");
+  });
+
+  it("describes growing rework month over month", () => {
+    const described = describeAlert({
+      kind: "GROWING_REWORK",
+      inputs: {
+        month: "2026-06",
+        previousMonth: "2026-05",
+        currentSignals: "6",
+        previousSignals: "4",
+        growthPercent: "50.0",
+        thresholdPercent: "50.0",
+      },
+    });
+
+    expect(described.title).toBe("Reprise en hausse");
+    expect(described.reason).toContain("6 contre 4");
+    expect(described.reason).toContain("+50 %");
+    expect(described.reason).toContain("juin 2026");
+    expect(described.reason).toContain("mai 2026");
+  });
+
+  it("describes AI cost up while acceptance falls", () => {
+    const described = describeAlert({
+      kind: "AI_COST_ACCEPTANCE_DROP",
+      inputs: {
+        currency: "EUR",
+        month: "2026-06",
+        previousMonth: "2026-05",
+        currentCost: "120.00",
+        previousCost: "100.00",
+        costGrowthPercent: "20.0",
+        currentAcceptancePercent: "45.0",
+        previousAcceptancePercent: "75.0",
+        currentAccepted: "9",
+        currentKnown: "20",
+        previousAccepted: "12",
+        previousKnown: "16",
+        thresholdPercent: "20.0",
+      },
+    });
+
+    expect(described.title).toBe("Coût IA en hausse, acceptation en baisse");
+    expect(described.reason).toMatch(/120,00/);
+    expect(described.reason).toMatch(/100,00/);
+    expect(described.reason).toContain("+20 %");
+    expect(described.reason).toContain("75 % (12/16)");
+    expect(described.reason).toContain("45 % (9/20)");
+  });
+
+  it("explains unreadable inputs instead of rendering blank", () => {
+    const described = describeAlert({ kind: "PROJECT_MARGIN_EROSION", inputs: {} });
+    expect(described.reason).toContain("Données de l'alerte incomplètes");
+  });
+
+  it("fingerprints are stable and scoped by entity and month", () => {
+    expect(projectBudgetOverrunFingerprint("P1", "EUR", "2026-06")).toBe(
+      "project-budget-overrun:P1:EUR:2026-06",
+    );
+    expect(projectMarginErosionFingerprint("P1", "EUR", "2026-06")).toBe(
+      "project-margin-erosion:P1:EUR:2026-06",
+    );
+    expect(growingReworkFingerprint("2026-06")).toBe("growing-rework:2026-06");
+    expect(aiCostAcceptanceFingerprint("EUR", "2026-06")).toBe("ai-cost-acceptance:EUR:2026-06");
+  });
+
+  it("never gives investment or tax advice in labels or rule descriptions", () => {
+    const copy = [
+      ...Object.values(ALERT_KIND_LABELS),
+      ...Object.values(ALERT_RULE_DESCRIPTIONS),
+    ].join(" ");
+    for (const forbidden of [/conseil en investissement/i, /conseil fiscal/i, /avantage fiscal/i, /rendement attendu/i, /recommandation d'investissement/i]) {
+      expect(copy).not.toMatch(forbidden);
+    }
+  });
+});
+
+describe("isAlertVisible — confidential margin-risk kinds", () => {
+  it("hides cost and margin alert kinds without read-internal-rates, even when their module is active", () => {
+    for (const kind of ["PROJECT_BUDGET_OVERRUN", "PROJECT_MARGIN_EROSION", "AI_COST_ACCEPTANCE_DROP"] as const) {
+      const moduleKey = kind === "AI_COST_ACCEPTANCE_DROP" ? "agents" : "micro-business";
+      expect(isAlertVisible(kind, [moduleKey])).toBe(false);
+      expect(isAlertVisible(kind, [moduleKey], { canReadConfidential: false })).toBe(false);
+      expect(isAlertVisible(kind, [moduleKey], { canReadConfidential: true })).toBe(true);
+      expect(isAlertVisible(kind, [], { canReadConfidential: true })).toBe(false);
+    }
+  });
+
+  it("keeps the count-only rework alert and the existing kinds on their module rule", () => {
+    expect(isAlertVisible("GROWING_REWORK", ["agents"])).toBe(true);
+    expect(isAlertVisible("GROWING_REWORK", [])).toBe(false);
+    expect(isAlertVisible("LOW_BALANCE", ["budget"])).toBe(true);
+    expect(isAlertVisible("LOW_BALANCE", [])).toBe(false);
   });
 });

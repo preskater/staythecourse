@@ -136,6 +136,38 @@ function toRuleConfigs(input: AlertRulesInput): AlertRuleConfig[] {
       thresholdPercent: null,
       thresholdDays: input.upcomingObligation.thresholdDays,
     },
+    PROJECT_BUDGET_OVERRUN: {
+      kind: "PROJECT_BUDGET_OVERRUN",
+      enabled: input.projectBudgetOverrun.enabled,
+      thresholdAmount: null,
+      thresholdCurrency: null,
+      thresholdPercent: input.projectBudgetOverrun.thresholdPercent,
+      thresholdDays: null,
+    },
+    PROJECT_MARGIN_EROSION: {
+      kind: "PROJECT_MARGIN_EROSION",
+      enabled: input.projectMarginErosion.enabled,
+      thresholdAmount: null,
+      thresholdCurrency: null,
+      thresholdPercent: input.projectMarginErosion.thresholdPercent,
+      thresholdDays: null,
+    },
+    GROWING_REWORK: {
+      kind: "GROWING_REWORK",
+      enabled: input.growingRework.enabled,
+      thresholdAmount: null,
+      thresholdCurrency: null,
+      thresholdPercent: input.growingRework.thresholdPercent,
+      thresholdDays: null,
+    },
+    AI_COST_ACCEPTANCE_DROP: {
+      kind: "AI_COST_ACCEPTANCE_DROP",
+      enabled: input.aiCostAcceptance.enabled,
+      thresholdAmount: null,
+      thresholdCurrency: null,
+      thresholdPercent: input.aiCostAcceptance.thresholdPercent,
+      thresholdDays: null,
+    },
   };
 
   return ALERT_KINDS.map((kind) => configs[kind]);

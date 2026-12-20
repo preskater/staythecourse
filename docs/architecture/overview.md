@@ -1085,6 +1085,44 @@ rather than accuse on half-read data.
 - *Upcoming obligation* — every `BusinessExpense` occurrence (charge, obligation or
   reserve) due from today through today + configured days inclusive (default 14; 0 =
   today only); one alert per occurrence and date, resolved once the date has passed.
+- *Project budget overrun* (M15-06, module `micro-business`) — per project, currency
+  and calendar month: the retained forecast total (M15-02, computed or overridden)
+  exceeds the implied completion total of the latest manual estimate (direct cost at
+  the estimate's recorded day + remaining estimate) by **more** than the configured
+  margin (default 0 = any strict overrun), `overrun % = (retained − implied) ÷ implied
+  × 100`. Quiet without a positive implied total, an end date or a forecast total.
+- *Project margin below target* (M15-06, module `micro-business`) — per project,
+  currency and calendar month, on the month to date (first day through the as-of day,
+  profitability v1): the contribution margin rate `contribution margin ÷ recognised
+  revenue × 100` is **strictly below** the configured target (default 20 %, 0–100).
+  Quiet when the month has no positive recognised revenue.
+- *Growing rework* (M15-06, module `agents`) — distinct `REVERT`/`DEFECT`/`ROLLBACK`
+  signals (kind + URL) by creation instant in the workspace time zone: the current
+  calendar month from its first day through the as-of day against the same elapsed days
+  of the previous month (capped at that month's last day). Fires when the previous
+  window has at least one signal, the current window has strictly more, and
+  `(current − previous) × 100 ≥ previous × threshold` (default 50 %). One alert per
+  month.
+- *AI cost up, acceptance down* (M15-06, module `agents`) — per currency: AI-classified
+  ledger cost (M14-07 classification, by period-start day) of the current calendar month
+  through the as-of day strictly increases by at least the configured percent (default
+  20 %) over the same elapsed days of the previous month AND the workspace acceptance
+  rate (`ACCEPTED` ÷ runs with a known outcome, by creation instant in the workspace
+  time zone) over the same two windows is strictly lower. Quiet unless the previous
+  cost is positive and both windows have at least 5 known-outcome runs. One alert per
+  currency and month.
+
+The four margin-risk rules are evaluated only when enabled and their module is active;
+a read that hits its bound marks the rule unavailable for the pass, so it neither fires
+nor resolves its existing episodes on partial data (an inactive module likewise leaves
+its stored episodes untouched). Their configuration uses the existing
+`AlertRule.thresholdPercent` (no new column) and saving rules stays audited as
+`alert_rules.save`. `PROJECT_BUDGET_OVERRUN`, `PROJECT_MARGIN_EROSION` and
+`AI_COST_ACCEPTANCE_DROP` carry cost, margin or revenue figures: their episodes are
+shown, counted and exported only with `read-internal-rates` (owner only), like the
+other M15 confidential figures; `GROWING_REWORK` holds signal counts only and follows
+its module. Like every alert, they are observations of the owner's own data —
+never investment, accounting or tax advice.
 
 **Duplicates and the lifecycle.** Each alert carries a fingerprint — rule + entity +
 period — unique per owner, which is what suppresses duplicates: re-evaluating the same

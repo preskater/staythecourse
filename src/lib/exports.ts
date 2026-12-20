@@ -10,6 +10,7 @@ import {
 } from "@/lib/dates";
 import { ALERT_STATUSES, describeAlert, isAlertVisible } from "@/modules/alerts/domain";
 import { listAlerts } from "@/modules/alerts/repository";
+import { hasPermission } from "@/modules/identity/permissions";
 import { TRANSACTION_TYPES, type TransactionType } from "@/modules/budget/domain";
 import {
   computeGoalProgress,
@@ -714,7 +715,10 @@ export async function exportAlerts(
     take: READ_LIMIT,
   });
 
-  const visible = alerts.filter((alert) => isAlertVisible(alert.kind, user.workspace.modules));
+  const canReadConfidential = hasPermission(user.workspace.role, "read-internal-rates");
+  const visible = alerts.filter((alert) =>
+    isAlertVisible(alert.kind, user.workspace.modules, { canReadConfidential }),
+  );
   const rows: AlertRow[] = visible.slice(0, EXPORT_ROW_LIMIT).map((alert) => ({
     kind: alert.kind,
     status: alert.status,
