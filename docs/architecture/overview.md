@@ -1617,6 +1617,39 @@ association, never causality.
 `initiator` is never selected or grouped: no per-developer ranking can be built from
 these reads.
 
+### Agent cost coverage (M15-04)
+
+The `/agents` page also shows a « Couverture des coûts d'agents » section when the
+role holds `read-internal-rates` (owner only; other roles see « Indisponible » and no
+confidential query runs). `initiator` is never read; there is no per-agent or
+per-person figure. Coverage is presented as a **ratio** between project revenue and
+agent cost — never a causal return on investment, never revenue attributed to an
+agent. Formulas are shown next to the metrics (module `agents`, pure functions in
+`modules/agents/coverage.ts`):
+
+- **Coverage** = recognised revenue (profitability rules v1, lifetime to the as-of
+  day) of the projects with a positive attributed agent cost ÷ that attributed agent
+  cost, per currency, never converted. Agent cost is the distinct set of ledger
+  entries linked to runs (an entry linked to several runs counts once), attributed by
+  profitability rules v1 (allocations first, remainder to the entry's project); the
+  unallocated share is reported separately and stays outside the ratio. Per-project
+  lines (revenue, agent cost, ratio) are listed as drill-down. The revenue and the
+  project register are read only while the `micro-business` module is active; when it
+  is inactive the coverage is not computed (the other metrics remain). When the
+  revenue read exceeds its bound the coverage is hidden with an honest notice.
+- **Cost per accepted task** = sum of linked run costs (each run's linked entries)
+  ÷ number of runs with outcome `ACCEPTED`, per currency, rounded half-up to the cent.
+- **Cost per merged change** = the same run spend ÷ number of distinct pull requests
+  with state `MERGED` linked to runs.
+- **Rework ratio** = distinct `REVERT`/`DEFECT`/`ROLLBACK` signals (kind + URL)
+  associated with runs ÷ number of distinct merged pull requests linked to runs,
+  shown as a ratio and a percentage.
+
+Runs are bounded like M13-05 (newest 10,000; the page flags a truncated read). Each
+metric carries its sample (projects for coverage, accepted runs, merged pull
+requests); below **5** samples the value is withheld and flagged « Échantillon
+insuffisant »; zero eligible sample reads « Aucune donnée », never zero.
+
 ### Agent policies and overrides (M13-06)
 
 An `AgentPolicy` is the current guardrail of one agent: a declarative allowed-model

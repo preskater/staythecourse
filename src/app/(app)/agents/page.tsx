@@ -22,7 +22,9 @@ import {
   type MetricState,
   type RateMetric,
 } from "@/modules/agents/metrics";
+import { getAgentCostCoverage } from "@/modules/agents/coverage.service";
 import { readAgentPerformance } from "@/modules/agents/metrics.repository";
+import { CostCoverageSection } from "./cost-coverage-section";
 
 export const dynamic = "force-dynamic";
 
@@ -107,7 +109,11 @@ export default async function AgentsPage() {
     return <ModuleDisabled moduleKey="agents" workspace={user.workspace} />;
   }
 
-  const report = buildAgentPerformance(await readAgentPerformance(user.workspace.id));
+  const [performance, coverage] = await Promise.all([
+    readAgentPerformance(user.workspace.id),
+    getAgentCostCoverage(user),
+  ]);
+  const report = buildAgentPerformance(performance);
 
   return (
     <div className="flex flex-col gap-6">
@@ -262,6 +268,20 @@ export default async function AgentsPage() {
           figurent pas dans le tableau des pull requests.
         </Notice>
       ) : null}
+
+      {coverage === null ? (
+        <Card
+          title="Couverture des coûts d'agents"
+          description="Rapport entre le revenu reconnu des projets qui portent un coût d'agent et ce coût. Un ratio, rien de plus : aucune causalité, aucun retour sur investissement, aucun classement d'agents ni de personnes."
+        >
+          <Notice tone="warning">
+            La couverture des coûts d&apos;agents est masquée : elle demande la permission « taux
+            internes », réservée au propriétaire de l&apos;espace.
+          </Notice>
+        </Card>
+      ) : (
+        <CostCoverageSection coverage={coverage} />
+      )}
     </div>
   );
 }
