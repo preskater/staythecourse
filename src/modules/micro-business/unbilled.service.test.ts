@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseDateOnly } from "@/lib/dates";
 
 const readUnbilledInputsMock = vi.fn();
+const readLinkInvoicesMock = vi.fn();
 
 vi.mock("./unbilled.repository", () => ({
   readUnbilledInputs: (...args: unknown[]) => readUnbilledInputsMock(...args),
+  readLinkInvoices: (...args: unknown[]) => readLinkInvoicesMock(...args),
 }));
 
 const { getUnbilledWork } = await import("./unbilled.service");
@@ -13,8 +15,28 @@ const { getUnbilledWork } = await import("./unbilled.service");
 const AS_OF = parseDateOnly("2026-06-30");
 const as = { workspace: { id: "ws-1", role: "OWNER", modules: ["micro-business"] } } as never;
 
+const linkInvoices = [
+  {
+    id: "inv-old",
+    projectId: "P1",
+    kind: "INVOICE",
+    issuedOn: parseDateOnly("2026-04-05"),
+    amount: new Decimal("100.00"),
+    currency: "EUR",
+  },
+  {
+    id: "inv-new",
+    projectId: "P1",
+    kind: "INVOICE",
+    issuedOn: parseDateOnly("2026-05-10"),
+    amount: new Decimal("200.00"),
+    currency: "EUR",
+  },
+];
+
 beforeEach(() => {
   vi.clearAllMocks();
+  readLinkInvoicesMock.mockReset().mockResolvedValue(linkInvoices);
   readUnbilledInputsMock.mockResolvedValue({
     truncated: false,
     inputs: {
@@ -124,6 +146,10 @@ describe("getUnbilledWork", () => {
   it("offers only manual invoices per project, newest issue first", async () => {
     const view = await getUnbilledWork(as, { asOf: AS_OF });
 
+    expect(readLinkInvoicesMock).toHaveBeenCalledWith("ws-1", {
+      projectIds: ["P1"],
+      invoiceIds: ["inv-new"],
+    });
     expect(view.projectInvoices).toEqual([
       {
         projectId: "P1",

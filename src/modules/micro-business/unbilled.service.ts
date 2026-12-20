@@ -8,7 +8,7 @@ import {
   type UnbilledFinding,
   type UnbilledSkipped,
 } from "./unbilled";
-import { readUnbilledInputs } from "./unbilled.repository";
+import { readLinkInvoices, readUnbilledInputs } from "./unbilled.repository";
 
 export type UnbilledInvoiceOption = {
   id: string;
@@ -55,8 +55,21 @@ export async function getUnbilledWork(
   const { inputs, truncated } = await readUnbilledInputs(workspace.id, { asOf, timeZone });
   const detection = calculateUnbilledWork(inputs, asOf);
 
+  // Link options read the findings' projects only; decision invoice labels are resolved
+  // through the invoice identifiers the decisions name.
+  const linkInvoices = await readLinkInvoices(workspace.id, {
+    projectIds: [...new Set(detection.findings.map((finding) => finding.projectId))].sort(),
+    invoiceIds: [
+      ...new Set(
+        inputs.decisions
+          .map((decision) => decision.invoiceId)
+          .filter((id): id is string => id !== null),
+      ),
+    ].sort(),
+  });
+
   const projectNames = new Map(inputs.projects.map((project) => [project.id, project.name]));
-  const invoiceById = new Map(inputs.invoices.map((invoice) => [invoice.id, invoice]));
+  const invoiceById = new Map(linkInvoices.map((invoice) => [invoice.id, invoice]));
 
   const decisions: UnbilledDecisionView[] = [...inputs.decisions]
     .sort(
@@ -80,8 +93,7 @@ export async function getUnbilledWork(
     });
 
   const byProject = new Map<string, UnbilledInvoiceOption[]>();
-  for (const invoice of inputs.invoices) {
-    if (invoice.kind !== "INVOICE") continue;
+  for (const invoice of linkInvoices) {
     const list = byProject.get(invoice.projectId) ?? [];
     list.push({
       id: invoice.id,

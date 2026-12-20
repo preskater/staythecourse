@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import {
   DEFAULT_TIME_ZONE,
   dateOnlyInTimeZone,
@@ -7,12 +8,13 @@ import {
 import { getPrisma } from "@/lib/db";
 import { billingBehaviour, type BillingModel } from "./domain";
 import { listProjectMappings } from "./mapping.repository";
-import { listProjects, listRevenueDocuments } from "./repository";
+import { listProjects } from "./repository";
 import {
   unbilledWindow,
   type UnbilledAction,
   type UnbilledDecisionRecord,
   type UnbilledInputs,
+  type UnbilledInvoiceRecord,
   type UnbilledMergedPullRequest,
 } from "./unbilled";
 
@@ -26,12 +28,16 @@ import {
 
 export const MAX_UNBILLED_PRS = 5000;
 export const MAX_UNBILLED_DECISIONS = 1000;
+/** Invoices of the examined window read for the coverage check. */
+export const MAX_UNBILLED_INVOICES = 5000;
+/** Invoices read for the link select (and decision invoice labels). */
+export const MAX_UNBILLED_LINK_INVOICES = 1000;
 
 const DAY_MS = 86_400_000;
 
 export class UnbilledInputTooLargeError extends Error {
   constructor() {
-    super(`More than ${MAX_UNBILLED_DECISIONS} decisions: the history cannot be read whole.`);
+    super("Unbilled-work inputs exceed their read bound: nothing is computed on partial data.");
     this.name = "UnbilledInputTooLargeError";
   }
 }
@@ -57,12 +63,19 @@ export async function readUnbilledInputs(
   // One day of margin before the first month: the workspace time zone may start the
   // month on the previous UTC day.
   const { year, month } = parseMonthKey(window.fromMonth);
-  const windowStart = new Date(Date.UTC(year, month - 1, 1) - DAY_MS);
+  const windowFrom = new Date(Date.UTC(year, month - 1, 1));
+  const windowStart = new Date(windowFrom.getTime() - DAY_MS);
 
-  const [mappings, projects, invoiceDocuments, decisionRows, pullRequestRows] = await Promise.all([
+  const [mappings, projects, invoiceRows, decisionRows, pullRequestRows] = await Promise.all([
     listProjectMappings(workspaceId),
     listProjects(workspaceId),
-    listRevenueDocuments(workspaceId),
+    // Coverage only reads manual invoices of the examined window, kind INVOICE.
+    prisma.revenueDocument.findMany({
+      where: { workspaceId, kind: "INVOICE", issuedOn: { gte: windowFrom, lte: asOf } },
+      orderBy: [{ issuedOn: "desc" }, { id: "asc" }],
+      take: MAX_UNBILLED_INVOICES + 1,
+      select: { id: true, projectId: true, kind: true, issuedOn: true, amount: true, currency: true },
+    }),
     prisma.unbilledWorkDecision.findMany({
       where: { workspaceId },
       orderBy: [{ createdAt: "desc" }, { id: "asc" }],
@@ -99,7 +112,7 @@ export async function readUnbilledInputs(
     }),
   ]);
 
-  if (decisionRows.length > MAX_UNBILLED_DECISIONS) {
+  if (decisionRows.length > MAX_UNBILLED_DECISIONS || invoiceRows.length > MAX_UNBILLED_INVOICES) {
     throw new UnbilledInputTooLargeError();
   }
 
@@ -141,18 +154,66 @@ export async function readUnbilledInputs(
       })),
       mappings,
       pullRequests,
-      invoices: invoiceDocuments.map((document) => ({
-        id: document.id,
-        projectId: document.projectId,
-        kind: document.kind,
-        issuedOn: document.issuedOn,
-        amount: document.amount,
-        currency: document.currency,
+      invoices: invoiceRows.map((row) => ({
+        id: row.id,
+        projectId: row.projectId,
+        kind: row.kind as "INVOICE" | "CREDIT_NOTE",
+        issuedOn: row.issuedOn,
+        amount: new Decimal(row.amount.toString()),
+        currency: row.currency.trim(),
       })),
       decisions,
     },
     truncated,
   };
+}
+
+/**
+ * Manual invoices of the projects with findings (all dates) and of any invoice named
+ * by a decision, for the link select and the decision labels. Workspace-scoped, bounded.
+ */
+export async function readLinkInvoices(
+  workspaceId: string,
+  options: { projectIds?: readonly string[]; invoiceIds?: readonly string[] } = {},
+): Promise<UnbilledInvoiceRecord[]> {
+  const record =
+    options && typeof options === "object"
+      ? (options as { projectIds?: unknown; invoiceIds?: unknown })
+      : {};
+  const projectIds = Array.isArray(record.projectIds)
+    ? record.projectIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+    : [];
+  const invoiceIds = Array.isArray(record.invoiceIds)
+    ? record.invoiceIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+    : [];
+  const or = [
+    ...(projectIds.length > 0 ? [{ projectId: { in: projectIds } }] : []),
+    ...(invoiceIds.length > 0 ? [{ id: { in: invoiceIds } }] : []),
+  ];
+
+  const rows = await getPrisma().revenueDocument.findMany({
+    where: {
+      workspaceId,
+      kind: "INVOICE",
+      ...(or.length > 0 ? { OR: or } : { id: { in: [] } }),
+    },
+    orderBy: [{ issuedOn: "desc" }, { id: "asc" }],
+    take: MAX_UNBILLED_LINK_INVOICES + 1,
+    select: { id: true, projectId: true, kind: true, issuedOn: true, amount: true, currency: true },
+  });
+
+  if (rows.length > MAX_UNBILLED_LINK_INVOICES) {
+    throw new UnbilledInputTooLargeError();
+  }
+
+  return rows.map((row) => ({
+    id: row.id,
+    projectId: row.projectId,
+    kind: row.kind as "INVOICE" | "CREDIT_NOTE",
+    issuedOn: row.issuedOn,
+    amount: new Decimal(row.amount.toString()),
+    currency: row.currency.trim(),
+  }));
 }
 
 export type CreateUnbilledDecisionInput = {
