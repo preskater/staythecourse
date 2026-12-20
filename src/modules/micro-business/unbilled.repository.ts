@@ -5,6 +5,7 @@ import {
   parseMonthKey,
 } from "@/lib/dates";
 import { getPrisma } from "@/lib/db";
+import { billingBehaviour, type BillingModel } from "./domain";
 import { listProjectMappings } from "./mapping.repository";
 import { listProjects, listRevenueDocuments } from "./repository";
 import {
@@ -167,18 +168,25 @@ export type CreateUnbilledDecisionInput = {
 export type CreateUnbilledDecisionResult =
   | { status: "created"; id: string }
   | { status: "project_not_found" }
+  | { status: "project_not_billable" }
   | { status: "invoice_not_found" };
 
-/** Appends one decision; a link must name a manual invoice of the same project. */
+/**
+ * Appends one decision; the project must be billable (findings never exist for the
+ * others) and a link must name a manual invoice of the same project.
+ */
 export async function createUnbilledDecision(
   input: CreateUnbilledDecisionInput,
 ): Promise<CreateUnbilledDecisionResult> {
   const prisma = getPrisma();
   const project = await prisma.project.findFirst({
     where: { id: input.projectId, workspaceId: input.workspaceId },
-    select: { id: true },
+    select: { id: true, billingModel: true },
   });
   if (!project) return { status: "project_not_found" };
+  if (!billingBehaviour(project.billingModel as BillingModel).billable) {
+    return { status: "project_not_billable" };
+  }
 
   if (input.action === "LINK_INVOICE") {
     const invoice = await prisma.revenueDocument.findFirst({

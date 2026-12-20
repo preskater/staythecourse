@@ -41,6 +41,8 @@ const SUCCESS_MESSAGE: Record<UnbilledAction, string> = {
 };
 
 const PROJECT_NOT_FOUND = "Projet introuvable : il a peut-être été supprimé.";
+const PROJECT_NOT_BILLABLE =
+  "Ce projet n'est pas facturable : aucune décision de facturation ne peut être enregistrée.";
 const INVOICE_NOT_FOUND =
   "Facture introuvable pour ce projet : choisissez une facture manuelle du même projet.";
 
@@ -73,6 +75,9 @@ export async function recordUnbilledDecisionAction(values: unknown): Promise<Act
 
   if (result.status === "project_not_found") {
     return rejectedResult("projectId", PROJECT_NOT_FOUND);
+  }
+  if (result.status === "project_not_billable") {
+    return rejectedResult("projectId", PROJECT_NOT_BILLABLE);
   }
   if (result.status === "invoice_not_found") {
     return rejectedResult("invoiceId", INVOICE_NOT_FOUND);

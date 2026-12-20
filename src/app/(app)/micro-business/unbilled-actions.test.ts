@@ -144,6 +144,12 @@ describe("recordUnbilledDecisionAction", () => {
     expect(projectRefused.status === "invalid" && projectRefused.message).toContain("introuvable");
     expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
 
+    createUnbilledDecisionMock.mockResolvedValue({ status: "project_not_billable" });
+    const notBillable = await recordUnbilledDecisionAction({ ...base, action: "DRAFT_BILLING" });
+    expect(notBillable.status).toBe("invalid");
+    expect(notBillable.status === "invalid" && notBillable.message).toContain("pas facturable");
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+
     createUnbilledDecisionMock.mockResolvedValue({ status: "invoice_not_found" });
     const invoiceRefused = await recordUnbilledDecisionAction({
       ...base,

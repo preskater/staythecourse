@@ -155,8 +155,20 @@ describe("createUnbilledDecision", () => {
     expect(unbilledWorkDecision.create).not.toHaveBeenCalled();
   });
 
+  it("refuses a non-billable project without writing", async () => {
+    project.findFirst.mockResolvedValue({ id: "P1", billingModel: "INTERNAL" });
+    const result = await createUnbilledDecision({
+      ...base,
+      action: "DRAFT_BILLING",
+      invoiceId: null,
+      reason: null,
+    });
+    expect(result).toEqual({ status: "project_not_billable" });
+    expect(unbilledWorkDecision.create).not.toHaveBeenCalled();
+  });
+
   it("links only a manual invoice of the same project and workspace", async () => {
-    project.findFirst.mockResolvedValue({ id: "P1" });
+    project.findFirst.mockResolvedValue({ id: "P1", billingModel: "FIXED_PRICE" });
     revenueDocument.findFirst.mockResolvedValue(null);
 
     const refused = await createUnbilledDecision({
@@ -195,7 +207,7 @@ describe("createUnbilledDecision", () => {
   });
 
   it("stores the reason only for a dismissal and nothing extra for a draft", async () => {
-    project.findFirst.mockResolvedValue({ id: "P1" });
+    project.findFirst.mockResolvedValue({ id: "P1", billingModel: "FIXED_PRICE" });
     unbilledWorkDecision.create.mockResolvedValue({ id: "d-new" });
 
     await createUnbilledDecision({
