@@ -24,16 +24,23 @@ import {
 } from "@/modules/profitability/repository";
 import { calculateProfitability } from "@/modules/profitability/rules";
 import type { AlertCandidate, AlertKind, AlertRuleConfig } from "./domain";
+import { readWorkspaceModules } from "./repository";
 
 /**
  * Margin-risk alert evaluation (M15-06), wired into the alert engine pass.
  *
- * Each of the four rules is evaluated only when enabled; a read that hits its bound
- * (or cannot be computed) leaves the rule quiet rather than accusing on partial data.
- * Months are calendar months of the workspace day (as-of day): the current one runs
- * from its first day through the as-of day for the profitability rules, and the
- * previous one is the month before.
+ * Each of the four rules is evaluated only when enabled and its module is active; a
+ * read that hits its bound (or cannot be computed) marks the rule **unavailable** so
+ * the engine leaves its existing episodes untouched instead of resolving them on
+ * missing data. Months are calendar months of the workspace day (as-of day): the
+ * current one runs from its first day through the as-of day (month-to-date also used
+ * by the agent comparisons against the same elapsed days of the previous month).
  */
+
+type RuleOutcome = { candidates: AlertCandidate[]; unavailable: boolean };
+
+const quiet = (): RuleOutcome => ({ candidates: [], unavailable: false });
+const unavailable = (): RuleOutcome => ({ candidates: [], unavailable: true });
 
 function monthKeyOf(day: Date): string {
   return toDateOnlyString(day).slice(0, 7);
@@ -57,16 +64,16 @@ async function budgetOverrunCandidates(
   asOf: Date,
   monthKey: string,
   rule: AlertRuleConfig,
-): Promise<AlertCandidate[]> {
-  if (!rule.enabled) return [];
+): Promise<RuleOutcome> {
+  if (!rule.enabled) return quiet();
   // Nothing can overrun an estimate when none exists: skip the full forecast read.
-  if (!(await hasForecastEstimates(workspaceId))) return [];
+  if (!(await hasForecastEstimates(workspaceId))) return quiet();
 
   let inputs;
   try {
     inputs = await readForecastInputs(workspaceId, asOf);
   } catch (error) {
-    if (isTooLarge(error)) return [];
+    if (isTooLarge(error)) return unavailable();
     throw error;
   }
 
@@ -99,7 +106,7 @@ async function budgetOverrunCandidates(
     }
   }
 
-  return evaluateProjectBudgetOverrun(rows, rule, { monthKey });
+  return { candidates: evaluateProjectBudgetOverrun(rows, rule, { monthKey }), unavailable: false };
 }
 
 async function marginErosionCandidates(
@@ -107,8 +114,8 @@ async function marginErosionCandidates(
   asOf: Date,
   monthKey: string,
   rule: AlertRuleConfig,
-): Promise<AlertCandidate[]> {
-  if (!rule.enabled) return [];
+): Promise<RuleOutcome> {
+  if (!rule.enabled) return quiet();
 
   const { year, month } = parseMonthKey(monthKey);
   const monthStart = new Date(Date.UTC(year, month - 1, 1));
@@ -117,7 +124,7 @@ async function marginErosionCandidates(
   try {
     inputs = await readProfitabilityInputs(workspaceId, { from: monthStart, to: asOf });
   } catch (error) {
-    if (isTooLarge(error)) return [];
+    if (isTooLarge(error)) return unavailable();
     throw error;
   }
 
@@ -130,7 +137,7 @@ async function marginErosionCandidates(
     contributionMargin: row.contributionMargin,
   }));
 
-  return evaluateProjectMarginErosion(rows, rule, { monthKey });
+  return { candidates: evaluateProjectMarginErosion(rows, rule, { monthKey }), unavailable: false };
 }
 
 async function reworkCandidates(
@@ -140,11 +147,14 @@ async function reworkCandidates(
   monthKey: string,
   previousMonthKey: string,
   rule: AlertRuleConfig,
-): Promise<AlertCandidate[]> {
-  if (!rule.enabled) return [];
+): Promise<RuleOutcome> {
+  if (!rule.enabled) return quiet();
   const counts = await readReworkSignalCounts(workspaceId, { asOf, timeZone });
-  if (counts === null) return [];
-  return evaluateGrowingRework(counts, rule, { monthKey, previousMonthKey });
+  if (counts === null) return unavailable();
+  return {
+    candidates: evaluateGrowingRework(counts, rule, { monthKey, previousMonthKey }),
+    unavailable: false,
+  };
 }
 
 async function aiCostAcceptanceCandidates(
@@ -154,14 +164,14 @@ async function aiCostAcceptanceCandidates(
   monthKey: string,
   previousMonthKey: string,
   rule: AlertRuleConfig,
-): Promise<AlertCandidate[]> {
-  if (!rule.enabled) return [];
+): Promise<RuleOutcome> {
+  if (!rule.enabled) return quiet();
 
   const [costs, acceptance] = await Promise.all([
     readAiCostByMonth(workspaceId, { asOf, previousMonthKey }),
     readAcceptanceByMonth(workspaceId, { asOf, timeZone }),
   ]);
-  if (costs === null || acceptance === null) return [];
+  if (costs === null || acceptance === null) return unavailable();
 
   const rows = costs.map((row) => ({
     currency: row.currency,
@@ -173,8 +183,20 @@ async function aiCostAcceptanceCandidates(
     previousKnown: acceptance.previous.known,
   }));
 
-  return evaluateAiCostAcceptance(rows, rule, { monthKey, previousMonthKey });
+  return {
+    candidates: evaluateAiCostAcceptance(rows, rule, { monthKey, previousMonthKey }),
+    unavailable: false,
+  };
 }
+
+export type MarginRiskEvaluation = {
+  candidates: AlertCandidate[];
+  /**
+   * Kinds left untouched this pass: inactive module or data that could not be read.
+   * The engine keeps their stored episodes as they are instead of resolving them.
+   */
+  unavailable: AlertKind[];
+};
 
 /** All four margin-risk rules, in canonical alert-kind order. */
 export async function evaluateMarginRiskCandidates(
@@ -184,40 +206,74 @@ export async function evaluateMarginRiskCandidates(
     timeZone: string;
     ruleFor: (kind: AlertKind) => AlertRuleConfig;
   },
-): Promise<AlertCandidate[]> {
+): Promise<MarginRiskEvaluation> {
   const monthKey = monthKeyOf(options.asOf);
   const previousMonthKey = shiftMonthKey(monthKey, -1);
+  const modules = await readWorkspaceModules(workspaceId);
+  const projectActive = modules.includes("micro-business");
+  const agentsActive = modules.includes("agents");
 
   const [budget, margin, rework, aiAcceptance] = await Promise.all([
-    budgetOverrunCandidates(
-      workspaceId,
-      options.asOf,
-      monthKey,
-      options.ruleFor("PROJECT_BUDGET_OVERRUN"),
-    ),
-    marginErosionCandidates(
-      workspaceId,
-      options.asOf,
-      monthKey,
-      options.ruleFor("PROJECT_MARGIN_EROSION"),
-    ),
-    reworkCandidates(
-      workspaceId,
-      options.asOf,
-      options.timeZone,
-      monthKey,
-      previousMonthKey,
-      options.ruleFor("GROWING_REWORK"),
-    ),
-    aiCostAcceptanceCandidates(
-      workspaceId,
-      options.asOf,
-      options.timeZone,
-      monthKey,
-      previousMonthKey,
-      options.ruleFor("AI_COST_ACCEPTANCE_DROP"),
-    ),
+    projectActive
+      ? budgetOverrunCandidates(
+          workspaceId,
+          options.asOf,
+          monthKey,
+          options.ruleFor("PROJECT_BUDGET_OVERRUN"),
+        )
+      : Promise.resolve(quiet()),
+    projectActive
+      ? marginErosionCandidates(
+          workspaceId,
+          options.asOf,
+          monthKey,
+          options.ruleFor("PROJECT_MARGIN_EROSION"),
+        )
+      : Promise.resolve(quiet()),
+    agentsActive
+      ? reworkCandidates(
+          workspaceId,
+          options.asOf,
+          options.timeZone,
+          monthKey,
+          previousMonthKey,
+          options.ruleFor("GROWING_REWORK"),
+        )
+      : Promise.resolve(quiet()),
+    agentsActive
+      ? aiCostAcceptanceCandidates(
+          workspaceId,
+          options.asOf,
+          options.timeZone,
+          monthKey,
+          previousMonthKey,
+          options.ruleFor("AI_COST_ACCEPTANCE_DROP"),
+        )
+      : Promise.resolve(quiet()),
   ]);
 
-  return [...budget, ...margin, ...rework, ...aiAcceptance];
+  const outcomes: [AlertKind, RuleOutcome][] = [
+    ["PROJECT_BUDGET_OVERRUN", budget],
+    ["PROJECT_MARGIN_EROSION", margin],
+    ["GROWING_REWORK", rework],
+    ["AI_COST_ACCEPTANCE_DROP", aiAcceptance],
+  ];
+
+  const unavailableKinds = new Set<AlertKind>();
+  if (!projectActive) {
+    unavailableKinds.add("PROJECT_BUDGET_OVERRUN");
+    unavailableKinds.add("PROJECT_MARGIN_EROSION");
+  }
+  if (!agentsActive) {
+    unavailableKinds.add("GROWING_REWORK");
+    unavailableKinds.add("AI_COST_ACCEPTANCE_DROP");
+  }
+  for (const [kind, outcome] of outcomes) {
+    if (outcome.unavailable) unavailableKinds.add(kind);
+  }
+
+  return {
+    candidates: outcomes.flatMap(([, outcome]) => outcome.candidates),
+    unavailable: [...unavailableKinds],
+  };
 }

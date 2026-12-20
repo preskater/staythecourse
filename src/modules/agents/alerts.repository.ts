@@ -43,6 +43,34 @@ function utcMonthStart(monthKey: string): Date {
   return new Date(Date.UTC(year, month - 1, 1));
 }
 
+function daysInMonth(monthKey: string): number {
+  const { year, month } = parseMonthKey(monthKey);
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * Like-for-like comparison windows: the current month from its first day through the
+ * as-of day, and the previous month from its first day through the same elapsed day
+ * (capped at the previous month's last day).
+ */
+function comparisonDayLimits(asOf: Date, previousMonthKey: string): { current: number; previous: number } {
+  const day = asOf.getUTCDate();
+  return { current: day, previous: Math.min(day, daysInMonth(previousMonthKey)) };
+}
+
+function withinComparisonDays(
+  key: string,
+  dayOfMonth: number,
+  monthKey: string,
+  previousMonthKey: string,
+  limits: { current: number; previous: number },
+): boolean {
+  return (
+    (key === monthKey && dayOfMonth <= limits.current) ||
+    (key === previousMonthKey && dayOfMonth <= limits.previous)
+  );
+}
+
 /** Robust to placeholder arguments: falls back to today in the default time zone. */
 function resolveWindow(options: unknown): {
   asOf: Date;
@@ -80,7 +108,8 @@ export async function readReworkSignalCounts(
   workspaceId: string,
   options: { asOf?: Date; timeZone?: string } = {},
 ): Promise<{ current: number; previous: number } | null> {
-  const { timeZone, monthKey, previousMonthKey } = resolveWindow(options);
+  const { asOf, timeZone, monthKey, previousMonthKey } = resolveWindow(options);
+  const limits = comparisonDayLimits(asOf, previousMonthKey);
   const rows = await getPrisma().agentRunSignal.findMany({
     where: {
       run: { workspaceId },
@@ -98,7 +127,9 @@ export async function readReworkSignalCounts(
     [previousMonthKey]: new Set<string>(),
   };
   for (const row of rows) {
-    const key = monthKeyOfDay(dateOnlyInTimeZone(row.createdAt, timeZone));
+    const day = dateOnlyInTimeZone(row.createdAt, timeZone);
+    const key = monthKeyOfDay(day);
+    if (!withinComparisonDays(key, day.getUTCDate(), monthKey, previousMonthKey, limits)) continue;
     keys[key]?.add(`${row.kind}\u0000${row.url}`);
   }
 
@@ -117,6 +148,7 @@ export async function readAiCostByMonth(
   options: { asOf?: Date; previousMonthKey?: string } = {},
 ): Promise<AiCostByMonthRow[] | null> {
   const { asOf, monthKey, previousMonthKey } = resolveWindow(options);
+  const limits = comparisonDayLimits(asOf, previousMonthKey);
   const rows = await getPrisma().costEntry.findMany({
     where: {
       workspaceId,
@@ -146,7 +178,9 @@ export async function readAiCostByMonth(
     if (category !== "ai") continue;
 
     const key = monthKeyOfDay(row.periodStart);
-    if (key !== monthKey && key !== previousMonthKey) continue;
+    if (!withinComparisonDays(key, row.periodStart.getUTCDate(), monthKey, previousMonthKey, limits)) {
+      continue;
+    }
 
     const currency = row.currency.trim();
     const entry = totals.get(currency) ?? {
@@ -175,7 +209,8 @@ export async function readAcceptanceByMonth(
   workspaceId: string,
   options: { asOf?: Date; timeZone?: string } = {},
 ): Promise<{ current: AcceptanceCounts; previous: AcceptanceCounts } | null> {
-  const { timeZone, monthKey, previousMonthKey } = resolveWindow(options);
+  const { asOf, timeZone, monthKey, previousMonthKey } = resolveWindow(options);
+  const limits = comparisonDayLimits(asOf, previousMonthKey);
   const rows = await getPrisma().agentRun.findMany({
     where: {
       workspaceId,
@@ -194,7 +229,9 @@ export async function readAcceptanceByMonth(
   };
   for (const row of rows) {
     if (row.outcome === "UNKNOWN") continue;
-    const key = monthKeyOfDay(dateOnlyInTimeZone(row.createdAt, timeZone));
+    const day = dateOnlyInTimeZone(row.createdAt, timeZone);
+    const key = monthKeyOfDay(day);
+    if (!withinComparisonDays(key, day.getUTCDate(), monthKey, previousMonthKey, limits)) continue;
     const bucket = counts[key];
     if (!bucket) continue;
     bucket.known += 1;

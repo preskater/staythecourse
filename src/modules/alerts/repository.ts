@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
 import { getPrisma } from "@/lib/db";
+import { isModuleKey, type ModuleKey } from "@/modules/catalog/catalog";
 import { assertCurrency, type Currency } from "@/lib/money";
 import type { Viewer } from "@/modules/identity/scope";
 import type { AlertKind, AlertRuleConfig, AlertRuleRow, AlertStatus } from "./domain";
@@ -290,4 +291,13 @@ function ruleRowData(rule: AlertRuleConfig): {
     case "UPCOMING_OBLIGATION":
       return { ...empty, thresholdDays: rule.thresholdDays };
   }
+}
+
+/** Enabled modules of one workspace, so rules can skip inactive modules. */
+export async function readWorkspaceModules(workspaceId: string): Promise<ModuleKey[]> {
+  const rows = await getPrisma().workspaceModule.findMany({
+    where: { workspaceId, enabled: true },
+    select: { moduleKey: true },
+  });
+  return rows.map((row) => row.moduleKey).filter(isModuleKey);
 }

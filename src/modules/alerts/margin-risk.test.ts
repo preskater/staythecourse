@@ -8,6 +8,7 @@ const readProfitabilityInputsMock = vi.fn();
 const readReworkSignalCountsMock = vi.fn();
 const readAiCostByMonthMock = vi.fn();
 const readAcceptanceByMonthMock = vi.fn();
+const readWorkspaceModulesMock = vi.fn();
 
 class FakeForecastTooLarge extends Error {}
 class FakeProfitabilityTooLarge extends Error {}
@@ -20,6 +21,9 @@ vi.mock("@/modules/profitability/forecast.repository", () => ({
 vi.mock("@/modules/profitability/repository", () => ({
   readProfitabilityInputs: (...args: unknown[]) => readProfitabilityInputsMock(...args),
   ProfitabilityInputTooLargeError: FakeProfitabilityTooLarge,
+}));
+vi.mock("./repository", () => ({
+  readWorkspaceModules: (...args: unknown[]) => readWorkspaceModulesMock(...args),
 }));
 vi.mock("@/modules/agents/alerts.repository", () => ({
   readReworkSignalCounts: (...args: unknown[]) => readReworkSignalCountsMock(...args),
@@ -37,6 +41,7 @@ const ruleFor = (kind: (typeof rules)[number]["kind"]) => rules.find((rule) => r
 
 beforeEach(() => {
   vi.clearAllMocks();
+  readWorkspaceModulesMock.mockReset().mockResolvedValue(["micro-business", "agents"]);
   hasForecastEstimatesMock.mockResolvedValue(true);
 
   // Forecast inputs: cost of 500 on 06-20 (after the 06-15 estimate of 100 remaining),
@@ -111,12 +116,13 @@ beforeEach(() => {
 
 describe("evaluateMarginRiskCandidates", () => {
   it("evaluates the four rules from the workspace's data for the as-of month", async () => {
-    const candidates = await evaluateMarginRiskCandidates("ws-1", {
+    const { candidates, unavailable } = await evaluateMarginRiskCandidates("ws-1", {
       asOf: AS_OF,
       timeZone: TZ,
       ruleFor,
     });
 
+    expect(unavailable).toEqual([]);
     expect(candidates.map((candidate) => [candidate.kind, candidate.fingerprint])).toEqual([
       ["PROJECT_BUDGET_OVERRUN", "project-budget-overrun:P1:EUR:2026-06"],
       ["PROJECT_MARGIN_EROSION", "project-margin-erosion:P1:EUR:2026-06"],
@@ -165,13 +171,15 @@ describe("evaluateMarginRiskCandidates", () => {
 
   it("reads nothing when the rules are disabled", async () => {
     const disabled = (kind: (typeof rules)[number]["kind"]) => ({ ...ruleFor(kind), enabled: false });
-    const candidates = await evaluateMarginRiskCandidates("ws-1", {
+    const { candidates, unavailable } = await evaluateMarginRiskCandidates("ws-1", {
       asOf: AS_OF,
       timeZone: TZ,
       ruleFor: disabled,
     });
 
     expect(candidates).toEqual([]);
+    expect(unavailable).toEqual([]);
+    expect(readWorkspaceModulesMock).toHaveBeenCalledWith("ws-1");
     for (const mock of [
       hasForecastEstimatesMock,
       readForecastInputsMock,
@@ -187,7 +195,7 @@ describe("evaluateMarginRiskCandidates", () => {
   it("skips the full forecast read when the workspace has no estimate", async () => {
     hasForecastEstimatesMock.mockResolvedValue(false);
 
-    const candidates = await evaluateMarginRiskCandidates("ws-1", {
+    const { candidates, unavailable } = await evaluateMarginRiskCandidates("ws-1", {
       asOf: AS_OF,
       timeZone: TZ,
       ruleFor,
@@ -195,6 +203,7 @@ describe("evaluateMarginRiskCandidates", () => {
 
     expect(hasForecastEstimatesMock).toHaveBeenCalledWith("ws-1");
     expect(readForecastInputsMock).not.toHaveBeenCalled();
+    expect(unavailable).toEqual([]);
     expect(candidates.map((candidate) => candidate.kind)).toEqual([
       "PROJECT_MARGIN_EROSION",
       "GROWING_REWORK",
@@ -207,19 +216,25 @@ describe("evaluateMarginRiskCandidates", () => {
     readReworkSignalCountsMock.mockResolvedValue(null);
     readAcceptanceByMonthMock.mockResolvedValue(null);
 
-    const candidates = await evaluateMarginRiskCandidates("ws-1", {
+    const { candidates, unavailable } = await evaluateMarginRiskCandidates("ws-1", {
       asOf: AS_OF,
       timeZone: TZ,
       ruleFor,
     });
 
     expect(candidates.map((candidate) => candidate.kind)).toEqual(["PROJECT_MARGIN_EROSION"]);
+    // Unreadable rules are left untouched rather than resolving their episodes.
+    expect(unavailable).toEqual([
+      "PROJECT_BUDGET_OVERRUN",
+      "GROWING_REWORK",
+      "AI_COST_ACCEPTANCE_DROP",
+    ]);
   });
 
   it("stays quiet on an over-bound profitability read", async () => {
     readProfitabilityInputsMock.mockRejectedValue(new FakeProfitabilityTooLarge());
 
-    const candidates = await evaluateMarginRiskCandidates("ws-1", {
+    const { candidates, unavailable } = await evaluateMarginRiskCandidates("ws-1", {
       asOf: AS_OF,
       timeZone: TZ,
       ruleFor,
@@ -230,6 +245,54 @@ describe("evaluateMarginRiskCandidates", () => {
       "GROWING_REWORK",
       "AI_COST_ACCEPTANCE_DROP",
     ]);
+    expect(unavailable).toEqual(["PROJECT_MARGIN_EROSION"]);
+  });
+
+  it("skips inactive modules and keeps their kinds unavailable", async () => {
+    readWorkspaceModulesMock.mockResolvedValue(["agents"]);
+
+    const { candidates, unavailable } = await evaluateMarginRiskCandidates("ws-1", {
+      asOf: AS_OF,
+      timeZone: TZ,
+      ruleFor,
+    });
+
+    expect(candidates.map((candidate) => candidate.kind)).toEqual([
+      "GROWING_REWORK",
+      "AI_COST_ACCEPTANCE_DROP",
+    ]);
+    expect(unavailable).toEqual(["PROJECT_BUDGET_OVERRUN", "PROJECT_MARGIN_EROSION"]);
+    expect(hasForecastEstimatesMock).not.toHaveBeenCalled();
+    expect(readForecastInputsMock).not.toHaveBeenCalled();
+    expect(readProfitabilityInputsMock).not.toHaveBeenCalled();
+  });
+
+  it("marks all four kinds unavailable when both modules are inactive, reading no rule data", async () => {
+    readWorkspaceModulesMock.mockResolvedValue([]);
+
+    const { candidates, unavailable } = await evaluateMarginRiskCandidates("ws-1", {
+      asOf: AS_OF,
+      timeZone: TZ,
+      ruleFor,
+    });
+
+    expect(candidates).toEqual([]);
+    expect(unavailable).toEqual([
+      "PROJECT_BUDGET_OVERRUN",
+      "PROJECT_MARGIN_EROSION",
+      "GROWING_REWORK",
+      "AI_COST_ACCEPTANCE_DROP",
+    ]);
+    for (const mock of [
+      hasForecastEstimatesMock,
+      readForecastInputsMock,
+      readProfitabilityInputsMock,
+      readReworkSignalCountsMock,
+      readAiCostByMonthMock,
+      readAcceptanceByMonthMock,
+    ]) {
+      expect(mock).not.toHaveBeenCalled();
+    }
   });
 
   it("propagates unexpected read errors instead of swallowing them", async () => {
