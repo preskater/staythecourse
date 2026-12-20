@@ -449,6 +449,7 @@ const MODULES = {
   billingConnections: () => import("@/modules/micro-business/billing-connections.repository"),
   billing: () => import("@/modules/micro-business/billing.repository"),
   billingMatching: () => import("@/modules/micro-business/billing-matching.repository"),
+  unbilled: () => import("@/modules/micro-business/unbilled.repository"),
   cashForecast: () => import("@/modules/micro-business/cash-forecast.repository"),
 };
 

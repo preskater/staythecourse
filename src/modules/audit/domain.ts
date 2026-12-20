@@ -148,6 +148,11 @@ export const AUDIT_ACTIONS = [
   "project_estimate.record",
   "project_forecast.override",
   "project_forecast.override_revoke",
+  // Unbilled completed work (M15-05): project, month and invoice identifiers only —
+  // never the dismissal reason or an amount.
+  "unbilled.link_invoice",
+  "unbilled.dismiss",
+  "unbilled.draft",
   // Operator procedures, recorded by a server-side job rather than the browser.
   "backup.run",
   "restore.run",
@@ -186,6 +191,7 @@ export const AUDIT_ENTITY_TYPES = [
   "PROJECT_MAPPING",
   "PROJECT_ESTIMATE",
   "PROJECT_FORECAST_OVERRIDE",
+  "UNBILLED_WORK",
   "COST_IMPORT",
   "COST_ENTRY",
   "LOAN",

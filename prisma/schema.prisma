@@ -504,6 +504,7 @@ model Workspace {
   timePersonMappings      TimePersonMapping[]
   projectEstimates        ProjectEstimate[]
   projectForecastOverrides ProjectForecastOverride[]
+  unbilledDecisions       UnbilledWorkDecision[]
 }
 
 /// Activation of one catalog module (`src/modules/catalog`) in one workspace. The key is
@@ -1234,6 +1235,7 @@ model Project {
   billingMatchDecisions BillingInvoiceMatchDecision[]
   estimates        ProjectEstimate[]
   forecastOverrides ProjectForecastOverride[]
+  unbilledDecisions UnbilledWorkDecision[]
 
   @@unique([workspaceId, name])
   @@unique([workspaceId, billingReference])
@@ -1283,6 +1285,7 @@ model RevenueDocument {
   payments      RevenuePayment[]
   refunds       RevenueRefund[]
   writeOffs     RevenueWriteOff[]
+  unbilledDecisions UnbilledWorkDecision[]
 
   @@index([workspaceId, issuedOn])
   @@index([workspaceId, projectId])
@@ -2885,6 +2888,41 @@ model ProjectForecastOverride {
   project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, projectId, currency, recordedOn])
+}
+
+/// What the owner decided about a merged-work period that no invoice covers (M15-05).
+/// Appended only: the latest record per project and month is the active status.
+enum UnbilledWorkAction {
+  LINK_INVOICE
+  DISMISS
+  DRAFT_BILLING
+}
+
+/// One recorded decision about an unbilled merged-work finding (M15-05), append-only.
+///
+/// Findings are recomputed on read from merged activity, repository-to-project mappings
+/// and manual invoices; this table only records what the owner did: link a manual
+/// invoice (`invoiceId`), dismiss with a mandatory reason, or save a draft billing
+/// action (nothing is invoiced or sent). The latest record for a project and month is
+/// the active status; every earlier record stays as history.
+model UnbilledWorkDecision {
+  id          String             @id @default(cuid())
+  workspaceId String
+  projectId   String
+  /// Calendar month the decision applies to, `YYYY-MM`.
+  periodMonth String             @db.Char(7)
+  action      UnbilledWorkAction
+  invoiceId   String?
+  reason      String?
+  createdBy   String
+  createdAt   DateTime           @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project   Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invoice   RevenueDocument? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, projectId, periodMonth])
+  @@index([workspaceId, createdAt])
 }
 
 /// One execution of an agent version (M13-02). Metadata only: no prompt or
