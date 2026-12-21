@@ -75,6 +75,24 @@ const requiredTermValue = optionalInt.transform((value, ctx) => {
   return value;
 });
 
+const requiredFees = optionalAmount.transform((value, ctx) => {
+  if (value === null) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Indiquez les frais de dossier (0 s'il n'y en a pas).",
+    });
+    return z.NEVER;
+  }
+  if (value.isNegative()) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Les frais de dossier ne peuvent pas être négatifs.",
+    });
+    return z.NEVER;
+  }
+  return value;
+});
+
 const paymentDayField = optionalInt.transform((value, ctx) => {
   if (value === null) {
     return 1;
@@ -118,10 +136,7 @@ const simulationFields = z.object({
       value === null || (!value.isNegative() && value.lessThanOrEqualTo(100)),
     "Le taux d'assurance doit être compris entre 0 et 100 %.",
   ),
-  fees: amount.refine(
-    (value) => value.greaterThanOrEqualTo(0),
-    "Les frais de dossier ne peuvent pas être négatifs.",
-  ),
+  fees: requiredFees,
   lender: optionalText(160, "Le prêteur est limité à 160 caractères."),
   purpose: z.enum(LOAN_PURPOSES, "Objet du prêt inconnu.").default("OTHER"),
   propertyId: optionalId,

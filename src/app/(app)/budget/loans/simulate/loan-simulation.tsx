@@ -92,6 +92,9 @@ export function LoanSimulation({
 }) {
   const form = useForm<LoanSimulationInput>({
     resolver: zodResolver(loanSimulationInputSchema, undefined, { raw: true }),
+    // The insurance parameter of an unchosen mode is unmounted: dropping it on unmount
+    // keeps a stale (possibly invalid) hidden value from blocking the submission.
+    shouldUnregister: true,
     defaultValues: {
       initialPrincipal: "",
       currency: defaultCurrency,
@@ -135,8 +138,19 @@ export function LoanSimulation({
     setSimulation(null);
     setShowCreate(false);
 
+    // The parameter of the mode not chosen is never sent, even if a stale value survived.
+    const usesFixed = values.insuranceMode === "FIXED_MONTHLY";
+    const usesRate =
+      values.insuranceMode === "RATE_OF_PRINCIPAL" ||
+      values.insuranceMode === "RATE_OF_BALANCE";
+    const payload = {
+      ...values,
+      insuranceMonthlyAmount: usesFixed ? (values.insuranceMonthlyAmount ?? "") : "",
+      insuranceRate: usesRate ? (values.insuranceRate ?? "") : "",
+    };
+
     try {
-      const outcome = await simulateLoanAction(values);
+      const outcome = await simulateLoanAction(payload);
       setResult(outcome);
 
       if (outcome.status === "ok") {
@@ -469,11 +483,13 @@ export function LoanSimulation({
               />
             </div>
 
-            <Notice tone="info">
-              Aide à la décision : cette simulation ne constitue ni un conseil financier ni
-              un conseil fiscal. Vérifiez les conditions exactes (taux, assurance, frais)
-              auprès du prêteur.
-            </Notice>
+            <div className="mt-3">
+              <Notice tone="info">
+                Aide à la décision : cette simulation ne constitue ni un conseil financier ni
+                un conseil fiscal. Vérifiez les conditions exactes (taux, assurance, frais)
+                auprès du prêteur.
+              </Notice>
+            </div>
           </Card>
 
           <Card

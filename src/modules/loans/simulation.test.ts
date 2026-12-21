@@ -155,9 +155,23 @@ describe("loanSimulationInputSchema", () => {
   });
 
   it("rejects missing or negative fees and an oversized lender", () => {
-    expect(fieldsOf(parse({ fees: "" }))).toContain("fees");
-    expect(fieldsOf(parse({ fees: "-1" }))).toContain("fees");
+    const missing = parse({ fees: "" });
+    expect(fieldsOf(missing)).toContain("fees");
+    expect(!missing.success && missing.error.issues[0].message).toMatch(/frais de dossier/i);
+
+    const negative = parse({ fees: "-1" });
+    expect(fieldsOf(negative)).toContain("fees");
+    expect(!negative.success && negative.error.issues[0].message).toMatch(/négatifs/i);
+
     expect(fieldsOf(parse({ lender: "x".repeat(161) }))).toContain("lender");
+  });
+
+  it("states missing rate and term in their own words, never as zero", () => {
+    const rate = parse({ annualRate: "" });
+    expect(!rate.success && rate.error.issues[0].message).toMatch(/Renseignez le taux annuel/);
+
+    const term = parse({ termValue: "" });
+    expect(!term.success && term.error.issues[0].message).toMatch(/Renseignez la durée/);
   });
 
   it("drops the insurance parameter the chosen mode does not use", () => {
