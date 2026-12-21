@@ -707,6 +707,7 @@ model Transaction {
   account             Account              @relation(fields: [accountId], references: [id], onDelete: Restrict)
   category            Category?            @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   cashflows           PropertyCashflow[]
+  loanPayment         LoanPayment?
   recurringOccurrence RecurringOccurrence?
 
   @@unique([accountId, externalRef])
@@ -1123,12 +1124,36 @@ model Loan {
   createdAt              DateTime           @default(now()) @db.Timestamptz(3)
   updatedAt              DateTime           @updatedAt @db.Timestamptz(3)
 
-  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  property  Property? @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  user      User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  property  Property?     @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  payments  LoanPayment[]
 
   @@index([workspaceId])
   @@index([workspaceId, archivedAt])
+}
+
+/// Links a budget transaction to a scheduled loan instalment (M21-03).
+///
+/// Read-only reconciliation: the link never carries an amount of its own — the
+/// expected instalment comes from the amortisation engine and the actual payment from
+/// the transaction. A transaction settles at most one loan (`transactionId` unique);
+/// deleting either parent removes only the link, never the other row. A transaction
+/// already attached to a property cashflow may also carry this link: the two answer
+/// different questions and neither adds a second amount.
+model LoanPayment {
+  id            String   @id @default(cuid())
+  loanId        String
+  transactionId String   @unique
+  /// 0-based period in the loan schedule; null = linked without a given instalment.
+  periodIndex   Int?
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  loan        Loan        @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([loanId])
+  @@index([loanId, periodIndex])
 }
 
 /// A financial entry attached to a property.

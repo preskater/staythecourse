@@ -122,7 +122,7 @@ export default async function BudgetPage({
     forecast: `Prévisions de ${monthLabel} : échéances attendues des séries récurrentes, salaire simulé du mois, échéances de prêt et échéancier des six mois suivants — salaire et prêts compris, avec solde simulé de fin de mois. Les échéances de série se confirment ; celles de prêt restent en lecture seule. Rien ne compte dans un total réel avant d'être enregistré.`,
     goals: "Objectifs d'épargne ou de remboursement : progression, contributions datées, reste à atteindre et seuil de coussin de sécurité. Un solde inconnu ne vaut jamais zéro, et aucune devise n'est convertie.",
     loans:
-      "Prêts de l'espace : capital, taux, durée, assurance et relevé de solde manuel. Les valeurs inconnues restent « non renseignées », jamais à zéro ; aucune devise n'est convertie et le coût mensuel affiché est celui de l'assurance uniquement.",
+      "Prêts de l'espace : capital, taux, durée, assurance, relevé de solde manuel et totaux par devise. Chaque prêt ouvre une fiche : échéancier, statut des échéances et paiements rattachés aux transactions du budget. Les valeurs inconnues restent « non renseignées », jamais à zéro ; aucune devise n'est convertie.",
     salary: `Salaire simulé de ${monthLabel} : un taux horaire propre au mois (effectif à partir du mois saisi, jusqu'au prochain taux), un calendrier de jours prévus puis travaillés, et la recette du mois en un clic.`,
     accounts: "Comptes et catégories : soldes enregistrés, solde projeté de fin de mois (échéances en attente comprises), renommage, archivage, fusion et suppression. Tout ce qui est utilisé est dit avant d'être modifié.",
   };
@@ -267,7 +267,7 @@ export default async function BudgetPage({
 
       {tab === "loans" ? (
         <LoansSection
-          workspaceId={user.workspace.id}
+          viewer={viewerOf(user)}
           canLinkProperty={hasModule(user.workspace, "real-estate")}
           editLoanId={editLoanId}
         />

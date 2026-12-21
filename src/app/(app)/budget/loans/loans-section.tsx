@@ -5,12 +5,14 @@ import {
   Card,
   EmptyState,
   Notice,
+  StatCard,
   TableShell,
   tdClass,
   thClass,
 } from "@/components/ui";
 import { formatDateOnly } from "@/lib/dates";
 import { DEFAULT_CURRENCY, formatMoney, type Currency } from "@/lib/money";
+import type { Viewer } from "@/modules/identity/scope";
 import {
   LOAN_INSURANCE_MODE_LABELS,
   LOAN_PURPOSE_LABELS,
@@ -80,20 +82,21 @@ function monthlyCostLabel(loan: LoanSummary): string {
  * (M21-02 owns that).
  */
 export async function LoansSection({
-  workspaceId,
+  viewer,
   canLinkProperty,
   editLoanId,
 }: {
-  workspaceId: string;
+  /** The session's workspace and member: links are read through visibility too. */
+  viewer: Viewer;
   /** Real-estate entitlement, resolved by the page from the session's workspace. */
   canLinkProperty: boolean;
   /** `?editLoan=` — an identifier to look up, never an authorisation. */
   editLoanId?: string | null;
 }) {
   const [groups, properties, editingLoan] = await Promise.all([
-    listLoanGroups(workspaceId),
-    canLinkProperty ? listPropertyOptions(workspaceId) : Promise.resolve([]),
-    editLoanId ? findLoan(workspaceId, editLoanId) : Promise.resolve(null),
+    listLoanGroups(viewer),
+    canLinkProperty ? listPropertyOptions(viewer.workspaceId) : Promise.resolve([]),
+    editLoanId ? findLoan(viewer.workspaceId, editLoanId) : Promise.resolve(null),
   ]);
 
   const defaultCurrency = groups[0]?.currency ?? DEFAULT_CURRENCY;
@@ -150,6 +153,52 @@ export async function LoansSection({
             title={`Prêts en ${group.currency}`}
             description={`${group.activeCount} actif${group.activeCount > 1 ? "s" : ""}, ${group.archivedCount} archivé${group.archivedCount > 1 ? "s" : ""}. Aucun total n'est additionné à une autre devise.`}
           >
+            {group.totals === null ? (
+              <Notice tone="info">
+                Totaux non calculables pour cette devise : aucun prêt n&apos;a de taux,
+                de durée, de première échéance et d&apos;assurance complets.
+              </Notice>
+            ) : (
+              <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <StatCard
+                  label="Capital remboursé"
+                  value={formatMoney({
+                    amount: group.totals.principalReimbursed,
+                    currency: group.currency,
+                  })}
+                  hint="Échéances rattachées à une transaction"
+                />
+                <StatCard
+                  label="Intérêts payés"
+                  value={formatMoney({
+                    amount: group.totals.interestPaid,
+                    currency: group.currency,
+                  })}
+                />
+                <StatCard
+                  label="Assurance payée"
+                  value={formatMoney({
+                    amount: group.totals.insurancePaid,
+                    currency: group.currency,
+                  })}
+                />
+                <StatCard
+                  label="Reste à payer (capital)"
+                  value={formatMoney({
+                    amount: group.totals.remainingToPay,
+                    currency: group.currency,
+                  })}
+                />
+              </div>
+            )}
+            {group.unscheduledLoanCount > 0 && group.scheduledLoanCount > 0 ? (
+              <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+                Totaux calculés sur {group.scheduledLoanCount} prêt
+                {group.scheduledLoanCount > 1 ? "s" : ""} ; {group.unscheduledLoanCount} prêt
+                {group.unscheduledLoanCount > 1 ? "s" : ""} sans échéancier calculable
+                {group.unscheduledLoanCount > 1 ? " sont exclus" : " est exclu"}.
+              </p>
+            ) : null}
             <TableShell caption={`Prêts en ${group.currency}`}>
               <thead>
                 <tr>
@@ -246,6 +295,12 @@ export async function LoansSection({
                     </td>
                     <td className={tdClass}>
                       <span className="flex flex-col items-start gap-1">
+                        <Link
+                          href={`/budget/loans/${encodeURIComponent(loan.id)}`}
+                          className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                        >
+                          Détail
+                        </Link>
                         <Link
                           href={`/budget?tab=loans&editLoan=${encodeURIComponent(loan.id)}`}
                           className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"

@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const requireModuleMock = vi.fn();
@@ -5,6 +6,10 @@ const findLoanMock = vi.fn();
 const createLoanMock = vi.fn();
 const updateLoanMock = vi.fn();
 const setLoanArchivedMock = vi.fn();
+const findLoanPaymentMock = vi.fn();
+const createLoanPaymentMock = vi.fn();
+const deleteLoanPaymentMock = vi.fn();
+const findTransactionMock = vi.fn();
 const findPropertyMock = vi.fn();
 const revalidatePathMock = vi.fn();
 const recordAuditEventSafelyMock = vi.fn();
@@ -17,8 +22,17 @@ vi.mock("@/modules/loans/repository", () => ({
   createLoan: (...args: unknown[]) => createLoanMock(...args),
   updateLoan: (...args: unknown[]) => updateLoanMock(...args),
   setLoanArchived: (...args: unknown[]) => setLoanArchivedMock(...args),
+  findLoanPayment: (...args: unknown[]) => findLoanPaymentMock(...args),
+  createLoanPayment: (...args: unknown[]) => createLoanPaymentMock(...args),
+  deleteLoanPayment: (...args: unknown[]) => deleteLoanPaymentMock(...args),
   listLoans: vi.fn(),
   listSelectableLoans: vi.fn(),
+  listLoanPayments: vi.fn(),
+  listWorkspaceLoanPayments: vi.fn(),
+  listLoanPaymentCandidates: vi.fn(),
+}));
+vi.mock("@/modules/budget/repository", () => ({
+  findTransaction: (...args: unknown[]) => findTransactionMock(...args),
 }));
 vi.mock("@/modules/real-estate/repository", () => ({
   findProperty: (...args: unknown[]) => findPropertyMock(...args),
@@ -33,7 +47,9 @@ vi.mock("next/cache", () => ({
 const {
   archiveLoanAction,
   createLoanAction,
+  linkLoanPaymentAction,
   restoreLoanAction,
+  unlinkLoanPaymentAction,
   updateLoanAction,
 } = await import("./actions");
 
@@ -269,6 +285,377 @@ describe("loan archive and restore", () => {
 
     expect(result.status).toBe("invalid");
     expect(result.status === "invalid" && result.message).toMatch(/introuvable/i);
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+});
+
+/** A fictitious, computable loan: 1 200,00 € at 0 % over 4 months, 300,00 € per period. */
+const COMPUTABLE_LOAN = {
+  id: "loan-1",
+  label: "Prêt de test",
+  lender: "Banque de test",
+  notes: null,
+  purpose: "CONSUMER",
+  currency: "EUR",
+  initialPrincipal: new Decimal("1200.00"),
+  annualRate: new Decimal("0"),
+  termMonths: 4,
+  startDate: null,
+  firstDueDate: new Date(Date.UTC(2026, 0, 5)),
+  paymentDay: 5,
+  interestOnlyMonths: 0,
+  insuranceMode: "NONE",
+  insuranceMonthlyAmount: null,
+  insuranceRate: null,
+  fees: null,
+  propertyId: null,
+  propertyName: null,
+  outstandingBalance: null,
+  balanceAsOf: null,
+  archived: false,
+  archivedAt: null,
+  createdAt: new Date(Date.UTC(2026, 0, 1)),
+  updatedAt: new Date(Date.UTC(2026, 0, 1)),
+};
+
+/** A fictitious outflow returned by the budget repository. */
+const TRANSACTION = {
+  id: "tx-1",
+  type: "EXPENSE",
+  amount: new Decimal("-300.00"),
+  currency: "EUR",
+  operationDate: new Date(Date.UTC(2026, 0, 5)),
+  label: "Prélèvement de test",
+  accountId: "account-1",
+  accountName: "Compte de test",
+  categoryId: null,
+  categoryName: null,
+  notes: null,
+  externalRef: null,
+  transferGroupId: null,
+  reconciledAt: null,
+  createdAt: new Date(Date.UTC(2026, 0, 5)),
+  scope: "PRIVATE",
+  canEdit: true,
+  canChangeScope: true,
+};
+
+describe("linkLoanPaymentAction", () => {
+  beforeEach(() => {
+    findLoanMock.mockResolvedValue(COMPUTABLE_LOAN);
+    findTransactionMock.mockResolvedValue(TRANSACTION);
+    createLoanPaymentMock.mockResolvedValue({ id: "payment-1" });
+  });
+
+  it("links a transaction re-read in the viewer's workspace and audits identifiers only", async () => {
+    const result = await linkLoanPaymentAction({
+      loanId: "loan-1",
+      transactionId: "tx-1",
+      periodIndex: 0,
+    });
+
+    expect(result.status).toBe("ok");
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write");
+    expect(findLoanMock).toHaveBeenCalledWith("ws-1", "loan-1");
+    expect(findTransactionMock).toHaveBeenCalledWith(
+      { workspaceId: "ws-1", userId: "user-1" },
+      "tx-1",
+    );
+    expect(createLoanPaymentMock).toHaveBeenCalledWith({
+      loanId: "loan-1",
+      transactionId: "tx-1",
+      periodIndex: 0,
+    });
+
+    const audit = recordAuditEventSafelyMock.mock.calls[0][0] as {
+      action: string;
+      entityType: string;
+      entityId: string;
+      metadata?: Record<string, unknown>;
+    };
+    expect(audit).toMatchObject({
+      action: "loan.payment_link",
+      entityType: "LOAN",
+      entityId: "loan-1",
+      metadata: { transactionId: "tx-1", periodIndex: 0 },
+    });
+    expect(JSON.stringify(audit.metadata)).not.toMatch(/300|Prélèvement|Compte|account-1/);
+    expect(revalidatePathMock).toHaveBeenCalledWith("/budget/loans/loan-1");
+    expect(revalidatePathMock).toHaveBeenCalledWith("/budget");
+  });
+
+  it("refuses an invalid payload before any lookup or write", async () => {
+    const result = await linkLoanPaymentAction({
+      loanId: "loan-1",
+      transactionId: "tx-1",
+      periodIndex: -1,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(findLoanMock).not.toHaveBeenCalled();
+    expect(createLoanPaymentMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("checks the session before touching anything", async () => {
+    requireModuleMock.mockRejectedValue(new Error("redirect:/login"));
+
+    await expect(
+      linkLoanPaymentAction({ loanId: "loan-1", transactionId: "tx-1", periodIndex: 0 }),
+    ).rejects.toThrow("redirect:/login");
+    expect(createLoanPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it("is refused without the budget entitlement", async () => {
+    requireModuleMock.mockRejectedValue(new Error("not-found"));
+
+    await expect(
+      linkLoanPaymentAction({ loanId: "loan-1", transactionId: "tx-1", periodIndex: 0 }),
+    ).rejects.toThrow("not-found");
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write");
+    expect(createLoanPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an archived loan (read-only)", async () => {
+    findLoanMock.mockResolvedValue({ ...COMPUTABLE_LOAN, archived: true });
+
+    const result = await linkLoanPaymentAction({
+      loanId: "loan-1",
+      transactionId: "tx-1",
+      periodIndex: 0,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.message).toMatch(/archivé/i);
+    expect(findTransactionMock).not.toHaveBeenCalled();
+    expect(createLoanPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a loan or a transaction from another workspace", async () => {
+    findLoanMock.mockResolvedValue(null);
+    const missingLoan = await linkLoanPaymentAction({
+      loanId: "loan-foreign",
+      transactionId: "tx-1",
+      periodIndex: 0,
+    });
+    expect(missingLoan.status).toBe("invalid");
+    expect(findTransactionMock).not.toHaveBeenCalled();
+
+    findLoanMock.mockResolvedValue(COMPUTABLE_LOAN);
+    findTransactionMock.mockResolvedValue(null);
+    const foreignTransaction = await linkLoanPaymentAction({
+      loanId: "loan-1",
+      transactionId: "tx-foreign",
+      periodIndex: 0,
+    });
+    expect(foreignTransaction.status).toBe("invalid");
+    expect(foreignTransaction.status === "invalid" && foreignTransaction.message).toMatch(
+      /introuvable/i,
+    );
+    expect(createLoanPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a transaction in another currency", async () => {
+    findTransactionMock.mockResolvedValue({ ...TRANSACTION, currency: "USD" });
+
+    const result = await linkLoanPaymentAction({
+      loanId: "loan-1",
+      transactionId: "tx-1",
+      periodIndex: 0,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.message).toMatch(/devise|USD|EUR/i);
+    expect(createLoanPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an inflow: only an outflow can settle an instalment", async () => {
+    findTransactionMock.mockResolvedValue({ ...TRANSACTION, amount: new Decimal("300.00") });
+
+    const result = await linkLoanPaymentAction({
+      loanId: "loan-1",
+      transactionId: "tx-1",
+      periodIndex: 0,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(createLoanPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a loan whose schedule is not computable", async () => {
+    findLoanMock.mockResolvedValue({ ...COMPUTABLE_LOAN, annualRate: null });
+
+    const result = await linkLoanPaymentAction({
+      loanId: "loan-1",
+      transactionId: "tx-1",
+      periodIndex: 0,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.message).toMatch(/échéancier/i);
+    expect(createLoanPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a period outside the schedule", async () => {
+    const result = await linkLoanPaymentAction({
+      loanId: "loan-1",
+      transactionId: "tx-1",
+      periodIndex: 4,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.message).toMatch(/hors de l'échéancier/i);
+    expect(createLoanPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a transaction already linked to a loan", async () => {
+    createLoanPaymentMock.mockRejectedValue({ code: "P2002" });
+
+    const result = await linkLoanPaymentAction({
+      loanId: "loan-1",
+      transactionId: "tx-1",
+      periodIndex: 0,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.message).toMatch(/déjà rattachée/i);
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("answers a transaction deleted between lookup and insert with a clear refusal", async () => {
+    createLoanPaymentMock.mockRejectedValue({ code: "P2003" });
+
+    const result = await linkLoanPaymentAction({
+      loanId: "loan-1",
+      transactionId: "tx-1",
+      periodIndex: 0,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.message).toMatch(/introuvable/i);
+    expect(result.status === "invalid" && result.message).not.toMatch(/session/i);
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("unlinkLoanPaymentAction", () => {
+  const LINK = {
+    id: "payment-1",
+    periodIndex: 0,
+    transaction: {
+      id: "tx-1",
+      label: "Prélèvement de test",
+      amount: new Decimal("-300.00"),
+      currency: "EUR",
+      operationDate: new Date(Date.UTC(2026, 0, 5)),
+      accountId: "account-1",
+      accountName: "Compte de test",
+      type: "EXPENSE",
+    },
+  };
+
+  beforeEach(() => {
+    findLoanMock.mockResolvedValue(COMPUTABLE_LOAN);
+    findLoanPaymentMock.mockResolvedValue(LINK);
+    deleteLoanPaymentMock.mockResolvedValue(true);
+  });
+
+  it("removes only the link and audits identifiers only", async () => {
+    const result = await unlinkLoanPaymentAction({ loanId: "loan-1", paymentId: "payment-1" });
+
+    expect(result.status).toBe("ok");
+    expect(findLoanMock).toHaveBeenCalledWith("ws-1", "loan-1");
+    expect(findLoanPaymentMock).toHaveBeenCalledWith(
+      { workspaceId: "ws-1", userId: "user-1" },
+      "loan-1",
+      "payment-1",
+    );
+    expect(deleteLoanPaymentMock).toHaveBeenCalledWith(
+      { workspaceId: "ws-1", userId: "user-1" },
+      { loanId: "loan-1", paymentId: "payment-1" },
+    );
+
+    const audit = recordAuditEventSafelyMock.mock.calls[0][0] as {
+      action: string;
+      entityType: string;
+      entityId: string;
+      metadata?: Record<string, unknown>;
+    };
+    expect(audit).toMatchObject({
+      action: "loan.payment_unlink",
+      entityType: "LOAN",
+      entityId: "loan-1",
+      metadata: { paymentId: "payment-1", transactionId: "tx-1", periodIndex: 0 },
+    });
+    expect(JSON.stringify(audit.metadata)).not.toMatch(/300|Prélèvement|Compte|account-1/);
+    expect(revalidatePathMock).toHaveBeenCalledWith("/budget/loans/loan-1");
+  });
+
+  it("omits a null period index from the audit metadata", async () => {
+    findLoanPaymentMock.mockResolvedValue({ ...LINK, periodIndex: null });
+
+    const result = await unlinkLoanPaymentAction({ loanId: "loan-1", paymentId: "payment-1" });
+
+    expect(result.status).toBe("ok");
+    const audit = recordAuditEventSafelyMock.mock.calls[0][0] as {
+      metadata?: Record<string, unknown>;
+    };
+    expect(audit.metadata).toEqual({ paymentId: "payment-1", transactionId: "tx-1" });
+  });
+
+  it("refuses an invalid payload before any lookup", async () => {
+    const result = await unlinkLoanPaymentAction({ loanId: "loan-1", paymentId: "" });
+
+    expect(result.status).toBe("invalid");
+    expect(findLoanMock).not.toHaveBeenCalled();
+    expect(deleteLoanPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it("checks the session and the budget entitlement before touching anything", async () => {
+    requireModuleMock.mockRejectedValue(new Error("redirect:/login"));
+    await expect(
+      unlinkLoanPaymentAction({ loanId: "loan-1", paymentId: "payment-1" }),
+    ).rejects.toThrow("redirect:/login");
+
+    requireModuleMock.mockRejectedValue(new Error("not-found"));
+    await expect(
+      unlinkLoanPaymentAction({ loanId: "loan-1", paymentId: "payment-1" }),
+    ).rejects.toThrow("not-found");
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "write");
+    expect(deleteLoanPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an archived loan (read-only)", async () => {
+    findLoanMock.mockResolvedValue({ ...COMPUTABLE_LOAN, archived: true });
+
+    const result = await unlinkLoanPaymentAction({ loanId: "loan-1", paymentId: "payment-1" });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.message).toMatch(/archivé/i);
+    expect(deleteLoanPaymentMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a foreign or unknown loan and a missing link", async () => {
+    findLoanMock.mockResolvedValue(null);
+    const foreign = await unlinkLoanPaymentAction({ loanId: "loan-foreign", paymentId: "payment-1" });
+    expect(foreign.status).toBe("invalid");
+    expect(findLoanPaymentMock).not.toHaveBeenCalled();
+
+    findLoanMock.mockResolvedValue(COMPUTABLE_LOAN);
+    findLoanPaymentMock.mockResolvedValue(null);
+    const missing = await unlinkLoanPaymentAction({ loanId: "loan-1", paymentId: "payment-foreign" });
+    expect(missing.status).toBe("invalid");
+    expect(missing.status === "invalid" && missing.message).toMatch(/introuvable/i);
+    expect(deleteLoanPaymentMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the scoped delete matched nothing", async () => {
+    deleteLoanPaymentMock.mockResolvedValue(false);
+
+    const result = await unlinkLoanPaymentAction({ loanId: "loan-1", paymentId: "payment-1" });
+
+    expect(result.status).toBe("invalid");
     expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
   });
 });

@@ -17,10 +17,12 @@ For `Account`, `Category`, `Transaction`, `Budget`, `SalarySetting`, `SalaryRate
 No row is inserted, deleted or rewritten beyond the new column. The whole migration runs
 in one transaction: a failure leaves the database as it was.
 
-Child tables (`PropertyLoan`, `PropertyCashflow`, `ProjectSnapshot`, `IssueSnapshot`,
-`MilestoneSnapshot`, `ProviderCacheEntry`, `SyncRun`, `CostAllocation`) get no column:
-they are only reachable through their property, connection or cost entry, which
-carries it.
+Child tables (`PropertyLoan`, `PropertyCashflow`, `LoanPayment`, `ProjectSnapshot`,
+`IssueSnapshot`, `MilestoneSnapshot`, `ProviderCacheEntry`, `SyncRun`, `CostAllocation`)
+get no column: they are only reachable through their property, loan, connection or cost
+entry, which carries it. `LoanPayment` reads are additionally filtered by the linked
+transaction's (and its account's) record visibility, so a loan page never exposes
+another member's private operation.
 
 ## Verify on a copy before production
 

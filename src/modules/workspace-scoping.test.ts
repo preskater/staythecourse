@@ -34,6 +34,7 @@ const prisma = {
   property: table,
   propertyLoan: table,
   loan: table,
+  loanPayment: table,
   propertyValuation: { create: createValuationMock },
   client: table,
   project: table,
@@ -84,9 +85,15 @@ const { findExchangeRateSnapshotById, readAiCostOverviewLedger, recordExchangeRa
 const { findAgent, updateAgentDetails } = await import("./agents/repository");
 const {
   createLoan,
+  createLoanPayment,
+  deleteLoanPayment,
   findLoan: findRegistryLoan,
+  findLoanPayment,
   listLoans: listRegistryLoans,
+  listLoanPayments,
+  listLoanPaymentCandidates,
   listSelectableLoans,
+  listWorkspaceLoanPayments,
   setLoanArchived,
   updateLoan: updateRegistryLoan,
 } = await import("./loans/repository");
@@ -396,6 +403,97 @@ describe("loans", () => {
 
     expect(await setLoanArchived(FOREIGN, "loan-1", true)).toBe(false);
     expect(lastWhere(updateManyMock)).toEqual({ id: "loan-1", workspaceId: FOREIGN });  });
+});
+
+describe("loan payment links", () => {
+  const ALICE = { workspaceId: "ws-1", userId: "user-a" };
+  const VISIBLE = {
+    OR: [{ scope: { in: ["SHARED", "READ_ONLY"] } }, { userId: "user-a" }],
+  };
+  const TRANSACTION_SCOPED = {
+    workspaceId: "ws-1",
+    AND: [VISIBLE, { account: VISIBLE }],
+  };
+
+  it("lists only links whose loan is in the viewer's workspace and whose transaction is visible", async () => {
+    await listLoanPayments(ALICE, "loan-1");
+    expect(where(findManyMock)).toEqual({
+      loanId: "loan-1",
+      loan: { workspaceId: "ws-1" },
+      transaction: TRANSACTION_SCOPED,
+    });
+
+    await listWorkspaceLoanPayments(ALICE);
+    expect(lastWhere(findManyMock)).toEqual({
+      loan: { workspaceId: "ws-1" },
+      transaction: TRANSACTION_SCOPED,
+    });
+  });
+
+  it("reads a foreign or invisible link as not found", async () => {
+    expect(await findLoanPayment(ALICE, "loan-1", "payment-1")).toBeNull();
+    expect(where(findFirstMock)).toEqual({
+      id: "payment-1",
+      loanId: "loan-1",
+      loan: { workspaceId: "ws-1" },
+      transaction: TRANSACTION_SCOPED,
+    });
+  });
+
+  it("detaches a link only inside the workspace, a visible transaction and a non-archived loan", async () => {
+    deleteManyMock.mockResolvedValue({ count: 0 });
+
+    expect(await deleteLoanPayment(ALICE, { loanId: "loan-1", paymentId: "payment-1" })).toBe(
+      false,
+    );
+    expect(where(deleteManyMock)).toEqual({
+      id: "payment-1",
+      loanId: "loan-1",
+      loan: { workspaceId: "ws-1", archivedAt: null },
+      transaction: TRANSACTION_SCOPED,
+    });
+  });
+
+  it("records a link with identifiers only", async () => {
+    createMock.mockResolvedValue({ id: "payment-1" });
+
+    await createLoanPayment({ loanId: "loan-1", transactionId: "tx-1", periodIndex: 2 });
+
+    expect(createMock.mock.calls[0][0]).toEqual({
+      data: { loanId: "loan-1", transactionId: "tx-1", periodIndex: 2 },
+      select: { id: true },
+    });
+  });
+
+  it("filters payment candidates by workspace, visibility, currency, outflow, window and unlinked state", async () => {
+    findManyMock.mockResolvedValue([]);
+    const from = new Date(Date.UTC(2026, 0, 1));
+    const to = new Date(Date.UTC(2026, 1, 1));
+
+    await listLoanPaymentCandidates(ALICE, {
+      currency: "EUR",
+      from,
+      to,
+      includeTransfers: false,
+    });
+    expect(where(findManyMock)).toEqual({
+      workspaceId: "ws-1",
+      AND: [VISIBLE, { account: VISIBLE }],
+      currency: "EUR",
+      amount: { lt: 0 },
+      operationDate: { gte: from, lte: to },
+      type: { not: "TRANSFER" },
+      loanPayment: { is: null },
+    });
+
+    await listLoanPaymentCandidates(ALICE, {
+      currency: "EUR",
+      from,
+      to,
+      includeTransfers: true,
+    });
+    expect(lastWhere(findManyMock)).not.toHaveProperty("type");
+  });
 });
 
 describe("agents", () => {
