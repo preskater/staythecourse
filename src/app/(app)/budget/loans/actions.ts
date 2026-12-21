@@ -14,6 +14,7 @@ import { recordAuditEventSafely } from "@/modules/audit/repository";
 import { findTransaction } from "@/modules/budget/repository";
 import { hasModule } from "@/modules/catalog/catalog";
 import { viewerOf } from "@/modules/identity/scope";
+import { runLoanAffordability } from "@/modules/loans/affordability-service";
 import { loanInputSchema, loanUpdateSchema } from "@/modules/loans/domain";
 import {
   serializeLoanSimulationResult,
@@ -385,9 +386,15 @@ export async function simulateLoanAction(
       return rejectedResult(outcome.field, outcome.message) as LoanSimulationActionResult;
     }
 
+    const affordability = await runLoanAffordability({
+      viewer: viewerOf(user),
+      terms: outcome.terms,
+      schedule: outcome.schedule,
+    });
+
     return {
       status: "ok",
-      simulation: serializeLoanSimulationResult(outcome),
+      simulation: serializeLoanSimulationResult({ ...outcome, affordability }),
     };
   } catch (error) {
     return unexpectedResult("simulateLoan", error) as LoanSimulationActionResult;

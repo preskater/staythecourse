@@ -90,6 +90,7 @@ const {
   findLoan: findRegistryLoan,
   findLoanPayment,
   listLoans: listRegistryLoans,
+  listAffordabilityTransactions,
   listLoanPayments,
   listLoanPaymentCandidates,
   listSelectableLoans,
@@ -493,6 +494,29 @@ describe("loan payment links", () => {
       includeTransfers: true,
     });
     expect(lastWhere(findManyMock)).not.toHaveProperty("type");
+  });
+
+  it("filters affordability transactions by workspace, visibility, currency, window, transfers and loan links", async () => {
+    findManyMock.mockResolvedValue([]);
+    const from = new Date(Date.UTC(2026, 8, 1));
+    const to = new Date(Date.UTC(2026, 11, 1));
+
+    expect(await listAffordabilityTransactions(ALICE, { currency: "EUR", from, to })).toEqual([]);
+    expect(where(findManyMock)).toEqual({
+      workspaceId: "ws-1",
+      AND: [VISIBLE, { account: VISIBLE }],
+      currency: "EUR",
+      operationDate: { gte: from, lt: to },
+      transferGroupId: null,
+      loanPayment: { is: null },
+    });
+    expect((findManyMock.mock.calls[0][0] as { select: unknown }).select).toEqual({
+      type: true,
+      amount: true,
+      currency: true,
+      operationDate: true,
+      transferGroupId: true,
+    });
   });
 });
 

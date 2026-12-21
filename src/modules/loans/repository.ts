@@ -3,6 +3,7 @@ import { getPrisma } from "@/lib/db";
 import { assertCurrency, type Currency } from "@/lib/money";
 import type { TransactionType } from "@/modules/budget/domain";
 import { visibleTo, type Viewer } from "@/modules/identity/scope";
+import type { AffordabilityTransaction } from "./affordability";
 import type {
   LoanInsuranceMode,
   LoanPurpose,
@@ -439,5 +440,48 @@ export async function listLoanPaymentCandidates(
     accountId: row.accountId,
     accountName: row.account?.name ?? null,
     type: row.type as TransactionType,
+  }));
+}
+
+/**
+ * Transactions of the three complete months an affordability assessment reads
+ * (M21-05).
+ *
+ * Same visibility as the budget: the viewer's readable transactions on readable
+ * accounts, in the assessed currency only. Paired internal transfers
+ * (`transferGroupId`) and transactions already linked to a loan (`LoanPayment`) are
+ * excluded at the query level — debt service is not counted twice and internal
+ * movements are neither income nor expenses. Property cashflows are never read here:
+ * a linked cashflow is counted once through its transaction.
+ */
+export async function listAffordabilityTransactions(
+  viewer: Viewer,
+  options: { currency: Currency; from: Date; to: Date },
+): Promise<AffordabilityTransaction[]> {
+  const rows = await getPrisma().transaction.findMany({
+    where: {
+      workspaceId: viewer.workspaceId,
+      AND: [visibleTo(viewer), { account: visibleTo(viewer) }],
+      currency: options.currency,
+      operationDate: { gte: options.from, lt: options.to },
+      transferGroupId: null,
+      loanPayment: { is: null },
+    },
+    orderBy: [{ operationDate: "asc" }, { id: "asc" }],
+    select: {
+      type: true,
+      amount: true,
+      currency: true,
+      operationDate: true,
+      transferGroupId: true,
+    },
+  });
+
+  return rows.map((row) => ({
+    type: row.type as TransactionType,
+    amount: new Decimal(row.amount.toString()),
+    currency: assertCurrency(row.currency),
+    operationDate: row.operationDate,
+    transferGroupId: row.transferGroupId,
   }));
 }

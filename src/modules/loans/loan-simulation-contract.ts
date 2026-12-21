@@ -1,6 +1,12 @@
 import Decimal from "decimal.js";
 import { toDateOnlyString } from "@/lib/dates";
 import type { Currency } from "@/lib/money";
+import type {
+  AffordabilityInputValue,
+  AffordabilityResult,
+  AffordabilitySource,
+  AffordabilityVerdict,
+} from "./affordability";
 import {
   groupPeriodsByYear,
   type AmortisationSchedule,
@@ -41,6 +47,36 @@ export type SerializedLoanSimulationYear = {
   };
 };
 
+export type SerializedAffordabilityInput = {
+  value: string | null;
+  source: AffordabilitySource;
+};
+
+export type SerializedAffordabilityAssessment = {
+  verdict: AffordabilityVerdict;
+  currency: Currency;
+  /** Percentage rounded half-up to two decimals for display; the verdict used the exact ratio. */
+  debtRatioPercent: string | null;
+  remainingToLive: string | null;
+  inputs: {
+    income: SerializedAffordabilityInput;
+    realExpenses: SerializedAffordabilityInput;
+    existingDebtService: SerializedAffordabilityInput;
+    newInstalment: SerializedAffordabilityInput;
+  };
+  /** Per-month values; `null` means the month had no qualifying row on that side. */
+  months: { key: string; income: string | null; expenses: string | null }[];
+  window: { startKey: string; endKey: string };
+  thresholds: {
+    maxDebtRatioPercent: string;
+    minRemainingToLive: string;
+    minRemainingToLiveCurrency: Currency;
+    remainingFloorApplicable: boolean;
+  };
+  missing: string[];
+  assumptions: string[];
+};
+
 export type SerializedLoanSimulationResult = {
   currency: Currency;
   /** Constant amortising instalment (principal + interest) after any deferral. */
@@ -60,6 +96,7 @@ export type SerializedLoanSimulationResult = {
   endDate: string;
   deferredMonths: number;
   years: SerializedLoanSimulationYear[];
+  affordability: SerializedAffordabilityAssessment;
   /** Plain values for the pre-filled loan creation form (#161); never persisted here. */
   loanForm: LoanFormValues;
 };
@@ -68,12 +105,59 @@ export type LoanSimulationResult = {
   terms: LoanTerms;
   schedule: AmortisationSchedule;
   prefill: LoanFormValues;
+  affordability: AffordabilityResult;
 };
+
+function serializeAffordabilityInput(
+  input: AffordabilityInputValue,
+): SerializedAffordabilityInput {
+  return {
+    value: input.value === null ? null : input.value.toFixed(2),
+    source: input.source,
+  };
+}
+
+export function serializeAffordabilityAssessment(
+  result: AffordabilityResult,
+): SerializedAffordabilityAssessment {
+  return {
+    verdict: result.verdict,
+    currency: result.currency,
+    debtRatioPercent:
+      result.debtRatioPercent === null
+        ? null
+        : result.debtRatioPercent
+            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+            .toFixed(2),
+    remainingToLive:
+      result.remainingToLive === null ? null : result.remainingToLive.toFixed(2),
+    inputs: {
+      income: serializeAffordabilityInput(result.inputs.income),
+      realExpenses: serializeAffordabilityInput(result.inputs.realExpenses),
+      existingDebtService: serializeAffordabilityInput(result.inputs.existingDebtService),
+      newInstalment: serializeAffordabilityInput(result.inputs.newInstalment),
+    },
+    months: result.months.map((month) => ({
+      key: month.key,
+      income: month.incomeRowCount === 0 ? null : month.income.toFixed(2),
+      expenses: month.expenseRowCount === 0 ? null : month.expenses.toFixed(2),
+    })),
+    window: result.window,
+    thresholds: {
+      maxDebtRatioPercent: result.thresholds.maxDebtRatioPercent.toFixed(2),
+      minRemainingToLive: result.thresholds.minRemainingToLive.toFixed(2),
+      minRemainingToLiveCurrency: result.thresholds.minRemainingToLiveCurrency,
+      remainingFloorApplicable: result.thresholds.remainingFloorApplicable,
+    },
+    missing: result.missing,
+    assumptions: result.assumptions,
+  };
+}
 
 export function serializeLoanSimulationResult(
   result: LoanSimulationResult,
 ): SerializedLoanSimulationResult {
-  const { terms, schedule, prefill } = result;
+  const { terms, schedule, prefill, affordability } = result;
   const firstInsurance = schedule.periods[0]?.insurance ?? new Decimal(0);
   const lastPeriod = schedule.periods[schedule.periods.length - 1];
 
@@ -118,6 +202,7 @@ export function serializeLoanSimulationResult(
         totalPayment: group.subtotals.totalPayment.toFixed(2),
       },
     })),
+    affordability: serializeAffordabilityAssessment(affordability),
     loanForm: prefill,
   };
 }
