@@ -16,10 +16,16 @@ import { hasModule } from "@/modules/catalog/catalog";
 import { viewerOf } from "@/modules/identity/scope";
 import { loanInputSchema, loanUpdateSchema } from "@/modules/loans/domain";
 import {
+  serializeLoanSimulationResult,
+  type SerializedLoanSimulationResult,
+} from "@/modules/loans/loan-simulation-contract";
+import {
   loanPaymentLinkInputSchema,
   loanPaymentUnlinkInputSchema,
   loanScheduleFor,
 } from "@/modules/loans/reimbursement";
+import { loanSimulationInputSchema } from "@/modules/loans/simulation";
+import { runLoanSimulation } from "@/modules/loans/simulation-service";
 import {
   createLoanPayment,
   deleteLoanPayment,
@@ -344,4 +350,46 @@ export async function unlinkLoanPaymentAction(values: unknown): Promise<ActionRe
     status: "ok",
     message: "Paiement détaché : la transaction reste enregistrée dans le budget.",
   };
+}
+
+export type LoanSimulationActionResult =
+  | { status: "ok"; simulation: SerializedLoanSimulationResult }
+  | Extract<ActionResult, { status: "invalid" | "error" }>;
+
+/**
+ * Read-only loan scenario (M21-04).
+ *
+ * Goes through the same authorisation and validation as a write because a Server
+ * Action is a public endpoint, but writes nothing: no loan, no transaction, no
+ * snapshot, no audit row, and no path is revalidated. Any workspace id sent by the
+ * browser is ignored; the session's workspace is used.
+ */
+export async function simulateLoanAction(
+  values: unknown,
+): Promise<LoanSimulationActionResult> {
+  const user = await requireModule("budget", "read");
+
+  const parsed = loanSimulationInputSchema.safeParse(values);
+  if (!parsed.success) {
+    return invalidResult(parsed.error) as LoanSimulationActionResult;
+  }
+
+  try {
+    const outcome = await runLoanSimulation({
+      workspaceId: user.workspace.id,
+      canLinkProperty: hasModule(user.workspace, "real-estate"),
+      values: parsed.data,
+    });
+
+    if (!outcome.ok) {
+      return rejectedResult(outcome.field, outcome.message) as LoanSimulationActionResult;
+    }
+
+    return {
+      status: "ok",
+      simulation: serializeLoanSimulationResult(outcome),
+    };
+  } catch (error) {
+    return unexpectedResult("simulateLoan", error) as LoanSimulationActionResult;
+  }
 }

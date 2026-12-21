@@ -81,6 +81,24 @@ export default async function DashboardPage() {
 		},
 	];
 
+	const headerActions: ActionMenuGroup[] = [
+		...(budget
+			? [
+					{
+						label: "Simuler",
+						items: [
+							{
+								href: "/budget/loans/simulate",
+								label: "Simuler un prêt",
+								hint: "Mensualité, coût total et échéancier",
+							},
+						],
+					},
+				]
+			: []),
+		...exportActions,
+	];
+
 	return (
 		<>
 			<PageHeader
@@ -97,7 +115,7 @@ export default async function DashboardPage() {
 									Saisir une opération
 								</Link>
 							) : null}
-							<ActionMenu label="Actions" groups={exportActions} />
+							<ActionMenu label="Actions" groups={headerActions} />
 						</>
 					)
 				}

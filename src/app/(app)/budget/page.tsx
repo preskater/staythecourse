@@ -1,5 +1,6 @@
+import Link from "next/link";
 import { ActionMenu, type ActionMenuGroup } from "@/components/action-menu";
-import { PageHeader } from "@/components/ui";
+import { PageHeader, submitClass } from "@/components/ui";
 import { requireUser } from "@/lib/auth/guard";
 import { ModuleDisabled } from "@/components/module-disabled";
 import { hasModule } from "@/modules/catalog/catalog";
@@ -195,6 +196,11 @@ export default async function BudgetPage({
         description={descriptions[tab]}
         actions={
           <div className="flex flex-wrap items-center justify-end gap-2">
+            {tab === "loans" ? (
+              <Link href="/budget/loans/simulate" className={submitClass}>
+                Simuler un prêt
+              </Link>
+            ) : null}
             <ExpenseSimulationModal
               accounts={accounts}
               categories={expenseCategories}

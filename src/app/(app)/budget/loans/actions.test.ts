@@ -49,6 +49,7 @@ const {
   createLoanAction,
   linkLoanPaymentAction,
   restoreLoanAction,
+  simulateLoanAction,
   unlinkLoanPaymentAction,
   updateLoanAction,
 } = await import("./actions");
@@ -656,6 +657,136 @@ describe("unlinkLoanPaymentAction", () => {
     const result = await unlinkLoanPaymentAction({ loanId: "loan-1", paymentId: "payment-1" });
 
     expect(result.status).toBe("invalid");
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+});
+
+/** Fictitious simulation values only: the reference fixture of M21-02. */
+const VALID_SIMULATION = {
+  initialPrincipal: "200 000,00",
+  currency: "EUR",
+  annualRate: "3,45 %",
+  termValue: "240",
+  termUnit: "MONTHS",
+  firstDueMonth: "2026-02",
+  paymentDay: "5",
+  interestOnlyMonths: "0",
+  insuranceMode: "NONE",
+  insuranceMonthlyAmount: "",
+  insuranceRate: "",
+  fees: "0",
+  lender: "",
+  purpose: "MORTGAGE",
+  propertyId: "",
+};
+
+describe("simulateLoanAction", () => {
+  it("returns the serialised reference fixture and writes nothing", async () => {
+    const result = await simulateLoanAction(VALID_SIMULATION);
+
+    expect(result.status).toBe("ok");
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "read");
+    if (result.status === "ok") {
+      expect(result.simulation.monthlyPayment).toBe("1154.79");
+      expect(result.simulation.totalInterest).toBe("77148.73");
+      expect(result.simulation.totalCost).toBe("77148.73");
+      expect(result.simulation.endDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(result.simulation.loanForm.id).toBe("");
+      // Feb 2026 → Jan 2046 inclusive spans 21 calendar years.
+      expect(result.simulation.years).toHaveLength(21);
+      expect(result.simulation.years[0].year).toBe(2026);
+      expect(result.simulation.years[20].year).toBe(2046);
+    }
+
+    expect(findPropertyMock).not.toHaveBeenCalled();
+    expect(createLoanMock).not.toHaveBeenCalled();
+    expect(updateLoanMock).not.toHaveBeenCalled();
+    expect(setLoanArchivedMock).not.toHaveBeenCalled();
+    expect(createLoanPaymentMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+    expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an invalid payload with field errors and no result", async () => {
+    const missingRate = await simulateLoanAction({ ...VALID_SIMULATION, annualRate: "" });
+    expect(missingRate.status).toBe("invalid");
+    expect(missingRate.status === "invalid" && missingRate.fieldErrors.annualRate?.[0]).toMatch(
+      /taux/i,
+    );
+
+    const overCap = await simulateLoanAction({
+      ...VALID_SIMULATION,
+      termValue: "51",
+      termUnit: "YEARS",
+    });
+    expect(overCap.status).toBe("invalid");
+    expect(overCap.status === "invalid" && overCap.fieldErrors.termValue?.[0]).toMatch(/600/);
+
+    const missingInsurance = await simulateLoanAction({
+      ...VALID_SIMULATION,
+      insuranceMode: "FIXED_MONTHLY",
+      insuranceMonthlyAmount: "",
+    });
+    expect(missingInsurance.status).toBe("invalid");
+    expect(
+      missingInsurance.status === "invalid" &&
+        missingInsurance.fieldErrors.insuranceMonthlyAmount?.[0],
+    ).toMatch(/assurance/i);
+
+    expect(findPropertyMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("re-reads a linked property in the session's workspace, ignoring a browser workspace id", async () => {
+    findPropertyMock.mockResolvedValue(null);
+
+    const result = await simulateLoanAction({
+      ...VALID_SIMULATION,
+      propertyId: "property-foreign",
+      workspaceId: "ws-someone-else",
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.fieldErrors.propertyId?.[0]).toMatch(
+      /introuvable/i,
+    );
+    expect(findPropertyMock).toHaveBeenCalledWith("ws-1", "property-foreign");
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+
+    findPropertyMock.mockResolvedValue({ id: "property-1", name: "Bien de test" });
+    const accepted = await simulateLoanAction({
+      ...VALID_SIMULATION,
+      propertyId: "property-1",
+    });
+    expect(accepted.status).toBe("ok");
+    if (accepted.status === "ok") {
+      expect(accepted.simulation.loanForm.propertyId).toBe("property-1");
+    }
+  });
+
+  it("refuses a property link when the real-estate module is inactive", async () => {
+    requireModuleMock.mockResolvedValue(session(["budget"]));
+
+    const result = await simulateLoanAction({
+      ...VALID_SIMULATION,
+      propertyId: "property-1",
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.fieldErrors.propertyId?.[0]).toMatch(
+      /Immobilier/,
+    );
+    expect(findPropertyMock).not.toHaveBeenCalled();
+  });
+
+  it("checks the session and the budget entitlement before reading anything", async () => {
+    requireModuleMock.mockRejectedValue(new Error("redirect:/login"));
+    await expect(simulateLoanAction(VALID_SIMULATION)).rejects.toThrow("redirect:/login");
+
+    requireModuleMock.mockRejectedValue(new Error("not-found"));
+    await expect(simulateLoanAction(VALID_SIMULATION)).rejects.toThrow("not-found");
+    expect(requireModuleMock).toHaveBeenCalledWith("budget", "read");
+    expect(findPropertyMock).not.toHaveBeenCalled();
     expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
   });
 });
