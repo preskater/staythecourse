@@ -298,7 +298,10 @@ function toLoanPaymentLink(row: LoanPaymentRow): LoanPaymentLink {
 function loanPaymentWhere(viewer: Viewer) {
   return {
     loan: { workspaceId: viewer.workspaceId },
-    transaction: { AND: [visibleTo(viewer), { account: visibleTo(viewer) }] },
+    transaction: {
+      workspaceId: viewer.workspaceId,
+      AND: [visibleTo(viewer), { account: visibleTo(viewer) }],
+    },
   };
 }
 
@@ -377,7 +380,10 @@ export async function deleteLoanPayment(
       id: input.paymentId,
       loanId: input.loanId,
       loan: { workspaceId: viewer.workspaceId, archivedAt: null },
-      transaction: { AND: [visibleTo(viewer), { account: visibleTo(viewer) }] },
+      transaction: {
+        workspaceId: viewer.workspaceId,
+        AND: [visibleTo(viewer), { account: visibleTo(viewer) }],
+      },
     },
   });
 

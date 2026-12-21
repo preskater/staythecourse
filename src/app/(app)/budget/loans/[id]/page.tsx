@@ -225,7 +225,11 @@ export default async function LoanDetailPage({
             {formatOptionalMoney(loan.fees, loan.currency)}
           </DetailItem>
           <DetailItem label="Jour de paiement">
-            {loan.paymentDay === null ? "déduit de la première échéance" : `le ${loan.paymentDay}`}
+            {loan.paymentDay !== null
+              ? `le ${loan.paymentDay}`
+              : loan.firstDueDate
+                ? "déduit de la première échéance"
+                : "non renseigné"}
           </DetailItem>
           <DetailItem label="Solde relevé saisi">
             {loan.outstandingBalance === null

@@ -259,6 +259,13 @@ export async function linkLoanPaymentAction(values: unknown): Promise<ActionResu
     if (isUniqueConstraintError(error)) {
       return rejectedResult("transactionId", "Cette transaction est déjà rattachée à un prêt.");
     }
+    // The loan or transaction vanished between the scoped lookup and the insert.
+    if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2003") {
+      return rejectedResult(
+        "transactionId",
+        "Transaction introuvable : elle a peut-être été supprimée entre-temps.",
+      );
+    }
     return unexpectedResult("linkLoanPayment", error);
   }
 

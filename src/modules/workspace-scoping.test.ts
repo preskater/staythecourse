@@ -410,20 +410,23 @@ describe("loan payment links", () => {
   const VISIBLE = {
     OR: [{ scope: { in: ["SHARED", "READ_ONLY"] } }, { userId: "user-a" }],
   };
-  const TRANSACTION_VISIBLE = { AND: [VISIBLE, { account: VISIBLE }] };
+  const TRANSACTION_SCOPED = {
+    workspaceId: "ws-1",
+    AND: [VISIBLE, { account: VISIBLE }],
+  };
 
   it("lists only links whose loan is in the viewer's workspace and whose transaction is visible", async () => {
     await listLoanPayments(ALICE, "loan-1");
     expect(where(findManyMock)).toEqual({
       loanId: "loan-1",
       loan: { workspaceId: "ws-1" },
-      transaction: TRANSACTION_VISIBLE,
+      transaction: TRANSACTION_SCOPED,
     });
 
     await listWorkspaceLoanPayments(ALICE);
     expect(lastWhere(findManyMock)).toEqual({
       loan: { workspaceId: "ws-1" },
-      transaction: TRANSACTION_VISIBLE,
+      transaction: TRANSACTION_SCOPED,
     });
   });
 
@@ -433,7 +436,7 @@ describe("loan payment links", () => {
       id: "payment-1",
       loanId: "loan-1",
       loan: { workspaceId: "ws-1" },
-      transaction: TRANSACTION_VISIBLE,
+      transaction: TRANSACTION_SCOPED,
     });
   });
 
@@ -447,7 +450,7 @@ describe("loan payment links", () => {
       id: "payment-1",
       loanId: "loan-1",
       loan: { workspaceId: "ws-1", archivedAt: null },
-      transaction: TRANSACTION_VISIBLE,
+      transaction: TRANSACTION_SCOPED,
     });
   });
 

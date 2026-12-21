@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
 import { todayDateOnly } from "@/lib/dates";
+import { publicEnv } from "@/lib/env";
 import type { Viewer } from "@/modules/identity/scope";
 import { findProperty } from "@/modules/real-estate/repository";
 import {
@@ -213,7 +214,7 @@ export async function listLoanGroups(viewer: Viewer): Promise<LoanRegistryCurren
     linksByLoan.set(link.loanId, bucket);
   }
 
-  const today = todayDateOnly();
+  const today = todayDateOnly(publicEnv.NEXT_PUBLIC_DEFAULT_TIME_ZONE);
   const groups = groupLoansByCurrency(loans);
 
   return groups.map((group) => {
@@ -287,7 +288,7 @@ export async function readLoanDetail(input: {
         loan,
         schedule: schedule.schedule,
         links,
-        today: input.today ?? todayDateOnly(),
+        today: input.today ?? todayDateOnly(publicEnv.NEXT_PUBLIC_DEFAULT_TIME_ZONE),
       })
     : null;
 

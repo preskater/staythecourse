@@ -293,6 +293,24 @@ describe("computeLoanReimbursement — status rules", () => {
     expect(result.periods[0].paid.principal.toFixed(2)).toBe("300.00");
   });
 
+  it("counts a partial split over two transactions as PARTIAL until the expected total is reached", () => {
+    const loan = loanSummary();
+    const result = computeLoanReimbursement({
+      loan,
+      schedule: scheduleOf(loan),
+      links: [
+        link({ id: "a", periodIndex: 0, amount: "-100.00" }),
+        link({ id: "b", periodIndex: 0, amount: "-150.00" }),
+      ],
+      today: TODAY,
+    });
+
+    expect(result.periods[0].status).toBe("PARTIAL");
+    expect(result.periods[0].linkedTotal.toFixed(2)).toBe("250.00");
+    expect(result.periods[0].paid.principal.toFixed(2)).toBe("250.00");
+    expect(result.totals.remainingToPay.toFixed(2)).toBe("950.00");
+  });
+
   it("marks a loan fully repaid once every period is paid", () => {
     const loan = loanSummary();
     const result = computeLoanReimbursement({
@@ -406,6 +424,40 @@ describe("computeLoanReimbursement — attribution and totals", () => {
     expect(intoPrincipal.periods[0].paid.insurance.toFixed(2)).toBe("10.00");
     expect(intoPrincipal.periods[0].paid.principal.toFixed(2)).toBe("5.00");
     expect(intoPrincipal.totals.remainingToPay.toFixed(2)).toBe("995.00");
+  });
+  it("attributes no principal during an interest-only deferral and keeps the capital unchanged", () => {
+    const deferred = loanSummary({
+      initialPrincipal: new Decimal("12000.00"),
+      annualRate: new Decimal("3"),
+      termMonths: 12,
+      interestOnlyMonths: 2,
+    });
+    const deferredSchedule = scheduleOf(deferred);
+
+    const paid = computeLoanReimbursement({
+      loan: deferred,
+      schedule: deferredSchedule,
+      links: [link({ periodIndex: 0, amount: "-30.00" })],
+      today: TODAY,
+    });
+    expect(paid.periods[0].interestOnly).toBe(true);
+    expect(paid.periods[0].expected.principal.toFixed(2)).toBe("0.00");
+    expect(paid.periods[0].status).toBe("PAID");
+    expect(paid.periods[0].paid.principal.toFixed(2)).toBe("0.00");
+    expect(paid.totals.principalReimbursed.toFixed(2)).toBe("0.00");
+    expect(paid.totals.interestPaid.toFixed(2)).toBe("30.00");
+    expect(paid.totals.remainingToPay.toFixed(2)).toBe("12000.00");
+
+    const over = computeLoanReimbursement({
+      loan: deferred,
+      schedule: deferredSchedule,
+      links: [link({ periodIndex: 0, amount: "-40.00" })],
+      today: TODAY,
+    });
+    expect(over.periods[0].status).toBe("OVERPAID");
+    expect(over.periods[0].excess.toFixed(2)).toBe("10.00");
+    expect(over.totals.principalReimbursed.toFixed(2)).toBe("0.00");
+    expect(over.totals.remainingToPay.toFixed(2)).toBe("12000.00");
   });
 });
 

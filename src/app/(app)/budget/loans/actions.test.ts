@@ -521,6 +521,21 @@ describe("linkLoanPaymentAction", () => {
     expect(result.status === "invalid" && result.message).toMatch(/déjà rattachée/i);
     expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
   });
+
+  it("answers a transaction deleted between lookup and insert with a clear refusal", async () => {
+    createLoanPaymentMock.mockRejectedValue({ code: "P2003" });
+
+    const result = await linkLoanPaymentAction({
+      loanId: "loan-1",
+      transactionId: "tx-1",
+      periodIndex: 0,
+    });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.message).toMatch(/introuvable/i);
+    expect(result.status === "invalid" && result.message).not.toMatch(/session/i);
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("unlinkLoanPaymentAction", () => {
