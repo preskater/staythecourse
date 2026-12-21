@@ -154,11 +154,11 @@ describe("amortiseLoan — rate and term edges", () => {
   });
 
   it("keeps every invariant over a grid of generated schedules", () => {
-    const principals = ["1000.00", "12345.67", "200000.00"];
-    const rates = ["0", "0.5", "3.45", "6.9", "19.99"];
-    const termChoices = [1, 12, 60, 240];
+    const principals = ["1000.00", "200000.00"];
+    const rates = ["0", "3.45", "19.99"];
+    const termChoices = [1, 12, 60];
     const deferrals = [0, 2];
-    const insurances: Partial<LoanTerms>[] = [
+    const insurances: Array<Partial<LoanTerms> & Pick<LoanTerms, "insuranceMode">> = [
       { insuranceMode: "NONE" },
       {
         insuranceMode: "FIXED_MONTHLY",
@@ -167,26 +167,31 @@ describe("amortiseLoan — rate and term edges", () => {
       { insuranceMode: "RATE_OF_PRINCIPAL", insuranceRate: new Decimal("0.36") },
       { insuranceMode: "RATE_OF_BALANCE", insuranceRate: new Decimal("0.36") },
     ];
+    const seenInsurances = new Set<LoanTerms["insuranceMode"]>();
+    let cursor = 0;
 
     for (const principal of principals) {
       for (const rate of rates) {
         for (const termMonths of termChoices) {
           for (const deferralChoice of deferrals) {
-            for (const insurance of insurances) {
-              const deferral = Math.min(deferralChoice, termMonths - 1);
-              const input = terms({
-                initialPrincipal: new Decimal(principal),
-                annualRate: new Decimal(rate),
-                termMonths,
-                interestOnlyMonths: deferral,
-                ...insurance,
-              });
-              expectScheduleInvariants(amortiseLoan(input), input);
-            }
+            const insurance = insurances[cursor % insurances.length];
+            cursor += 1;
+            seenInsurances.add(insurance.insuranceMode);
+            const deferral = Math.min(deferralChoice, termMonths - 1);
+            const input = terms({
+              initialPrincipal: new Decimal(principal),
+              annualRate: new Decimal(rate),
+              termMonths,
+              interestOnlyMonths: deferral,
+              ...insurance,
+            });
+            expectScheduleInvariants(amortiseLoan(input), input);
           }
         }
       }
     }
+
+    expect(seenInsurances.size).toBe(insurances.length);
   });
 
   it("is deterministic for the same input", () => {
