@@ -35,7 +35,10 @@ import {
  *   Principal is `M − interest`, except on the last period, which repays the
  *   remaining balance in full so the schedule sums exactly: sum of principal
  *   equals the initial principal and the closing balance is `0.00`. The last
- *   instalment therefore absorbs every rounding residue.
+ *   instalment therefore absorbs every rounding residue. When cent rounding makes
+ *   the constant instalment clear the balance before the last period (tiny or
+ *   very high-rate loans), that period repays the remainder and the later periods
+ *   carry zero interest and principal; insurance keeps its mode's rule.
  * - **Term.** `termMonths` is the whole series, deferral included: the schedule
  *   always has `termMonths` periods. The first `interestOnlyMonths` pay interest
  *   (and insurance) only, leaving the balance untouched; the annuity then runs
@@ -424,15 +427,20 @@ export function amortiseLoan(terms: LoanTerms): AmortisationSchedule {
     if (interestOnly) {
       principal = new Decimal(0);
       payment = interest;
-    } else if (index === terms.termMonths - 1) {
-      // The last instalment repays whatever balance remains, absorbing the residue.
-      principal = openingBalance;
-      payment = principal.plus(interest);
-      balance = new Decimal(0);
     } else {
-      principal = annuity.minus(interest);
-      payment = annuity;
-      balance = openingBalance.minus(principal);
+      const scheduled =
+        index === terms.termMonths - 1 ? openingBalance : annuity.minus(interest);
+      if (scheduled.greaterThanOrEqualTo(openingBalance)) {
+        // The last instalment — or rounding that cleared the balance early — repays
+        // whatever remains, absorbing the residue; later periods carry no principal.
+        principal = openingBalance;
+        payment = openingBalance.plus(interest);
+        balance = new Decimal(0);
+      } else {
+        principal = scheduled;
+        payment = annuity;
+        balance = openingBalance.minus(principal);
+      }
     }
 
     totalInterest = totalInterest.plus(interest);

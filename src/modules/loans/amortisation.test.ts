@@ -9,6 +9,8 @@ import {
   type AmortisationSchedule,
   type LoanTerms,
 } from "./amortisation";
+import { resolvePaymentDay, type LoanSummary } from "./domain";
+import { loanPaymentForMonth } from "./schedule";
 
 /** Fictitious values only: no real loan or lender ever reaches a fixture. */
 function terms(overrides: Partial<LoanTerms> = {}): LoanTerms {
@@ -56,6 +58,21 @@ function expectScheduleInvariants(schedule: AmortisationSchedule, input: LoanTer
     );
     previousClosing = period.closingBalance;
   }
+
+  expect(schedule.totals.totalInterest.toFixed(2)).toBe(
+    sum(schedule.periods.map((period) => period.interest)).toFixed(2),
+  );
+  expect(schedule.totals.totalInsurance.toFixed(2)).toBe(
+    sum(schedule.periods.map((period) => period.insurance)).toFixed(2),
+  );
+  expect(schedule.totals.totalFees.toFixed(2)).toBe(input.fees.toFixed(2));
+  expect(schedule.totals.totalCost.toFixed(2)).toBe(
+    schedule.totals.totalInterest
+      .plus(schedule.totals.totalInsurance)
+      .plus(schedule.totals.totalFees)
+      .toFixed(2),
+  );
+  expect(schedule.totals.monthlyPayment.greaterThanOrEqualTo(0)).toBe(true);
 }
 
 describe("amortiseLoan — reference fixtures", () => {
@@ -149,6 +166,40 @@ describe("amortiseLoan — rate and term edges", () => {
     const schedule = amortiseLoan(input);
 
     expect(schedule.periods).toHaveLength(600);
+    expect(schedule.totals.effectiveAnnualRate).not.toBeNull();
+    expectScheduleInvariants(schedule, input);
+  });
+
+  it("clears the balance early when cent rounding over-amortises, never going negative", () => {
+    const input = terms({
+      initialPrincipal: new Decimal("1.00"),
+      annualRate: new Decimal("3"),
+      termMonths: 240,
+    });
+    const schedule = amortiseLoan(input);
+
+    expect(schedule.totals.monthlyPayment.toFixed(2)).toBe("0.01");
+    expect(schedule.periods[0].principal.toFixed(2)).toBe("0.01");
+    expect(schedule.periods[99].closingBalance.toFixed(2)).toBe("0.00");
+    expect(schedule.periods[100].totalPayment.toFixed(2)).toBe("0.00");
+    expect(schedule.periods[239].principal.toFixed(2)).toBe("0.00");
+    expect(schedule.totals.totalInterest.toFixed(2)).toBe("0.00");
+    expectScheduleInvariants(schedule, input);
+  });
+
+  it("absorbs the residue on a long high-rate loan whose rounded annuity clears the balance before term", () => {
+    const input = terms({
+      initialPrincipal: new Decimal("1343752.07"),
+      annualRate: new Decimal("96.0761"),
+      termMonths: 245,
+      interestOnlyMonths: 20,
+      fees: new Decimal("2423.86"),
+    });
+    const schedule = amortiseLoan(input);
+
+    expect(
+      schedule.periods.some((period) => period.index < 244 && period.closingBalance.isZero()),
+    ).toBe(true);
     expect(schedule.totals.effectiveAnnualRate).not.toBeNull();
     expectScheduleInvariants(schedule, input);
   });
@@ -485,6 +536,69 @@ describe("groupPeriodsByYear", () => {
   });
 });
 
+describe("consistency with the Prévisions projection (schedule.ts)", () => {
+  it("produces the same due dates, instalments and insurance as loanPaymentForMonth", () => {
+    const firstDueDate = new Date(Date.UTC(2026, 0, 31));
+    const loan: LoanSummary = {
+      id: "loan-1",
+      label: "Prêt de test",
+      lender: null,
+      notes: null,
+      purpose: "CONSUMER",
+      currency: "EUR",
+      initialPrincipal: new Decimal("12000.00"),
+      annualRate: new Decimal("3.45"),
+      termMonths: 24,
+      startDate: new Date(Date.UTC(2026, 0, 1)),
+      firstDueDate,
+      paymentDay: null,
+      interestOnlyMonths: 2,
+      insuranceMode: "FIXED_MONTHLY",
+      insuranceMonthlyAmount: new Decimal("10.00"),
+      insuranceRate: null,
+      fees: new Decimal("0.00"),
+      propertyId: null,
+      propertyName: null,
+      outstandingBalance: null,
+      balanceAsOf: null,
+      archived: false,
+      archivedAt: null,
+      createdAt: new Date(Date.UTC(2026, 0, 1)),
+      updatedAt: new Date(Date.UTC(2026, 0, 1)),
+    };
+    const schedule = amortiseLoan(
+      terms({
+        initialPrincipal: loan.initialPrincipal,
+        annualRate: loan.annualRate!,
+        termMonths: loan.termMonths!,
+        firstDueDate,
+        paymentDay: resolvePaymentDay(firstDueDate, loan.paymentDay)!,
+        interestOnlyMonths: loan.interestOnlyMonths,
+        insuranceMode: "FIXED_MONTHLY",
+        insuranceMonthlyAmount: loan.insuranceMonthlyAmount,
+      }),
+    );
+
+    schedule.periods.forEach((period, index) => {
+      const payment = loanPaymentForMonth(
+        loan,
+        period.dueDate.getUTCFullYear(),
+        period.dueDate.getUTCMonth() + 1,
+      );
+      expect(payment).not.toBeNull();
+      expect(payment?.date.toISOString()).toBe(period.dueDate.toISOString());
+      expect(payment?.insurance?.toFixed(2)).toBe(period.insurance.toFixed(2));
+      expect(payment?.complete).toBe(true);
+      if (index < schedule.periods.length - 1) {
+        expect(period.interest.plus(period.principal).toFixed(2)).toBe(
+          payment?.instalment?.toFixed(2),
+        );
+      }
+    });
+    expect(schedule.totals.monthlyPayment.toFixed(2)).toBe("563.67");
+  });
+});
+
 describe("invalid terms", () => {
   const reject = (overrides: Partial<LoanTerms>, field: keyof LoanTerms): void => {
     const input = terms(overrides);
@@ -548,6 +662,16 @@ describe("invalid terms", () => {
   it("rejects an invalid date and an unsupported currency", () => {
     reject({ firstDueDate: new Date(Number.NaN) }, "firstDueDate");
     reject({ currency: "JPY" as Currency }, "currency");
+  });
+
+  it("rejects NaN and Infinity decimals with the typed error", () => {
+    reject({ initialPrincipal: new Decimal(Number.NaN) }, "initialPrincipal");
+    reject({ annualRate: new Decimal(Infinity) }, "annualRate");
+    reject({ fees: new Decimal(Number.NaN) }, "fees");
+    reject(
+      { insuranceMode: "FIXED_MONTHLY", insuranceMonthlyAmount: new Decimal(Infinity) },
+      "insuranceMonthlyAmount",
+    );
   });
 
   it("never returns NaN or Infinity", () => {
