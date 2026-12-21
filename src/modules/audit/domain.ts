@@ -75,6 +75,9 @@ export const AUDIT_ACTIONS = [
   "loan.update",
   "loan.archive",
   "loan.restore",
+  // Loan payment links (M21-03). Identifiers only: no label, amount or account.
+  "loan.payment_link",
+  "loan.payment_unlink",
   // Provider invoices (M11-06): the invoice identifier and its line count, never an amount.
   "cost.invoice_create",
   "cost.invoice_delete",

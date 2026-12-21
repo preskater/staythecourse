@@ -1,17 +1,36 @@
+import Decimal from "decimal.js";
+import { todayDateOnly } from "@/lib/dates";
+import type { Viewer } from "@/modules/identity/scope";
 import { findProperty } from "@/modules/real-estate/repository";
 import {
   groupLoansByCurrency,
   normaliseInsuranceFields,
   resolvePaymentDay,
   type LoanCurrencyGroup,
+  type LoanSummary,
   type LoanWriteInput,
   type ValidatedLoanInput,
 } from "./domain";
 import {
+  computeLoanReimbursement,
+  loanScheduleFor,
+  paymentCandidateWindow,
+  rankPaymentCandidates,
+  type LoanPaymentLink,
+  type LoanReimbursement,
+  type LoanScheduleResult,
+  type PaymentCandidate,
+} from "./reimbursement";
+import {
   createLoan,
+  findLoan,
+  listLoanPayments,
+  listLoanPaymentCandidates,
   listLoans,
+  listWorkspaceLoanPayments,
   updateLoan,
   type LoanCreateInput,
+  type LoanPaymentLinkWithLoan,
 } from "./repository";
 
 /**
@@ -160,7 +179,147 @@ export async function updateLoanForWorkspace(input: {
   return { ok: true };
 }
 
-/** The list page's data, grouped by currency and never summed across currencies. */
-export async function listLoanGroups(workspaceId: string): Promise<LoanCurrencyGroup[]> {
-  return groupLoansByCurrency(await listLoans(workspaceId));
+export type LoanRegistryCurrencyGroup = LoanCurrencyGroup & {
+  /**
+   * Totals over the loans of this currency that have a computable schedule; `null`
+   * when none does — an unknown total is never shown as zero.
+   */
+  totals: {
+    principalReimbursed: Decimal;
+    interestPaid: Decimal;
+    insurancePaid: Decimal;
+    remainingToPay: Decimal;
+  } | null;
+  scheduledLoanCount: number;
+  unscheduledLoanCount: number;
+};
+
+/**
+ * The registry's data: loans grouped by currency with their per-currency totals.
+ *
+ * Totals only add loans of the same currency; a loan without a computable schedule is
+ * counted apart and never treated as zero. Links are read through the viewer so a
+ * private transaction of another member cannot move a shared loan's figures.
+ */
+export async function listLoanGroups(viewer: Viewer): Promise<LoanRegistryCurrencyGroup[]> {
+  const [loans, links] = await Promise.all([
+    listLoans(viewer.workspaceId),
+    listWorkspaceLoanPayments(viewer),
+  ]);
+  const linksByLoan = new Map<string, LoanPaymentLinkWithLoan[]>();
+  for (const link of links) {
+    const bucket = linksByLoan.get(link.loanId) ?? [];
+    bucket.push(link);
+    linksByLoan.set(link.loanId, bucket);
+  }
+
+  const today = todayDateOnly();
+  const groups = groupLoansByCurrency(loans);
+
+  return groups.map((group) => {
+    let scheduledLoanCount = 0;
+    let unscheduledLoanCount = 0;
+    let principalReimbursed = new Decimal(0);
+    let interestPaid = new Decimal(0);
+    let insurancePaid = new Decimal(0);
+    let remainingToPay = new Decimal(0);
+
+    for (const loan of group.loans) {
+      const schedule = loanScheduleFor(loan);
+      if (!schedule.ok) {
+        unscheduledLoanCount += 1;
+        continue;
+      }
+
+      scheduledLoanCount += 1;
+      const reimbursement = computeLoanReimbursement({
+        loan,
+        schedule: schedule.schedule,
+        links: linksByLoan.get(loan.id) ?? [],
+        today,
+      });
+      principalReimbursed = principalReimbursed.plus(reimbursement.totals.principalReimbursed);
+      interestPaid = interestPaid.plus(reimbursement.totals.interestPaid);
+      insurancePaid = insurancePaid.plus(reimbursement.totals.insurancePaid);
+      remainingToPay = remainingToPay.plus(reimbursement.totals.remainingToPay);
+    }
+
+    return {
+      ...group,
+      scheduledLoanCount,
+      unscheduledLoanCount,
+      totals:
+        scheduledLoanCount === 0
+          ? null
+          : { principalReimbursed, interestPaid, insurancePaid, remainingToPay },
+    };
+  });
+}
+
+export type LoanDetailView = {
+  loan: LoanSummary;
+  schedule: LoanScheduleResult;
+  reimbursement: LoanReimbursement | null;
+  links: LoanPaymentLink[];
+};
+
+/**
+ * Everything the loan detail page shows, scoped to the viewer's workspace.
+ *
+ * The loan is re-read with the workspace scope; links only include transactions the
+ * viewer may read. A loan for which the engine cannot build a schedule still returns
+ * its readable links so the owner can detach them.
+ */
+export async function readLoanDetail(input: {
+  viewer: Viewer;
+  loanId: string;
+  today?: Date;
+}): Promise<LoanDetailView | null> {
+  const loan = await findLoan(input.viewer.workspaceId, input.loanId);
+  if (!loan) {
+    return null;
+  }
+
+  const links = await listLoanPayments(input.viewer, loan.id);
+  const schedule = loanScheduleFor(loan);
+  const reimbursement = schedule.ok
+    ? computeLoanReimbursement({
+        loan,
+        schedule: schedule.schedule,
+        links,
+        today: input.today ?? todayDateOnly(),
+      })
+    : null;
+
+  return { loan, schedule, reimbursement, links };
+}
+
+/**
+ * Suggestions for one period: transactions of the viewer's workspace, same currency,
+ * outflow, inside the due-date window, not already linked to a loan and — unless the
+ * owner asked for them — not transfers. Nothing is written.
+ */
+export async function suggestPaymentCandidates(input: {
+  viewer: Viewer;
+  loan: LoanSummary;
+  period: { dueDate: Date; expected: { totalPayment: Decimal } };
+  links: readonly LoanPaymentLink[];
+  includeTransfers: boolean;
+}): Promise<PaymentCandidate[]> {
+  const window = paymentCandidateWindow(input.period.dueDate);
+  const transactions = await listLoanPaymentCandidates(input.viewer, {
+    currency: input.loan.currency,
+    from: window.from,
+    to: window.to,
+    includeTransfers: input.includeTransfers,
+  });
+
+  return rankPaymentCandidates({
+    transactions,
+    currency: input.loan.currency,
+    expectedTotal: input.period.expected.totalPayment,
+    dueDate: input.period.dueDate,
+    includeTransfers: input.includeTransfers,
+    linkedTransactionIds: input.links.map((link) => link.transaction.id),
+  });
 }

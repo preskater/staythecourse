@@ -72,6 +72,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "loan.update": "Prêt modifié",
   "loan.archive": "Prêt archivé",
   "loan.restore": "Prêt restauré",
+  "loan.payment_link": "Paiement rattaché à un prêt",
+  "loan.payment_unlink": "Paiement détaché d'un prêt",
   "cost.invoice_create": "Facture fournisseur saisie",
   "cost.invoice_delete": "Facture fournisseur supprimée",
   "rate.write": "Taux horaire enregistré",
