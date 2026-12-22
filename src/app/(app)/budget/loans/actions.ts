@@ -47,12 +47,14 @@ import {
  * identifier with the session's workspace scope. Linking a property additionally
  * requires the real-estate module to be active.
  *
- * The audit metadata carries codes only — purpose, currency, insurance mode — never an
- * amount, a label, a lender or a note.
+ * The audit metadata carries safe codes only — currency and insurance mode — never a
+ * purpose, an amount, a rate, a label, a lender or a note.
  */
 
 const NOT_FOUND =
   "Prêt introuvable : il a peut-être été archivé ou supprimé entre-temps.";
+const ARCHIVED_UPDATE_READ_ONLY =
+  "Prêt archivé : restaurez-le avant de le modifier.";
 
 function refreshLoans(): void {
   revalidatePath("/budget");
@@ -90,7 +92,6 @@ export async function createLoanAction(values: unknown): Promise<ActionResult> {
     entityId: created.id,
     outcome: "SUCCESS",
     metadata: {
-      purpose: parsed.data.purpose,
       currency: parsed.data.currency,
       insuranceMode: parsed.data.insuranceMode,
     },
@@ -116,6 +117,9 @@ export async function updateLoanAction(values: unknown): Promise<ActionResult> {
     if (!existing) {
       return rejectedResult("id", NOT_FOUND);
     }
+    if (existing.archived) {
+      return rejectedResult("id", ARCHIVED_UPDATE_READ_ONLY);
+    }
 
     const outcome = await updateLoanForWorkspace({
       workspaceId: user.workspace.id,
@@ -140,7 +144,6 @@ export async function updateLoanAction(values: unknown): Promise<ActionResult> {
     entityId: id,
     outcome: "SUCCESS",
     metadata: {
-      purpose: fields.purpose,
       currency: fields.currency,
       insuranceMode: fields.insuranceMode,
       propertyLinked: fields.propertyId !== null,
@@ -361,9 +364,11 @@ export type LoanSimulationActionResult =
  * Read-only loan scenario (M21-04).
  *
  * Goes through the same authorisation and validation as a write because a Server
- * Action is a public endpoint, but writes nothing: no loan, no transaction, no
- * snapshot, no audit row, and no path is revalidated. Any workspace id sent by the
- * browser is ignored; the session's workspace is used.
+ * Action is a public endpoint, but writes no business row: no loan, no transaction, no
+ * snapshot, and no path is revalidated. Any workspace id sent by the browser is ignored;
+ * the session's workspace is used. On success it records one `loan.simulation` audit
+ * entry with safe codes and counts only — no amount, rate, lender, purpose, label or
+ * income figure.
  */
 export async function simulateLoanAction(
   values: unknown,
@@ -390,6 +395,20 @@ export async function simulateLoanAction(
       viewer: viewerOf(user),
       terms: outcome.terms,
       schedule: outcome.schedule,
+    });
+
+    await recordAuditEventSafely({
+      workspaceId: user.workspace.id,
+      actorId: user.id,
+      action: "loan.simulation",
+      entityType: "LOAN",
+      outcome: "SUCCESS",
+      metadata: {
+        currency: outcome.terms.currency,
+        insuranceMode: outcome.terms.insuranceMode,
+        termMonths: outcome.terms.termMonths,
+        verdict: affordability.verdict,
+      },
     });
 
     return {

@@ -93,12 +93,16 @@ export async function LoansSection({
   /** `?editLoan=` — an identifier to look up, never an authorisation. */
   editLoanId?: string | null;
 }) {
-  const [groups, properties, editingLoan] = await Promise.all([
+  const [groups, properties, requestedLoan] = await Promise.all([
     listLoanGroups(viewer),
     canLinkProperty ? listPropertyOptions(viewer.workspaceId) : Promise.resolve([]),
     editLoanId ? findLoan(viewer.workspaceId, editLoanId) : Promise.resolve(null),
   ]);
 
+  // An archived loan is read-only: a stale edition link explains the state instead of
+  // opening an edit form whose submit the server would refuse.
+  const archivedEdit = requestedLoan?.archived === true;
+  const editingLoan = archivedEdit ? null : requestedLoan;
   const defaultCurrency = groups[0]?.currency ?? DEFAULT_CURRENCY;
   const propertyLinkLocked = !canLinkProperty && Boolean(editingLoan?.propertyId);
   const editValues = editingLoan ? toLoanFormValues(editingLoan) : null;
@@ -106,33 +110,39 @@ export async function LoansSection({
 
   return (
     <>
-      <Card
-        title={editingLoan ? `Modifier « ${editingLoan.label} »` : "Nouveau prêt"}
-        description={
-          editingLoan
-            ? "Les champs laissés vides restent « non renseignés ». Archiver un prêt le retire des formulaires de sélection sans effacer son historique."
-            : "Un taux, une durée, une assurance ou un solde inconnus restent vides : ils sont enregistrés « non renseignés », jamais à zéro."
-        }
-        actions={
-          editingLoan ? (
-            <Link
-              href="/budget?tab=loans"
-              className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-            >
-              Annuler la modification
-            </Link>
-          ) : null
-        }
-      >
-        <LoanForm
-          key={editingLoan?.id ?? "new"}
-          properties={properties}
-          loan={editValues}
-          propertyLinkLocked={propertyLinkLocked}
-          propertyName={editingLoan?.propertyName ?? null}
-          defaultCurrency={defaultCurrency}
-        />
-      </Card>
+      {archivedEdit ? (
+        <Notice tone="warning">
+          Ce prêt est archivé : restaurez-le depuis la liste avant de le modifier.
+        </Notice>
+      ) : (
+        <Card
+          title={editingLoan ? `Modifier « ${editingLoan.label} »` : "Nouveau prêt"}
+          description={
+            editingLoan
+              ? "Les champs laissés vides restent « non renseignés ». Archiver un prêt le retire des formulaires de sélection sans effacer son historique."
+              : "Un taux, une durée, une assurance ou un solde inconnus restent vides : ils sont enregistrés « non renseignés », jamais à zéro."
+          }
+          actions={
+            editingLoan ? (
+              <Link
+                href="/budget?tab=loans"
+                className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              >
+                Annuler la modification
+              </Link>
+            ) : null
+          }
+        >
+          <LoanForm
+            key={editingLoan?.id ?? "new"}
+            properties={properties}
+            loan={editValues}
+            propertyLinkLocked={propertyLinkLocked}
+            propertyName={editingLoan?.propertyName ?? null}
+            defaultCurrency={defaultCurrency}
+          />
+        </Card>
+      )}
 
       {!canLinkProperty ? (
         <Notice tone="info">
@@ -301,12 +311,14 @@ export async function LoansSection({
                         >
                           Détail
                         </Link>
-                        <Link
-                          href={`/budget?tab=loans&editLoan=${encodeURIComponent(loan.id)}`}
-                          className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                        >
-                          Modifier
-                        </Link>
+                        {loan.archived ? null : (
+                          <Link
+                            href={`/budget?tab=loans&editLoan=${encodeURIComponent(loan.id)}`}
+                            className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                          >
+                            Modifier
+                          </Link>
+                        )}
                         <LoanArchiveButton
                           loanId={loan.id}
                           label={loan.label}

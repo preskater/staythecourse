@@ -72,6 +72,20 @@ export SEED_OWNER_PASSWORD="Fictitious-Password-2026"
 npx prisma migrate deploy > /dev/null
 npx prisma db seed > /dev/null
 
+step "Fictitious loan registry row and payment link"
+# Fixtures only; the ids and values are fictitious. They prove the restore brings back
+# the loan schedule inputs and the LoanPayment link, not just the tables' existence.
+docker exec -i "${SOURCE}" psql -U dashboard -d dashboard -v ON_ERROR_STOP=1 > /dev/null <<'SQL'
+INSERT INTO "Account" ("id", "workspaceId", "name", "currency", "createdAt", "updatedAt")
+SELECT 'account-fixture', "id", 'Compte fictif', 'EUR', now(), now() FROM "Workspace" LIMIT 1;
+INSERT INTO "Transaction" ("id", "workspaceId", "accountId", "type", "label", "amount", "currency", "operationDate", "createdAt", "updatedAt")
+SELECT 'tx-fixture', "id", 'account-fixture', 'EXPENSE', 'Prélèvement fictif', -300.00, 'EUR', DATE '2026-01-05', now(), now() FROM "Workspace" LIMIT 1;
+INSERT INTO "Loan" ("id", "workspaceId", "label", "purpose", "currency", "initialPrincipal", "annualRate", "termMonths", "startDate", "firstDueDate", "paymentDay", "interestOnlyMonths", "insuranceMode", "insuranceMonthlyAmount", "fees", "outstandingBalance", "createdAt", "updatedAt")
+SELECT 'loan-fixture', "id", 'Prêt fictif', 'OTHER', 'EUR', 25000.00, 3.4500, 60, DATE '2026-01-01', DATE '2026-02-05', 5, 0, 'NONE', NULL, 250.00, 20000.00, now(), now() FROM "Workspace" LIMIT 1;
+INSERT INTO "LoanPayment" ("id", "loanId", "transactionId", "periodIndex")
+VALUES ('loan-payment-fixture', 'loan-fixture', 'tx-fixture', 0);
+SQL
+
 step "Backup and verification of a healthy dump"
 DB_CONTAINER="${SOURCE}" ./infra/backups/backup.sh "${WORK}" > /dev/null
 DUMP="$(ls "${WORK}"/dashboard-*.dump)"
@@ -95,7 +109,15 @@ EXPECTED_TABLES="$(sed -n 's/.*"tables": \([0-9]*\).*/\1/p' "${DUMP%.dump}.verif
 EXPECTED_MIGRATIONS="$(sed -n 's/.*"migrations": \([0-9]*\).*/\1/p' "${DUMP%.dump}.verification.json")"
 [ "${RESTORED_TABLES}" = "${EXPECTED_TABLES}" ] || { echo "FAIL: restore.sh restored ${RESTORED_TABLES} tables, expected ${EXPECTED_TABLES}" >&2; exit 1; }
 [ "${RESTORED_MIGRATIONS}" = "${EXPECTED_MIGRATIONS}" ] || { echo "FAIL: restore.sh restored ${RESTORED_MIGRATIONS} migrations, expected ${EXPECTED_MIGRATIONS}" >&2; exit 1; }
-echo "ok: restore.sh restored ${RESTORED_TABLES} tables and ${RESTORED_MIGRATIONS} migrations"
+for TABLE in Loan LoanPayment PropertyLoan; do
+  PRESENT="$(count_in_restored "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '${TABLE}'")"
+  [ "${PRESENT}" = "1" ] || { echo "FAIL: restored database has no ${TABLE} table" >&2; exit 1; }
+done
+RESTORED_LOAN="$(count_in_restored "SELECT count(*) FROM \"Loan\" WHERE \"id\" = 'loan-fixture' AND \"initialPrincipal\" = 25000.00 AND \"annualRate\" = 3.4500 AND \"termMonths\" = 60 AND \"firstDueDate\" = DATE '2026-02-05' AND \"insuranceMode\" = 'NONE' AND \"fees\" = 250.00")"
+[ "${RESTORED_LOAN}" = "1" ] || { echo "FAIL: restored Loan row or its schedule inputs are missing" >&2; exit 1; }
+RESTORED_LINK="$(count_in_restored "SELECT count(*) FROM \"LoanPayment\" WHERE \"id\" = 'loan-payment-fixture' AND \"loanId\" = 'loan-fixture' AND \"transactionId\" = 'tx-fixture' AND \"periodIndex\" = 0")"
+[ "${RESTORED_LINK}" = "1" ] || { echo "FAIL: restored LoanPayment link is missing" >&2; exit 1; }
+echo "ok: restore.sh restored ${RESTORED_TABLES} tables and ${RESTORED_MIGRATIONS} migrations, including Loan, LoanPayment and PropertyLoan"
 
 step "Failure path: truncated archive, original checksum"
 SIZE="$(wc -c < "${DUMP}" | tr -d ' ')"

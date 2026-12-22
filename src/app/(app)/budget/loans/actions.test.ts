@@ -149,11 +149,12 @@ describe("createLoanAction", () => {
       entityId: "loan-1",
     });
     expect(audit.metadata).toEqual({
-      purpose: "VEHICLE",
       currency: "EUR",
       insuranceMode: "FIXED_MONTHLY",
     });
-    expect(JSON.stringify(audit.metadata)).not.toMatch(/25000|Banque|Prêt auto/);
+    expect(JSON.stringify(audit.metadata)).not.toMatch(
+      /25000|3\.45|VEHICLE|Banque|Prêt auto|notes/i,
+    );
     expect(revalidatePathMock).toHaveBeenCalledWith("/budget");
   });
 
@@ -211,6 +212,26 @@ describe("createLoanAction", () => {
     expect(result.status === "invalid" && result.message).toMatch(/introuvable/i);
     expect(createLoanMock).not.toHaveBeenCalled();
   });
+
+  it("logs only the error name when a repository error carries loan data", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      createLoanMock.mockRejectedValue(
+        new Error("Prêt auto de test 25000.00 Banque de test"),
+      );
+
+      const result = await createLoanAction(VALID);
+
+      expect(result.status).toBe("error");
+      expect(JSON.stringify(result)).not.toMatch(/25000|Banque|Prêt auto/);
+      expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+      const logged = spy.mock.calls.flat().join(" ");
+      expect(logged).toMatch(/\[createLoan\] Error/);
+      expect(logged).not.toMatch(/25000|Banque|Prêt auto/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe("updateLoanAction", () => {
@@ -236,6 +257,33 @@ describe("updateLoanAction", () => {
     expect(result.status === "invalid" && result.message).toMatch(/introuvable/i);
     expect(updateLoanMock).not.toHaveBeenCalled();
     expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses to update an archived loan (read-only) and writes nothing", async () => {
+    findLoanMock.mockResolvedValue({ id: "loan-1", propertyId: null, archived: true });
+
+    const result = await updateLoanAction({ ...VALID, id: "loan-1" });
+
+    expect(result.status).toBe("invalid");
+    expect(result.status === "invalid" && result.message).toMatch(/archivé/i);
+    expect(updateLoanMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+  });
+
+  it("audits safe codes only on update (no purpose, amount, rate, lender or label)", async () => {
+    await updateLoanAction({ ...VALID, id: "loan-1" });
+
+    const audit = recordAuditEventSafelyMock.mock.calls[0][0] as {
+      metadata: Record<string, unknown>;
+    };
+    expect(audit.metadata).toEqual({
+      currency: "EUR",
+      insuranceMode: "FIXED_MONTHLY",
+      propertyLinked: false,
+    });
+    expect(JSON.stringify(audit.metadata)).not.toMatch(
+      /25000|3\.45|VEHICLE|Banque|Prêt auto|notes/i,
+    );
   });
 
   it("keeps an existing property link even when the real-estate module is inactive", async () => {
@@ -712,8 +760,26 @@ describe("simulateLoanAction", () => {
     expect(updateLoanMock).not.toHaveBeenCalled();
     expect(setLoanArchivedMock).not.toHaveBeenCalled();
     expect(createLoanPaymentMock).not.toHaveBeenCalled();
-    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
     expect(revalidatePathMock).not.toHaveBeenCalled();
+
+    const audit = recordAuditEventSafelyMock.mock.calls[0][0] as {
+      action: string;
+      entityType: string;
+      metadata: Record<string, unknown>;
+    };
+    expect(audit).toMatchObject({
+      action: "loan.simulation",
+      entityType: "LOAN",
+    });
+    expect(audit.metadata).toEqual({
+      currency: "EUR",
+      insuranceMode: "NONE",
+      termMonths: 240,
+      verdict: "INSUFFICIENT_DATA",
+    });
+    expect(JSON.stringify(audit.metadata)).not.toMatch(
+      /200000|3\.45|1154\.79|MORTGAGE|Banque|income|4000/i,
+    );
   });
 
   it("computes the affordability verdict server-side from three complete months of the session's data", async () => {
@@ -765,7 +831,12 @@ describe("simulateLoanAction", () => {
       expect.objectContaining({ currency: "EUR" }),
     );
     expect(listLoansMock).toHaveBeenCalledWith("ws-1");
-    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "loan.simulation",
+        metadata: { currency: "EUR", insuranceMode: "NONE", termMonths: 240, verdict: "ACCEPTABLE" },
+      }),
+    );
   });
 
   it("refuses an invalid payload with field errors and no result", async () => {

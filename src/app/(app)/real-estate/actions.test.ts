@@ -17,6 +17,7 @@ const updatePropertyEventMock = vi.fn();
 const deletePropertyEventMock = vi.fn();
 const createTransactionMock = vi.fn();
 const revalidatePathMock = vi.fn();
+const recordAuditEventSafelyMock = vi.fn();
 
 vi.mock("@/lib/auth/guard", () => ({ requireModule: (key: string) => requireUserMock(key) }));
 vi.mock("@/modules/real-estate/repository", () => ({
@@ -42,6 +43,9 @@ vi.mock("@/modules/budget/repository", () => ({
 }));
 vi.mock("next/cache", () => ({
   revalidatePath: (...args: unknown[]) => revalidatePathMock(...args),
+}));
+vi.mock("@/modules/audit/repository", () => ({
+  recordAuditEventSafely: (...args: unknown[]) => recordAuditEventSafelyMock(...args),
 }));
 
 const {
@@ -89,9 +93,10 @@ describe("createLoanAction", () => {
     findPropertyMock.mockReset().mockResolvedValue({ id: "property-1", name: "Bien" });
     createLoanMock.mockReset().mockResolvedValue({ id: "loan-1" });
     revalidatePathMock.mockReset();
+    recordAuditEventSafelyMock.mockReset();
   });
 
-  it("writes a loan for the owner's property", async () => {
+  it("writes a loan for the owner's property and audits safe codes only", async () => {
     const result = await createLoanAction(validLoan);
 
     expect(result.status).toBe("ok");
@@ -103,6 +108,20 @@ describe("createLoanAction", () => {
     const input = createLoanMock.mock.calls[0][1] as { initialPrincipal: Decimal };
     expect(input.initialPrincipal.toFixed(2)).toBe("250000.00");
     expect(revalidatePathMock).toHaveBeenCalledWith("/real-estate");
+
+    const audit = recordAuditEventSafelyMock.mock.calls[0][0] as {
+      action: string;
+      entityType: string;
+      entityId: string;
+      metadata: Record<string, unknown>;
+    };
+    expect(audit).toMatchObject({
+      action: "loan.create",
+      entityType: "LOAN",
+      entityId: "loan-1",
+      metadata: { currency: "EUR", propertyLinked: true },
+    });
+    expect(JSON.stringify(audit.metadata)).not.toMatch(/250000|198500|3\.45|Crédit|notes/i);
   });
 
   it("refuses a foreign or unknown property and writes nothing", async () => {
@@ -131,15 +150,28 @@ describe("updateLoanAction", () => {
     findLoanMock.mockReset().mockResolvedValue({ id: "loan-1" });
     updateLoanMock.mockReset().mockResolvedValue(true);
     revalidatePathMock.mockReset();
+    recordAuditEventSafelyMock.mockReset();
   });
 
-  it("updates an owner-scoped loan", async () => {
+  it("updates an owner-scoped loan and audits safe codes only", async () => {
     const result = await updateLoanAction({ ...validLoan, id: "loan-1" });
 
     expect(result.status).toBe("ok");
     expect(updateLoanMock).toHaveBeenCalledTimes(1);
     expect(updateLoanMock.mock.calls[0][0]).toBe("ws-owner-1");
     expect(updateLoanMock.mock.calls[0][1]).toBe("loan-1");
+    const audit = recordAuditEventSafelyMock.mock.calls[0][0] as {
+      action: string;
+      entityId: string;
+      metadata: Record<string, unknown>;
+    };
+    expect(audit).toMatchObject({
+      action: "loan.update",
+      entityType: "LOAN",
+      entityId: "loan-1",
+      metadata: { currency: "EUR", propertyLinked: true },
+    });
+    expect(JSON.stringify(audit.metadata)).not.toMatch(/250000|198500|3\.45|Crédit|notes/i);
   });
 
   it("refuses an unknown loan and does not update", async () => {
@@ -157,13 +189,21 @@ describe("deleteLoanAction", () => {
     requireUserMock.mockReset().mockResolvedValue(OWNER);
     deleteLoanMock.mockReset().mockResolvedValue(true);
     revalidatePathMock.mockReset();
+    recordAuditEventSafelyMock.mockReset();
   });
 
-  it("deletes an owner-scoped loan", async () => {
+  it("archives an owner-scoped loan and records it", async () => {
     const result = await deleteLoanAction({ id: "loan-1" });
 
     expect(result.status).toBe("ok");
     expect(deleteLoanMock).toHaveBeenCalledWith("ws-owner-1", "loan-1");
+    expect(recordAuditEventSafelyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "loan.archive",
+        entityType: "LOAN",
+        entityId: "loan-1",
+      }),
+    );
   });
 
   it("refuses an unknown loan and reports it", async () => {

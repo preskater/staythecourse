@@ -24,6 +24,8 @@ function sessionWith(modules: ModuleKey[], role = "OWNER") {
 const PAGES: { path: string; moduleKey: ModuleKey; load: () => Promise<{ default: (props: never) => unknown }> }[] = [
   { path: "/budget", moduleKey: "budget", load: () => import("./budget/page") },
   { path: "/budget/import", moduleKey: "budget", load: () => import("./budget/import/page") },
+  { path: "/budget/loans/[id]", moduleKey: "budget", load: () => import("./budget/loans/[id]/page") },
+  { path: "/budget/loans/simulate", moduleKey: "budget", load: () => import("./budget/loans/simulate/page") },
   { path: "/real-estate", moduleKey: "real-estate", load: () => import("./real-estate/page") },
   { path: "/real-estate/calendar", moduleKey: "real-estate", load: () => import("./real-estate/calendar/page") },
   { path: "/real-estate/[id]", moduleKey: "real-estate", load: () => import("./real-estate/[id]/page") },
