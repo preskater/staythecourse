@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   firstDueDateOf,
   loanSimulationInputSchema,
+  simulationFieldName,
   termMonthsOf,
   toLoanFormPrefill,
   toLoanTerms,
@@ -71,6 +72,12 @@ describe("loanSimulationInputSchema", () => {
     expect(termMonthsOf(20, "YEARS")).toBe(240);
     expect(termMonthsOf(20, "MONTHS")).toBe(20);
     expect(termsOf({ termValue: "20", termUnit: "YEARS" }).termMonths).toBe(240);
+  });
+
+  it("maps engine field names back to the form's field names", () => {
+    expect(simulationFieldName("termMonths")).toBe("termValue");
+    expect(simulationFieldName("firstDueDate")).toBe("firstDueMonth");
+    expect(simulationFieldName("initialPrincipal")).toBe("initialPrincipal");
   });
 
   it("defaults the payment day to 1, the deferral to 0 and the unit to months", () => {

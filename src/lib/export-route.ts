@@ -39,6 +39,7 @@ const EXPORT_ACTIONS: Record<ExportEntity, AuditAction> = {
   budgets: "export.budgets",
   goals: "export.goals",
   alerts: "export.alerts",
+  loans: "export.loans",
 };
 
 /** 400 for a filter the caller can fix, instead of a silently different file. */

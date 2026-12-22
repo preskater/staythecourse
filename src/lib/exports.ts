@@ -27,6 +27,7 @@ import {
 import type { SessionUser } from "@/lib/auth/guard";
 import type { ModuleKey } from "@/modules/catalog/catalog";
 import { viewerOf } from "@/modules/identity/scope";
+import { listLoansForExport } from "@/modules/loans/repository";
 import { listProperties } from "@/modules/real-estate/repository";
 
 /**
@@ -53,6 +54,7 @@ export const EXPORT_ENTITIES = [
   "budgets",
   "goals",
   "alerts",
+  "loans",
 ] as const;
 
 export type ExportEntity = (typeof EXPORT_ENTITIES)[number];
@@ -69,6 +71,7 @@ export const EXPORT_MODULES: Record<ExportEntity, ModuleKey | null> = {
   budgets: "budget",
   goals: "budget",
   alerts: null,
+  loans: "budget",
 };
 
 /** One delivered file, plus the facts the audit entry records. */
@@ -741,6 +744,129 @@ export async function exportAlerts(
 }
 
 /* -------------------------------------------------------------------------- */
+/* Loans                                                                      */
+/* -------------------------------------------------------------------------- */
+
+type LoanRow = {
+  label: string;
+  lender: string;
+  purpose: string;
+  currency: string;
+  initialPrincipal: string;
+  annualRate: string;
+  termMonths: string;
+  startDate: string;
+  firstDueDate: string;
+  paymentDay: string;
+  deferredMonths: string;
+  endDate: string;
+  insuranceMode: string;
+  insuranceMonthlyAmount: string;
+  insuranceRate: string;
+  fees: string;
+  recordedPaymentAmount: string;
+  recordedInsuranceAmount: string;
+  outstandingBalance: string;
+  balanceAsOf: string;
+  archived: string;
+  property: string;
+};
+
+const LOAN_COLUMNS: CsvColumn<LoanRow>[] = [
+  { key: "label", header: "libelle" },
+  { key: "lender", header: "preteur" },
+  { key: "purpose", header: "objet" },
+  { key: "currency", header: "devise" },
+  { key: "initialPrincipal", header: "capital_initial" },
+  { key: "annualRate", header: "taux_annuel" },
+  { key: "termMonths", header: "duree_mois" },
+  { key: "startDate", header: "date_debut" },
+  { key: "firstDueDate", header: "premiere_echeance" },
+  { key: "paymentDay", header: "jour_paiement" },
+  { key: "deferredMonths", header: "differe_mois" },
+  { key: "endDate", header: "date_fin" },
+  { key: "insuranceMode", header: "mode_assurance" },
+  { key: "insuranceMonthlyAmount", header: "assurance_mensuelle" },
+  { key: "insuranceRate", header: "taux_assurance" },
+  { key: "fees", header: "frais_dossier" },
+  { key: "recordedPaymentAmount", header: "mensualite_enregistree" },
+  { key: "recordedInsuranceAmount", header: "assurance_enregistree" },
+  { key: "outstandingBalance", header: "solde_releve" },
+  { key: "balanceAsOf", header: "solde_au" },
+  { key: "archived", header: "archive" },
+  { key: "property", header: "bien" },
+];
+
+function optionalAmountText(value: { toFixed: (places: number) => string } | null): string {
+  return value === null ? "" : value.toFixed(2);
+}
+
+function optionalRateText(value: { toFixed: (places: number) => string } | null): string {
+  return value === null ? "" : value.toFixed(4);
+}
+
+/**
+ * Loans of the workspace, archived ones included (the `archive` column says which).
+ *
+ * `from`/`to` window the loan **start date**: a loan without a start date is absent
+ * from a windowed file. Amounts are exact two-decimal strings, rates four decimals;
+ * a missing figure is an empty cell, never zero. No account or internal identifier
+ * is exported.
+ */
+export async function exportLoans(
+  user: SessionUser,
+  params: URLSearchParams,
+): Promise<ExportFile> {
+  const window = readWindow(params);
+
+  const { rows: loans, truncated } = boundRows(
+    await listLoansForExport(user.workspace.id, {
+      from: window.from,
+      to: window.to,
+      take: READ_LIMIT,
+    }),
+  );
+
+  const rows: LoanRow[] = loans.map((loan) => ({
+    label: loan.label,
+    lender: loan.lender ?? "",
+    purpose: loan.purpose,
+    currency: loan.currency,
+    initialPrincipal: loan.initialPrincipal.toFixed(2),
+    annualRate: optionalRateText(loan.annualRate),
+    termMonths: loan.termMonths === null ? "" : String(loan.termMonths),
+    startDate: loan.startDate ? toDateOnlyString(loan.startDate) : "",
+    firstDueDate: loan.firstDueDate ? toDateOnlyString(loan.firstDueDate) : "",
+    paymentDay: loan.paymentDay === null ? "" : String(loan.paymentDay),
+    deferredMonths: String(loan.interestOnlyMonths),
+    endDate: loan.endDate ? toDateOnlyString(loan.endDate) : "",
+    insuranceMode: loan.insuranceMode ?? "",
+    insuranceMonthlyAmount: optionalAmountText(loan.insuranceMonthlyAmount),
+    insuranceRate: optionalRateText(loan.insuranceRate),
+    fees: optionalAmountText(loan.fees),
+    recordedPaymentAmount: optionalAmountText(loan.recordedPaymentAmount),
+    recordedInsuranceAmount: optionalAmountText(loan.recordedInsuranceAmount),
+    outstandingBalance: optionalAmountText(loan.outstandingBalance),
+    balanceAsOf: loan.balanceAsOf ? toDateOnlyString(loan.balanceAsOf) : "",
+    archived: String(loan.archived),
+    property: loan.propertyName ?? "",
+  }));
+
+  const scope = scopeOf(window, "all");
+
+  return {
+    entity: "loans",
+    csv: toCsv(rows, LOAN_COLUMNS),
+    fileName:
+      scope === "range" ? rangeFileName("prets", window.fromDay, window.toDay) : "prets.csv",
+    rowCount: rows.length,
+    truncated,
+    scope,
+    ...(scope === "range" ? { from: window.fromDay, to: window.toDay } : {}),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
 /* Dispatch                                                                   */
 /* -------------------------------------------------------------------------- */
 
@@ -760,5 +886,7 @@ export async function buildExport(
       return exportGoals(user, params);
     case "alerts":
       return exportAlerts(user, params);
+    case "loans":
+      return exportLoans(user, params);
   }
 }

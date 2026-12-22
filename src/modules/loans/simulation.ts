@@ -182,6 +182,17 @@ export const loanSimulationInputSchema = simulationFields.superRefine((value, ct
 export type LoanSimulationInput = z.input<typeof loanSimulationInputSchema>;
 export type ValidatedLoanSimulationInput = z.output<typeof loanSimulationInputSchema>;
 
+/** Engine field names mapped back to the form's field names. */
+export function simulationFieldName(field: string): string {
+  if (field === "termMonths") {
+    return "termValue";
+  }
+  if (field === "firstDueDate") {
+    return "firstDueMonth";
+  }
+  return field;
+}
+
 /** Length in months from the value and its unit. */
 export function termMonthsOf(termValue: number, termUnit: TermUnit): number {
   return termUnit === "YEARS" ? termValue * 12 : termValue;

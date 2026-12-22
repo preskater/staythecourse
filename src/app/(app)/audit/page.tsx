@@ -30,6 +30,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   "export.goals": "Export des objectifs",
   "export.alerts": "Export des alertes",
   "export.summary": "Export de la synthèse de situation",
+  "export.loans": "Export des prêts et échéanciers",
   "auth.sign_in": "Connexion",
   "auth.sign_in_refused": "Connexion refusée",
   "auth.sign_out": "Déconnexion",

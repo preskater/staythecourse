@@ -114,16 +114,21 @@ Working today:
 - CSV exports: transactions (a month by default, `?year=YYYY` for a year or `?all=1`
   for every month, plus account/category/type/text/reconciliation filters and a
   `pointe_le` column), budgets (month or a whole-month window), goals and alerts (status
-  filter), plus the properties file — all behind the session, `no-store`,
+  filter), the properties file, and the loan registry (`from`/`to` on the start date,
+  archived loans included and flagged) — all behind the session, `no-store`,
   formula-neutralised, and bounded at 10 000 rows rather than streamed (the decision is
   documented in the architecture notes). `X-Export-Truncated: true` says the cap cut the
-  file. `/api/export?entity=transactions|properties|budgets|goals|alerts` selects the
+  file. `/api/export?entity=transactions|properties|budgets|goals|alerts|loans` selects the
   same builders as the per-entity routes; an unknown entity answers 400 before any read.
   `from`/`to` (`YYYY-MM-DD`, both inclusive) select an explicit window and win over the
   month/year/all scopes; a malformed or reversed window is refused with a 400 rather than
   silently exporting another period. Every delivered file writes one audit entry (scope,
   bounds, row count, truncation); a file whose entry cannot be written is withheld. An
-  unknown value exports as an empty cell with its reason, never as a zero.
+  unknown value exports as an empty cell with its reason, never as a zero. Loan
+  schedules leave as CSV too: `GET /api/export/loans/[id]` for a stored loan (422 with
+  the missing fields when its terms cannot produce a schedule) and
+  `POST /api/export/loans/simulate` which recomputes a simulation server-side and stores
+  nothing; both use fixed filenames and audit a count only.
 - Situation summary (`/api/export/summary`, behind the header's **Actions** menu on the
   dashboard and on the budget page — where it is scoped to the budget — plus a dedicated
   dashboard card): one Markdown document that describes the whole situation in one file,
