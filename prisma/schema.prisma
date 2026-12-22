@@ -1116,6 +1116,15 @@ model Loan {
   /// Arrangement fees, positive; null = not recorded.
   fees                   Decimal?           @db.Decimal(18, 2)
   propertyId             String?
+  /// Legacy PropertyLoan identifier this row was backfilled from (M21-06); unique
+  /// so the backfill is re-runnable without duplicates.
+  legacyPropertyLoanId   String?            @unique
+  /// Legacy end date kept for the property financing indicators (M21-06).
+  endDate                DateTime?          @db.Date
+  /// Bank-stated monthly payment and insurance from a legacy property loan, kept
+  /// separate from the engine schedule so they survive unknown rate or term (M21-06).
+  recordedPaymentAmount  Decimal?           @db.Decimal(18, 2)
+  recordedInsuranceAmount Decimal?          @db.Decimal(18, 2)
   /// Stored balance snapshot; null means "not recorded yet".
   outstandingBalance     Decimal?           @db.Decimal(18, 2)
   /// Day the balance was observed; set together with it.
@@ -1131,6 +1140,7 @@ model Loan {
 
   @@index([workspaceId])
   @@index([workspaceId, archivedAt])
+  @@index([workspaceId, propertyId])
 }
 
 /// Links a budget transaction to a scheduled loan instalment (M21-03).

@@ -91,6 +91,10 @@ function loan(overrides: Partial<LoanSummary> = {}): LoanSummary {
     fees: null,
     propertyId: null,
     propertyName: null,
+    endDate: null,
+    legacyPropertyLoanId: null,
+    recordedPaymentAmount: null,
+    recordedInsuranceAmount: null,
     outstandingBalance: null,
     balanceAsOf: null,
     archived: false,
@@ -546,6 +550,48 @@ describe("loanDebtServiceForMonth", () => {
     if (result.status === "KNOWN") {
       expect(result.monthlyCost.toFixed(2)).toBe("0.00");
     }
+  });
+
+  it("uses recorded payment and insurance when no schedule is usable (migrated property loan)", () => {
+    const result = loanDebtServiceForMonth(
+      loan({
+        firstDueDate: null,
+        annualRate: null,
+        termMonths: null,
+        insuranceMode: "FIXED_MONTHLY",
+        insuranceMonthlyAmount: new Decimal("45.00"),
+        recordedPaymentAmount: new Decimal("1250.00"),
+        recordedInsuranceAmount: new Decimal("45.00"),
+      }),
+      "2026-02",
+    );
+
+    expect(result).toMatchObject({ status: "KNOWN", source: "RECORDED" });
+    if (result.status === "KNOWN") {
+      expect(result.monthlyCost.toFixed(2)).toBe("1295.00");
+    }
+  });
+
+  it("sums a recorded payment alone and stays unknown when no recorded value exists", () => {
+    const paymentOnly = loanDebtServiceForMonth(
+      loan({
+        firstDueDate: null,
+        recordedPaymentAmount: new Decimal("1250.00"),
+        recordedInsuranceAmount: null,
+      }),
+      "2026-02",
+    );
+    expect(paymentOnly.status).toBe("KNOWN");
+    if (paymentOnly.status === "KNOWN") {
+      expect(paymentOnly.monthlyCost.toFixed(2)).toBe("1250.00");
+      expect(paymentOnly.source).toBe("RECORDED");
+    }
+
+    const nothingRecorded = loanDebtServiceForMonth(
+      loan({ firstDueDate: null }),
+      "2026-02",
+    );
+    expect(nothingRecorded.status).toBe("UNKNOWN");
   });
 
   it("reports a loan without usable terms as unknown with what is missing", () => {

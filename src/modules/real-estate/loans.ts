@@ -115,10 +115,16 @@ const POSITIVE_MESSAGE = "La valeur doit être supérieure à zéro.";
 /** A required positive magnitude, using the shared two-decimal amount parser. */
 const positiveAmount = amount.refine((value) => value.greaterThan(0), POSITIVE_MESSAGE);
 
-/** An optional non-negative magnitude: empty has no business rule, a value is checked. */
+/** An optional positive magnitude: empty has no business rule, a value is checked. */
 const optionalPositiveAmount = optionalAmount.refine(
   (value) => value === null || value.greaterThan(0),
   POSITIVE_MESSAGE,
+);
+
+/** Insurance may be zero (explicit no-insurance from the registry); negative is refused. */
+const optionalNonNegativeAmount = optionalAmount.refine(
+  (value) => value === null || value.greaterThanOrEqualTo(0),
+  "La valeur ne peut pas être négative.",
 );
 
 /**
@@ -138,7 +144,7 @@ const loanFields = z.object({
   interestRate: optionalPositiveAmount,
   termMonths: optionalInt,
   paymentAmount: optionalPositiveAmount,
-  insuranceAmount: optionalPositiveAmount,
+  insuranceAmount: optionalNonNegativeAmount,
   startDate: optionalDate,
   endDate: optionalDate,
   notes: optionalText(2000, "Les notes sont limitées à 2000 caractères."),

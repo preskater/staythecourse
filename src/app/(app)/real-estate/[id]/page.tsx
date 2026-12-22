@@ -719,7 +719,7 @@ export default async function PropertyDetailPage({
 
       <Card
         title="Supprimer le bien"
-        description="La suppression efface le bien, ses flux et ses prêts. Elle est définitive et ne produit aucun gain : pour conserver l'historique, enregistrez plutôt une cession."
+        description="La suppression efface le bien, ses flux, ses valorisations et ses échéances. Les prêts rattachés restent dans le registre des prêts, sans bien. Elle est définitive et ne produit aucun gain : pour conserver l'historique, enregistrez plutôt une cession."
       >
         <RemovePropertyButton property={removable} afterDelete="list" allowSell={false} />
       </Card>

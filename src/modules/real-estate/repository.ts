@@ -11,7 +11,19 @@ import {
   type PropertySummary,
   type PropertyValuation,
 } from "./domain";
-import type { LoanSummary } from "./loans";
+import {
+  archivePropertyLoan,
+  createLoan as createRegistryLoan,
+  findLoan as findRegistryLoan,
+  listPropertyLoans,
+  updateLoan as updateRegistryLoan,
+} from "@/modules/loans/repository";
+import {
+  toPropertyLoanView,
+  toRegistryLoanUpdate,
+  toRegistryLoanWrite,
+} from "./loan-adapter";
+import type { LoanSummary, ValidatedLoanInput } from "./loans";
 import type { DueCashflow } from "./alerts";
 import type { CalendarCashflow } from "./calendar";
 import type {
@@ -277,10 +289,6 @@ export async function getPropertyDetail(
         select: CASHFLOW_SELECT,
         orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
       },
-      loans: {
-        select: LOAN_SELECT,
-        orderBy: [{ startDate: "asc" }, { label: "asc" }],
-      },
     },
   });
 
@@ -290,7 +298,11 @@ export async function getPropertyDetail(
 
   const cashflows = row.cashflows.map(toCashflowDetail);
   const summary = toPropertySummary(row, cashflows);
-  const loans = row.loans.map(toLoanSummary);
+  const registryLoans = await listPropertyLoans(viewer.workspaceId, { propertyId });
+  const loans = registryLoans.flatMap((loan) => {
+    const view = toPropertyLoanView(loan);
+    return view ? [view] : [];
+  });
   const analysis = computeSaleAnalysis({
     currency: summary.priceCurrency,
     purchasePrice: summary.purchasePrice,
@@ -455,7 +467,9 @@ export async function updateProperty(
 }
 
 /**
- * Deletes a property and, by the schema's cascades, its cashflows and loans.
+ * Deletes a property and, by the schema's cascades, its cashflows, valuations and
+ * events. Since M21-06 its loans live in the unified registry with
+ * `onDelete: SetNull`: they stay there, detached from the deleted property.
  *
  * A sale is **not** a deletion: the property keeps its history and its sale figures.
  * This function is only called when the owner explicitly chooses to erase the record.
@@ -611,72 +625,16 @@ export async function listDueCashflows(
   }));
 }
 
-/** Real-estate financing. Every query is scoped to the workspace through the property. */
+/** Real-estate financing (M21-06): reads and writes the unified Loan registry. */
 
-const LOAN_SELECT = {
-  id: true,
-  propertyId: true,
-  label: true,
-  currency: true,
-  initialPrincipal: true,
-  outstandingBalance: true,
-  balanceAsOf: true,
-  interestRate: true,
-  termMonths: true,
-  paymentAmount: true,
-  insuranceAmount: true,
-  startDate: true,
-  endDate: true,
-  notes: true,
-} as const;
-
-type LoanRow = {
-  id: string;
-  propertyId: string;
-  label: string;
-  currency: string;
-  initialPrincipal: DecimalLike;
-  outstandingBalance: DecimalLike | null;
-  balanceAsOf: Date | null;
-  interestRate: DecimalLike | null;
-  termMonths: number | null;
-  paymentAmount: DecimalLike | null;
-  insuranceAmount: DecimalLike | null;
-  startDate: Date | null;
-  endDate: Date | null;
-  notes: string | null;
-};
-
-function toLoanSummary(row: LoanRow): LoanSummary {
-  const decimal = (value: DecimalLike | null): Decimal | null =>
-    value === null ? null : new Decimal(value.toString());
-
-  return {
-    id: row.id,
-    propertyId: row.propertyId,
-    label: row.label,
-    currency: assertCurrency(row.currency),
-    initialPrincipal: new Decimal(row.initialPrincipal.toString()),
-    outstandingBalance: decimal(row.outstandingBalance),
-    balanceAsOf: row.balanceAsOf,
-    interestRate: decimal(row.interestRate),
-    termMonths: row.termMonths,
-    paymentAmount: decimal(row.paymentAmount),
-    insuranceAmount: decimal(row.insuranceAmount),
-    startDate: row.startDate,
-    endDate: row.endDate,
-    notes: row.notes,
-  };
-}
+export type LoanWriteInput = ValidatedLoanInput;
 
 export async function listLoans(workspaceId: string): Promise<LoanSummary[]> {
-  const rows = await getPrisma().propertyLoan.findMany({
-    where: { property: { workspaceId } },
-    orderBy: [{ propertyId: "asc" }, { label: "asc" }],
-    select: LOAN_SELECT,
+  const rows = await listPropertyLoans(workspaceId);
+  return rows.flatMap((loan) => {
+    const view = toPropertyLoanView(loan);
+    return view ? [view] : [];
   });
-
-  return rows.map(toLoanSummary);
 }
 
 /** Owner-scoped loan lookup: a form identifier is never trusted. */
@@ -684,57 +642,22 @@ export async function findLoan(
   workspaceId: string,
   loanId: string,
 ): Promise<LoanSummary | null> {
-  const row = await getPrisma().propertyLoan.findFirst({
-    where: { id: loanId, property: { workspaceId } },
-    select: LOAN_SELECT,
-  });
-
-  return row ? toLoanSummary(row) : null;
-}
-
-export type LoanWriteInput = {
-  propertyId: string;
-  label: string;
-  currency: Currency;
-  initialPrincipal: Decimal;
-  outstandingBalance: Decimal | null;
-  balanceAsOf: Date | null;
-  interestRate: Decimal | null;
-  termMonths: number | null;
-  paymentAmount: Decimal | null;
-  insuranceAmount: Decimal | null;
-  startDate: Date | null;
-  endDate: Date | null;
-  notes: string | null;
-};
-
-/** Persists a loan's fields. Amounts are stored as exact two-decimal strings. */
-function toLoanData(input: LoanWriteInput) {
-  const amount = (value: Decimal | null): string | null =>
-    value === null ? null : value.toFixed(2);
-
-  return {
-    label: input.label.trim(),
-    currency: input.currency,
-    initialPrincipal: input.initialPrincipal.toFixed(2),
-    outstandingBalance: amount(input.outstandingBalance),
-    balanceAsOf: input.balanceAsOf,
-    interestRate: amount(input.interestRate),
-    termMonths: input.termMonths,
-    paymentAmount: amount(input.paymentAmount),
-    insuranceAmount: amount(input.insuranceAmount),
-    startDate: input.startDate,
-    endDate: input.endDate,
-    notes: input.notes,
-  };
+  const row = await findRegistryLoan(workspaceId, loanId);
+  if (!row || row.archived || row.propertyId === null) {
+    return null;
+  }
+  return toPropertyLoanView(row);
 }
 
 export async function createLoan(
+  workspaceId: string,
   input: LoanWriteInput,
+  userId: string | null = null,
 ): Promise<{ id: string }> {
-  return getPrisma().propertyLoan.create({
-    data: { propertyId: input.propertyId, ...toLoanData(input) },
-    select: { id: true },
+  return createRegistryLoan({
+    workspaceId,
+    userId,
+    ...toRegistryLoanWrite(input),
   });
 }
 
@@ -744,20 +667,19 @@ export async function updateLoan(
   loanId: string,
   input: LoanWriteInput,
 ): Promise<boolean> {
-  const { count } = await getPrisma().propertyLoan.updateMany({
-    where: { id: loanId, property: { workspaceId } },
-    data: { propertyId: input.propertyId, ...toLoanData(input) },
-  });
-
-  return count === 1;
+  const existing = await findRegistryLoan(workspaceId, loanId);
+  if (!existing || existing.archived || existing.propertyId === null) {
+    return false;
+  }
+  return updateRegistryLoan(workspaceId, loanId, toRegistryLoanUpdate(existing, input));
 }
 
+/**
+ * The property page's delete gesture archives the registry loan (M21-06): nothing is
+ * hard-deleted and the legacy PropertyLoan row stays untouched.
+ */
 export async function deleteLoan(workspaceId: string, loanId: string): Promise<boolean> {
-  const { count } = await getPrisma().propertyLoan.deleteMany({
-    where: { id: loanId, property: { workspaceId } },
-  });
-
-  return count === 1;
+  return archivePropertyLoan(workspaceId, loanId);
 }
 
 /**

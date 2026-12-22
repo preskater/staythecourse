@@ -67,7 +67,8 @@ const {
   updateGoal,
   updateTransaction,
 } = await import("./budget/repository");
-const { deleteLoan, findProperty, updateProperty } = await import("./real-estate/repository");
+const { createLoan: createPropertyLoan, deleteLoan, findProperty, updateProperty } =
+  await import("./real-estate/repository");
 const {
   createClient,
   createProject,
@@ -93,6 +94,7 @@ const {
   listAffordabilityTransactions,
   listLoanPayments,
   listLoanPaymentCandidates,
+  listPropertyLoans,
   listSelectableLoans,
   listWorkspaceLoanPayments,
   setLoanArchived,
@@ -173,8 +175,54 @@ describe("real-estate", () => {
     expect(createValuationMock).not.toHaveBeenCalled();
 
     expect(await deleteLoan(FOREIGN, "loan-1")).toBe(false);
-    // A loan has no workspace column: the filter goes through its property.
-    expect(where(deleteManyMock)).toEqual({ id: "loan-1", property: { workspaceId: FOREIGN } });
+    // Property loans live in the unified registry since M21-06: the delete gesture
+    // archives a workspace-scoped property-backed loan, never a hard delete.
+    expect(lastWhere(updateManyMock)).toEqual({
+      id: "loan-1",
+      workspaceId: FOREIGN,
+      propertyId: { not: null },
+      archivedAt: null,
+    });
+    expect(updateManyMock.mock.calls.at(-1)?.[0]).toMatchObject({
+      data: { archivedAt: expect.any(Date) },
+    });
+  });
+
+  it("writes a property loan into the registry with the legacy fields mapped", async () => {
+    createMock.mockResolvedValue({ id: "loan-1" });
+
+    await createPropertyLoan(
+      "ws-1",
+      {
+        propertyId: "property-1",
+        label: "Crédit de test",
+        currency: "EUR",
+        initialPrincipal: new Decimal("250000.00"),
+        outstandingBalance: null,
+        balanceAsOf: null,
+        interestRate: new Decimal("3.45"),
+        termMonths: 240,
+        paymentAmount: new Decimal("1250.00"),
+        insuranceAmount: new Decimal("45.00"),
+        startDate: null,
+        endDate: null,
+        notes: null,
+      },
+      "user-1",
+    );
+
+    expect(createMock.mock.calls[0][0].data).toMatchObject({
+      workspaceId: "ws-1",
+      userId: "user-1",
+      propertyId: "property-1",
+      purpose: "REAL_ESTATE_INVESTMENT",
+      annualRate: "3.4500",
+      recordedPaymentAmount: "1250.00",
+      recordedInsuranceAmount: "45.00",
+      insuranceMode: "FIXED_MONTHLY",
+      insuranceMonthlyAmount: "45.00",
+      firstDueDate: null,
+    });
   });
 });
 
@@ -404,6 +452,22 @@ describe("loans", () => {
 
     expect(await setLoanArchived(FOREIGN, "loan-1", true)).toBe(false);
     expect(lastWhere(updateManyMock)).toEqual({ id: "loan-1", workspaceId: FOREIGN });  });
+
+  it("lists only non-archived property-backed loans, optionally for one property", async () => {
+    expect(await listPropertyLoans("ws-1")).toEqual([]);
+    expect(where(findManyMock)).toEqual({
+      workspaceId: "ws-1",
+      archivedAt: null,
+      propertyId: { not: null },
+    });
+
+    expect(await listPropertyLoans("ws-1", { propertyId: "property-1" })).toEqual([]);
+    expect(lastWhere(findManyMock)).toEqual({
+      workspaceId: "ws-1",
+      archivedAt: null,
+      propertyId: "property-1",
+    });
+  });
 });
 
 describe("loan payment links", () => {

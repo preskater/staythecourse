@@ -377,18 +377,22 @@ asked for: a cascade here would silently change what a property is worth.
   its currency). They are **archived**, never deleted: an archived account leaves the
   entry forms and the alert engine and keeps its history readable; restoring clears the
   stamp. Accounts and categories are managed in the « Comptes » tab.
-- **Property financing** is kept apart from operating cashflow on purpose. A
-  `PropertyLoan` describes the money that funds a property: a positive
-  `initialPrincipal`, an optional stored `outstandingBalance` with its observation date
-  (`balanceAsOf`), an optional positive interest rate (a percentage), an optional term
-  in months, optional monthly `paymentAmount` and `insuranceAmount`, and optional start
-  and end dates. A loan carries its own explicit currency and is owner-scoped through
-  its property. **None of these amounts feeds `computePropertyTotals`**: interest,
-  principal and insurance are the cost of owning the asset, not its operating result,
-  and the same money already appears in the budget, so adding them to the cashflow
-  totals would double-count it. A missing figure — a balance, a rate, a term — reads
-  « inconnu », never zero. Currencies are never converted: financing is totalled per
-  currency.
+- **Property financing** is kept apart from operating cashflow on purpose. Since
+  M21-06 the property financing view reads the unified `Loan` registry (non-archived
+  loans with a `propertyId`) through the real-estate adapter (`real-estate/loans.ts`):
+  the engine schedule provides payment and insurance when terms allow, otherwise the
+  bank-stated `recordedPaymentAmount` / `recordedInsuranceAmount` copied from the
+  legacy loan are used — a partial legacy loan stays « inconnu » and gets no invented
+  schedule. The legacy `PropertyLoan` table and rows are kept untouched as the
+  rollback path; `propertyId`, `endDate`, `legacyPropertyLoanId` (unique) and the
+  recorded amounts were added additively to `Loan`, and `npm run db:backfill-loans`
+  copies the legacy rows idempotently (see
+  `docs/operations/legacy-loan-unification.md`). **None of these amounts feeds
+  `computePropertyTotals`**: interest, principal and insurance are the cost of owning
+  the asset, not its operating result, and the same money already appears in the
+  budget, so adding them to the cashflow totals would double-count it. A missing
+  figure — a balance, a rate, a term — reads « inconnu », never zero. Currencies are
+  never converted: financing is totalled per currency.
 - **Property events** (RE-04) describe obligations that are not financial entries yet:
   a tax, an insurance premium, maintenance, a lease renewal, an inspection, a loan
   deadline or renovation work. An event carries a kind, a label, an optional calendar

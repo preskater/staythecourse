@@ -97,7 +97,10 @@ describe("createLoanAction", () => {
     expect(result.status).toBe("ok");
     expect(findPropertyMock).toHaveBeenCalledWith("ws-owner-1", "property-1");
     expect(createLoanMock).toHaveBeenCalledTimes(1);
-    const input = createLoanMock.mock.calls[0][0] as { initialPrincipal: Decimal };
+    // The loan is written into the unified registry with the session's workspace (M21-06).
+    expect(createLoanMock.mock.calls[0][0]).toBe("ws-owner-1");
+    expect(createLoanMock.mock.calls[0][2]).toBe("owner-1");
+    const input = createLoanMock.mock.calls[0][1] as { initialPrincipal: Decimal };
     expect(input.initialPrincipal.toFixed(2)).toBe("250000.00");
     expect(revalidatePathMock).toHaveBeenCalledWith("/real-estate");
   });

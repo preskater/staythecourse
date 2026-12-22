@@ -43,6 +43,10 @@ const LOAN_SELECT = {
   insuranceRate: true,
   fees: true,
   propertyId: true,
+  endDate: true,
+  legacyPropertyLoanId: true,
+  recordedPaymentAmount: true,
+  recordedInsuranceAmount: true,
   outstandingBalance: true,
   balanceAsOf: true,
   archivedAt: true,
@@ -70,6 +74,10 @@ type LoanRow = {
   insuranceRate: DecimalLike | null;
   fees: DecimalLike | null;
   propertyId: string | null;
+  endDate: Date | null;
+  legacyPropertyLoanId: string | null;
+  recordedPaymentAmount: DecimalLike | null;
+  recordedInsuranceAmount: DecimalLike | null;
   outstandingBalance: DecimalLike | null;
   balanceAsOf: Date | null;
   archivedAt: Date | null;
@@ -103,6 +111,10 @@ function toLoanSummary(row: LoanRow): LoanSummary {
     fees: decimal(row.fees),
     propertyId: row.propertyId,
     propertyName: row.property?.name ?? null,
+    endDate: row.endDate,
+    legacyPropertyLoanId: row.legacyPropertyLoanId,
+    recordedPaymentAmount: decimal(row.recordedPaymentAmount),
+    recordedInsuranceAmount: decimal(row.recordedInsuranceAmount),
     outstandingBalance: decimal(row.outstandingBalance),
     balanceAsOf: row.balanceAsOf,
     archived: row.archivedAt !== null,
@@ -186,6 +198,13 @@ function toLoanData(input: LoanWriteInput) {
     propertyId: input.propertyId,
     outstandingBalance: amountData(input.outstandingBalance),
     balanceAsOf: input.balanceAsOf,
+    ...("endDate" in input ? { endDate: input.endDate ?? null } : {}),
+    ...("recordedPaymentAmount" in input
+      ? { recordedPaymentAmount: amountData(input.recordedPaymentAmount ?? null) }
+      : {}),
+    ...("recordedInsuranceAmount" in input
+      ? { recordedInsuranceAmount: amountData(input.recordedInsuranceAmount ?? null) }
+      : {}),
   };
 }
 
@@ -228,6 +247,45 @@ export async function setLoanArchived(
   const { count } = await getPrisma().loan.updateMany({
     where: { id: loanId, workspaceId },
     data: { archivedAt: archived ? new Date() : null },
+  });
+
+  return count === 1;
+}
+
+/**
+ * Non-archived registry loans attached to a property (M21-06).
+ *
+ * Archived loans leave the property financing list and its totals while staying in
+ * the registry's history. An optional `propertyId` narrows the read to one property.
+ */
+export async function listPropertyLoans(
+  workspaceId: string,
+  options: { propertyId?: string } = {},
+): Promise<LoanSummary[]> {
+  const rows = await getPrisma().loan.findMany({
+    where: {
+      workspaceId,
+      archivedAt: null,
+      propertyId: options.propertyId ?? { not: null },
+    },
+    orderBy: [{ propertyId: "asc" }, { label: "asc" }],
+    select: LOAN_SELECT,
+  });
+
+  return rows.map(toLoanSummary);
+}
+
+/**
+ * Archives a property-backed loan of the workspace — the property page's delete
+ * gesture (M21-06). Never hard-deletes, and never touches a loan without a property.
+ */
+export async function archivePropertyLoan(
+  workspaceId: string,
+  loanId: string,
+): Promise<boolean> {
+  const { count } = await getPrisma().loan.updateMany({
+    where: { id: loanId, workspaceId, propertyId: { not: null }, archivedAt: null },
+    data: { archivedAt: new Date() },
   });
 
   return count === 1;

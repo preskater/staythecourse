@@ -16,6 +16,7 @@
     "db:seed": "prisma db seed",
     "db:verify-seed": "tsx prisma/verify-seed.ts",
     "db:cleanup": "tsx prisma/cleanup.ts",
+    "db:backfill-loans": "tsx prisma/backfill-legacy-loans.ts",
     "audit:operation": "tsx prisma/audit-operation.ts",
     "bank:sync": "tsx src/jobs/bank-sync-cli.ts",
     "db:studio": "prisma studio"

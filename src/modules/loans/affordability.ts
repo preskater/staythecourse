@@ -39,8 +39,11 @@ import { loanScheduleFor } from "./reimbursement";
  *   contributes the schedule period due in the current owner month (interest +
  *   principal + insurance, so deferred months use their actual lower instalment); no
  *   period that month means 0 (loan not started or schedule ended). A recorded
- *   snapshot balance of zero means settled (recorded 0). A loan without usable terms
- *   makes the contribution unknown (`INSUFFICIENT_DATA`), never zero. Loans in another
+ *   snapshot balance of zero means settled (recorded 0). When no schedule is usable
+ *   (for example a migrated property loan without a first due date), a bank-stated
+ *   `recordedPaymentAmount` + `recordedInsuranceAmount` contributes as recorded —
+ *   never claimed to be derived from a schedule; without those recorded values the
+ *   contribution is unknown (`INSUFFICIENT_DATA`), never zero. Loans in another
  *   currency are excluded and disclosed, never converted.
  * - **New instalment.** Payment + insurance from the simulation schedule (#162).
  * - **Verdict.** Debt ratio = (existing debt service + new instalment) / income × 100,
@@ -194,7 +197,9 @@ export type LoanDebtServiceResult =
  *
  * A recorded zero snapshot balance means settled (recorded 0). Otherwise the
  * schedule period whose due date falls in `currentMonthKey` is used; no period that
- * month means the loan does not pay this month (0). Missing or invalid terms make
+ * month means the loan does not pay this month (0). When the schedule is not usable
+ * but the loan carries recorded payment/insurance amounts (a legacy property loan),
+ * those are summed as recorded. Missing or invalid terms without recorded values make
  * the contribution unknown, never zero.
  */
 export function loanDebtServiceForMonth(
@@ -214,25 +219,37 @@ export function loanDebtServiceForMonth(
   }
 
   const schedule = loanScheduleFor(loan);
-  if (!schedule.ok) {
+  if (schedule.ok) {
+    const period = schedule.schedule.periods.find(
+      (entry) => toDateOnlyString(entry.dueDate).slice(0, 7) === currentMonthKey,
+    );
+
     return {
       loanId: loan.id,
       label: loan.label,
-      status: "UNKNOWN",
-      missing: schedule.reason === "MISSING_TERMS" ? schedule.missing : [schedule.message],
+      status: "KNOWN",
+      monthlyCost: period?.totalPayment ?? new Decimal(0),
+      source: "DERIVED",
     };
   }
 
-  const period = schedule.schedule.periods.find(
-    (entry) => toDateOnlyString(entry.dueDate).slice(0, 7) === currentMonthKey,
-  );
+  if (loan.recordedPaymentAmount !== null || loan.recordedInsuranceAmount !== null) {
+    return {
+      loanId: loan.id,
+      label: loan.label,
+      status: "KNOWN",
+      monthlyCost: (loan.recordedPaymentAmount ?? new Decimal(0)).plus(
+        loan.recordedInsuranceAmount ?? new Decimal(0),
+      ),
+      source: "RECORDED",
+    };
+  }
 
   return {
     loanId: loan.id,
     label: loan.label,
-    status: "KNOWN",
-    monthlyCost: period?.totalPayment ?? new Decimal(0),
-    source: "DERIVED",
+    status: "UNKNOWN",
+    missing: schedule.reason === "MISSING_TERMS" ? schedule.missing : [schedule.message],
   };
 }
 

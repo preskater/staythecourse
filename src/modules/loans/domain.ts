@@ -90,6 +90,14 @@ export type LoanSummary = {
   fees: Decimal | null;
   propertyId: string | null;
   propertyName: string | null;
+  /** Legacy PropertyLoan end date, kept for property financing indicators (M21-06). */
+  endDate: Date | null;
+  /** Legacy PropertyLoan identifier this row was backfilled from; null for new loans. */
+  legacyPropertyLoanId: string | null;
+  /** Bank-stated monthly payment from a legacy property loan; null when not recorded. */
+  recordedPaymentAmount: Decimal | null;
+  /** Bank-stated monthly insurance from a legacy property loan; null when not recorded. */
+  recordedInsuranceAmount: Decimal | null;
   /** Manual snapshot; `null` = not recorded. */
   outstandingBalance: Decimal | null;
   balanceAsOf: Date | null;
@@ -120,6 +128,13 @@ export type LoanWriteInput = {
   propertyId: string | null;
   outstandingBalance: Decimal | null;
   balanceAsOf: Date | null;
+  /**
+   * Legacy-compatible fields (M21-06). Only property-backed writes set them; an
+   * omitted key leaves the stored value untouched on update and null on create.
+   */
+  endDate?: Date | null;
+  recordedPaymentAmount?: Decimal | null;
+  recordedInsuranceAmount?: Decimal | null;
 };
 
 /** Longest term the form accepts: fifty years. A count, never a decimal. */
