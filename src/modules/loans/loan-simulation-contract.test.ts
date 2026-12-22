@@ -6,7 +6,10 @@ import {
   type AffordabilityMonth,
 } from "./affordability";
 import { amortiseLoan } from "./amortisation";
-import { serializeLoanSimulationResult } from "./loan-simulation-contract";
+import {
+  serializeAffordabilityAssessment,
+  serializeLoanSimulationResult,
+} from "./loan-simulation-contract";
 import { loanSimulationInputSchema, toLoanFormPrefill, toLoanTerms } from "./simulation";
 
 /** Fictitious values only; the reference fixture of M21-02. */
@@ -220,6 +223,61 @@ describe("serializeLoanSimulationResult", () => {
     });
     expect(result.affordability.missing).toEqual([]);
     expect(result.affordability.assumptions.length).toBeGreaterThan(0);
+  });
+
+  it("serialises a missing month as null and rounds the display percentage half-up", () => {
+    const missing = assessLoanAffordability({
+      currency: "EUR",
+      months: [
+        {
+          key: "2026-09",
+          income: new Decimal("3000"),
+          expenses: new Decimal("1000"),
+          incomeRowCount: 1,
+          expenseRowCount: 1,
+        },
+        {
+          key: "2026-10",
+          income: new Decimal("3000"),
+          expenses: new Decimal("1000"),
+          incomeRowCount: 1,
+          expenseRowCount: 1,
+        },
+        {
+          key: "2026-11",
+          income: new Decimal(0),
+          expenses: new Decimal("1000"),
+          incomeRowCount: 0,
+          expenseRowCount: 1,
+        },
+      ],
+      existingLoans: [],
+      newInstalment: new Decimal("500"),
+    });
+    const serialized = serializeAffordabilityAssessment(missing);
+
+    expect(serialized.verdict).toBe("INSUFFICIENT_DATA");
+    expect(serialized.inputs.income).toEqual({ value: null, source: "UNKNOWN" });
+    expect(serialized.months[2]).toEqual({
+      key: "2026-11",
+      income: null,
+      expenses: "1000.00",
+    });
+    expect(serialized.debtRatioPercent).toBeNull();
+    expect(serialized.remainingToLive).toBeNull();
+    expect(serialized.missing.length).toBeGreaterThan(0);
+
+    const repeating = assessLoanAffordability({
+      currency: "EUR",
+      months: assumeCompleteMonths().map((month) => ({
+        ...month,
+        income: new Decimal("3000"),
+        expenses: new Decimal("1000"),
+      })),
+      existingLoans: [],
+      newInstalment: new Decimal("2000"),
+    });
+    expect(serializeAffordabilityAssessment(repeating).debtRatioPercent).toBe("66.67");
   });
 
   it("serialises an unavailable verdict with nulls and the missing items", () => {

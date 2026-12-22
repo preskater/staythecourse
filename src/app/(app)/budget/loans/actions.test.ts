@@ -744,7 +744,11 @@ describe("simulateLoanAction", () => {
       },
     );
 
-    const result = await simulateLoanAction(VALID_SIMULATION);
+    // A workspace id sent by the browser is ignored: the session's workspace is read.
+    const result = await simulateLoanAction({
+      ...VALID_SIMULATION,
+      workspaceId: "ws-someone-else",
+    });
 
     expect(result.status).toBe("ok");
     if (result.status === "ok") {

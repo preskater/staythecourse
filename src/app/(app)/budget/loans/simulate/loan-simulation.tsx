@@ -558,15 +558,16 @@ export function LoanSimulation({
             </div>
 
             {simulation.affordability.verdict === "INSUFFICIENT_DATA" ? (
-              <div className="mt-3">
+              <div className="mt-3 flex flex-col gap-2">
                 <Notice tone="warning">
-                  <span className="block font-medium">Évaluation impossible</span>
-                  <ul className="mt-1 list-disc pl-5">
-                    {simulation.affordability.missing.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
+                  Évaluation impossible : les données manquantes sont listées ci-dessous.
+                  Aucun verdict n&apos;est rendu à leur place.
                 </Notice>
+                <ul className="list-disc pl-5 text-sm text-zinc-700 dark:text-zinc-300">
+                  {simulation.affordability.missing.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
               </div>
             ) : null}
 
