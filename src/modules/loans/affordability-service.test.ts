@@ -93,6 +93,10 @@ function loan(overrides: Partial<LoanSummary> = {}): LoanSummary {
     fees: null,
     propertyId: null,
     propertyName: null,
+    endDate: null,
+    legacyPropertyLoanId: null,
+    recordedPaymentAmount: null,
+    recordedInsuranceAmount: null,
     outstandingBalance: null,
     balanceAsOf: null,
     archived: false,
@@ -199,6 +203,37 @@ describe("runLoanAffordability", () => {
     expect(result.inputs.existingDebtService.source).toBe("DERIVED");
     expect(result.assumptions.join(" ")).toMatch(/1 prêt actif dans une autre devise/);
     expect(result.debtRatioPercent?.toFixed(2)).toBe("41.84");
+    expect(result.verdict).toBe("RISKY");
+  });
+
+  it("counts a migrated property loan through its recorded payment and insurance", async () => {
+    const { terms, schedule } = newLoan();
+    listLoansMock.mockResolvedValue([
+      loan({
+        id: "loan-legacy",
+        label: "Prêt immobilier migré",
+        annualRate: null,
+        termMonths: null,
+        firstDueDate: null,
+        paymentDay: null,
+        insuranceMode: "FIXED_MONTHLY",
+        insuranceMonthlyAmount: new Decimal("45.00"),
+        recordedPaymentAmount: new Decimal("1250.00"),
+        recordedInsuranceAmount: new Decimal("45.00"),
+      }),
+    ]);
+
+    const result = await runLoanAffordability({
+      viewer: VIEWER,
+      terms,
+      schedule,
+      now: NOW,
+    });
+
+    expect(result.inputs.existingDebtService).toEqual({
+      value: new Decimal("1295.00"),
+      source: "RECORDED",
+    });
     expect(result.verdict).toBe("RISKY");
   });
 

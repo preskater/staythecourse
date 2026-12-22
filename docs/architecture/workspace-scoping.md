@@ -22,7 +22,9 @@ Child tables (`PropertyLoan`, `PropertyCashflow`, `LoanPayment`, `ProjectSnapsho
 get no column: they are only reachable through their property, loan, connection or cost
 entry, which carries it. `LoanPayment` reads are additionally filtered by the linked
 transaction's (and its account's) record visibility, so a loan page never exposes
-another member's private operation.
+another member's private operation. `PropertyLoan` is kept untouched as the rollback
+path since M21-06; the application reads and writes property financing in `Loan`,
+which carries `workspaceId` directly (M21-06).
 
 ## Verify on a copy before production
 

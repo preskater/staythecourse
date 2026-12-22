@@ -361,8 +361,9 @@ export async function createLoanAction(values: unknown): Promise<ActionResult> {
   }
 
   try {
-    // `input.propertyId` is the identifier just looked up for this owner.
-    await createLoan(input);
+    // `input.propertyId` is the identifier just looked up for this owner; the loan is
+    // written into the unified registry since M21-06.
+    await createLoan(user.workspace.id, input, user.id);
   } catch (error) {
     return unexpectedResult("createLoan", error);
   }

@@ -31,9 +31,10 @@ import type { LoanSummary } from "./loans";
  *   property without a cashflow in the window is reported as "no data", not as zeros.
  * - **Double counting**: `resolveCashflowAmount` keeps a transaction-linked entry to a
  *   single amount, exactly like the property totals.
- * - **Financing**: read from the loan records only (`PropertyLoan`), never from the
- *   cashflow entries: a loan payment is not an operating expense. The cost is spread
- *   over the months the loan is active inside the window.
+ * - **Financing**: read from the loan records only (the unified `Loan` registry
+ *   through the real-estate adapter since M21-06), never from the cashflow entries: a
+ *   loan payment is not an operating expense. The cost is spread over the months the
+ *   loan is active inside the window.
  */
 
 /** Query value of the twelve-month window that ends with the current month. */

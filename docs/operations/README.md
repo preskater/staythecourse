@@ -10,6 +10,7 @@ are used to inspect and drive them. Nothing here is quoted from memory.
 | --- | --- |
 | Install the project on a workstation | [Local setup](./local-setup.md) |
 | Ship a schema change | [Migration deployment](./migrations.md) |
+| Backfill legacy property loans into the unified registry (M21-06) | [Legacy loan unification](./legacy-loan-unification.md) |
 | Take a backup, prove it restores, or recover lost data | [Backup and restore](./backup-restore.md) |
 | Replace a provider token, or rotate a key or password | [Token and secret rotation](./token-rotation.md) |
 | Understand a failed, partial or stale synchronisation | [Failed synchronisation recovery](./failed-synchronisation.md) |
