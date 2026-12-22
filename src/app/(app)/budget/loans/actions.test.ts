@@ -9,6 +9,8 @@ const setLoanArchivedMock = vi.fn();
 const findLoanPaymentMock = vi.fn();
 const createLoanPaymentMock = vi.fn();
 const deleteLoanPaymentMock = vi.fn();
+const listLoansMock = vi.fn();
+const listAffordabilityTransactionsMock = vi.fn();
 const findTransactionMock = vi.fn();
 const findPropertyMock = vi.fn();
 const revalidatePathMock = vi.fn();
@@ -25,11 +27,13 @@ vi.mock("@/modules/loans/repository", () => ({
   findLoanPayment: (...args: unknown[]) => findLoanPaymentMock(...args),
   createLoanPayment: (...args: unknown[]) => createLoanPaymentMock(...args),
   deleteLoanPayment: (...args: unknown[]) => deleteLoanPaymentMock(...args),
-  listLoans: vi.fn(),
+  listLoans: (...args: unknown[]) => listLoansMock(...args),
   listSelectableLoans: vi.fn(),
   listLoanPayments: vi.fn(),
   listWorkspaceLoanPayments: vi.fn(),
   listLoanPaymentCandidates: vi.fn(),
+  listAffordabilityTransactions: (...args: unknown[]) =>
+    listAffordabilityTransactionsMock(...args),
 }));
 vi.mock("@/modules/budget/repository", () => ({
   findTransaction: (...args: unknown[]) => findTransactionMock(...args),
@@ -102,6 +106,8 @@ beforeEach(() => {
   setLoanArchivedMock.mockResolvedValue(true);
   findPropertyMock.mockResolvedValue({ id: "property-1", name: "Bien de test" });
   findLoanMock.mockResolvedValue({ id: "loan-1", propertyId: null });
+  listLoansMock.mockResolvedValue([]);
+  listAffordabilityTransactionsMock.mockResolvedValue([]);
 });
 
 describe("createLoanAction", () => {
@@ -696,6 +702,9 @@ describe("simulateLoanAction", () => {
       expect(result.simulation.years).toHaveLength(21);
       expect(result.simulation.years[0].year).toBe(2026);
       expect(result.simulation.years[20].year).toBe(2046);
+      // No budget rows are mocked here: the verdict must be "insufficient data", never guessed.
+      expect(result.simulation.affordability.verdict).toBe("INSUFFICIENT_DATA");
+      expect(result.simulation.affordability.missing.length).toBeGreaterThan(0);
     }
 
     expect(findPropertyMock).not.toHaveBeenCalled();
@@ -705,6 +714,58 @@ describe("simulateLoanAction", () => {
     expect(createLoanPaymentMock).not.toHaveBeenCalled();
     expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
     expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
+
+  it("computes the affordability verdict server-side from three complete months of the session's data", async () => {
+    listAffordabilityTransactionsMock.mockImplementation(
+      (_viewer: unknown, options: { from: Date }) => {
+        const rows = [0, 1, 2].flatMap((offset) => {
+          const date = new Date(
+            Date.UTC(options.from.getUTCFullYear(), options.from.getUTCMonth() + offset, 15),
+          );
+          return [
+            {
+              type: "INCOME",
+              amount: new Decimal("4000.00"),
+              currency: "EUR",
+              operationDate: date,
+              transferGroupId: null,
+            },
+            {
+              type: "EXPENSE",
+              amount: new Decimal("-1500.00"),
+              currency: "EUR",
+              operationDate: date,
+              transferGroupId: null,
+            },
+          ];
+        });
+        return Promise.resolve(rows);
+      },
+    );
+
+    // A workspace id sent by the browser is ignored: the session's workspace is read.
+    const result = await simulateLoanAction({
+      ...VALID_SIMULATION,
+      workspaceId: "ws-someone-else",
+    });
+
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") {
+      expect(result.simulation.affordability.verdict).toBe("ACCEPTABLE");
+      expect(result.simulation.affordability.inputs.income.value).toBe("4000.00");
+      expect(result.simulation.affordability.inputs.realExpenses.value).toBe("1500.00");
+      expect(result.simulation.affordability.inputs.newInstalment).toEqual({
+        value: "1154.79",
+        source: "DERIVED",
+      });
+    }
+    expect(listAffordabilityTransactionsMock).toHaveBeenCalledWith(
+      { workspaceId: "ws-1", userId: "user-1" },
+      expect.objectContaining({ currency: "EUR" }),
+    );
+    expect(listLoansMock).toHaveBeenCalledWith("ws-1");
+    expect(recordAuditEventSafelyMock).not.toHaveBeenCalled();
   });
 
   it("refuses an invalid payload with field errors and no result", async () => {

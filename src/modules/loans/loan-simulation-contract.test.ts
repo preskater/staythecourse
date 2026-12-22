@@ -1,8 +1,15 @@
 import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
 import { nonPlainPaths } from "@/invariants/helpers";
+import {
+  assessLoanAffordability,
+  type AffordabilityMonth,
+} from "./affordability";
 import { amortiseLoan } from "./amortisation";
-import { serializeLoanSimulationResult } from "./loan-simulation-contract";
+import {
+  serializeAffordabilityAssessment,
+  serializeLoanSimulationResult,
+} from "./loan-simulation-contract";
 import { loanSimulationInputSchema, toLoanFormPrefill, toLoanTerms } from "./simulation";
 
 /** Fictitious values only; the reference fixture of M21-02. */
@@ -24,6 +31,16 @@ const VALID = {
   propertyId: "",
 };
 
+function assumeCompleteMonths(): AffordabilityMonth[] {
+  return ["2026-09", "2026-10", "2026-11"].map((key) => ({
+    key,
+    income: new Decimal("4000.00"),
+    expenses: new Decimal("1500.00"),
+    incomeRowCount: 1,
+    expenseRowCount: 1,
+  }));
+}
+
 function simulate(overrides: Record<string, unknown> = {}) {
   const parsed = loanSimulationInputSchema.safeParse({ ...VALID, ...overrides });
   if (!parsed.success) {
@@ -31,10 +48,18 @@ function simulate(overrides: Record<string, unknown> = {}) {
   }
   const terms = toLoanTerms(parsed.data);
   const schedule = amortiseLoan(terms);
+  const firstInsurance = schedule.periods[0]?.insurance ?? new Decimal(0);
+  const affordability = assessLoanAffordability({
+    currency: terms.currency,
+    months: assumeCompleteMonths(),
+    existingLoans: [],
+    newInstalment: schedule.totals.monthlyPayment.plus(firstInsurance),
+  });
   return serializeLoanSimulationResult({
     terms,
     schedule,
     prefill: toLoanFormPrefill(terms, parsed.data),
+    affordability,
   });
 }
 
@@ -170,6 +195,99 @@ describe("serializeLoanSimulationResult", () => {
 
     expect(result.effectiveAnnualRate).toBeNull();
     expect(result.totalFees).toBe("1000.00");
+  });
+
+  it("serialises the affordability verdict, inputs, sources and thresholds as plain strings", () => {
+    const result = simulate();
+
+    expect(result.affordability.verdict).toBe("ACCEPTABLE");
+    expect(result.affordability.currency).toBe("EUR");
+    expect(result.affordability.debtRatioPercent).toBe("28.87");
+    expect(result.affordability.remainingToLive).toBe("1345.21");
+    expect(result.affordability.inputs).toEqual({
+      income: { value: "4000.00", source: "RECORDED" },
+      realExpenses: { value: "1500.00", source: "RECORDED" },
+      existingDebtService: { value: "0.00", source: "RECORDED" },
+      newInstalment: { value: "1154.79", source: "DERIVED" },
+    });
+    expect(result.affordability.window).toEqual({
+      startKey: "2026-09",
+      endKey: "2026-11",
+    });
+    expect(result.affordability.months).toHaveLength(3);
+    expect(result.affordability.thresholds).toEqual({
+      maxDebtRatioPercent: "35.00",
+      minRemainingToLive: "1000.00",
+      minRemainingToLiveCurrency: "EUR",
+      remainingFloorApplicable: true,
+    });
+    expect(result.affordability.missing).toEqual([]);
+    expect(result.affordability.assumptions.length).toBeGreaterThan(0);
+  });
+
+  it("serialises a missing month as null and rounds the display percentage half-up", () => {
+    const missing = assessLoanAffordability({
+      currency: "EUR",
+      months: [
+        {
+          key: "2026-09",
+          income: new Decimal("3000"),
+          expenses: new Decimal("1000"),
+          incomeRowCount: 1,
+          expenseRowCount: 1,
+        },
+        {
+          key: "2026-10",
+          income: new Decimal("3000"),
+          expenses: new Decimal("1000"),
+          incomeRowCount: 1,
+          expenseRowCount: 1,
+        },
+        {
+          key: "2026-11",
+          income: new Decimal(0),
+          expenses: new Decimal("1000"),
+          incomeRowCount: 0,
+          expenseRowCount: 1,
+        },
+      ],
+      existingLoans: [],
+      newInstalment: new Decimal("500"),
+    });
+    const serialized = serializeAffordabilityAssessment(missing);
+
+    expect(serialized.verdict).toBe("INSUFFICIENT_DATA");
+    expect(serialized.inputs.income).toEqual({ value: null, source: "UNKNOWN" });
+    expect(serialized.months[2]).toEqual({
+      key: "2026-11",
+      income: null,
+      expenses: "1000.00",
+    });
+    expect(serialized.debtRatioPercent).toBeNull();
+    expect(serialized.remainingToLive).toBeNull();
+    expect(serialized.missing.length).toBeGreaterThan(0);
+
+    const repeating = assessLoanAffordability({
+      currency: "EUR",
+      months: assumeCompleteMonths().map((month) => ({
+        ...month,
+        income: new Decimal("3000"),
+        expenses: new Decimal("1000"),
+      })),
+      existingLoans: [],
+      newInstalment: new Decimal("2000"),
+    });
+    expect(serializeAffordabilityAssessment(repeating).debtRatioPercent).toBe("66.67");
+  });
+
+  it("serialises an unavailable verdict with nulls and the missing items", () => {
+    const result = simulate({ currency: "USD" });
+
+    expect(result.affordability.verdict).toBe("INSUFFICIENT_DATA");
+    expect(result.affordability.debtRatioPercent).not.toBeNull();
+    expect(result.affordability.remainingToLive).not.toBeNull();
+    expect(result.affordability.thresholds.remainingFloorApplicable).toBe(false);
+    expect(result.affordability.missing.join(" ")).toMatch(/USD/);
   });
 
   it("is plain data: no Decimal or Date crosses the boundary and JSON round-trips", () => {

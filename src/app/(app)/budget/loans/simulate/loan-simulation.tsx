@@ -5,6 +5,7 @@ import Decimal from "decimal.js";
 import { Fragment, useState } from "react";
 import { type Path, useForm, useWatch } from "react-hook-form";
 import {
+  Badge,
   Card,
   Field,
   Notice,
@@ -27,7 +28,10 @@ import {
   LOAN_PURPOSES,
   LOAN_PURPOSE_LABELS,
 } from "@/modules/loans/domain";
-import type { SerializedLoanSimulationResult } from "@/modules/loans/loan-simulation-contract";
+import type {
+  SerializedAffordabilityAssessment,
+  SerializedLoanSimulationResult,
+} from "@/modules/loans/loan-simulation-contract";
 import {
   loanSimulationInputSchema,
   type LoanSimulationInput,
@@ -53,6 +57,51 @@ function dateLabel(value: string): string {
 
 function rateLabel(value: string | null): string {
   return value === null ? "non calculable" : `${PERCENT_FORMAT.format(Number(value))} %`;
+}
+
+const AFFORDABILITY_VERDICT_LABELS: Record<
+  SerializedAffordabilityAssessment["verdict"],
+  string
+> = {
+  ACCEPTABLE: "Acceptable",
+  TIGHT: "Juste",
+  RISKY: "Risqué",
+  INSUFFICIENT_DATA: "Évaluation impossible",
+};
+
+const AFFORDABILITY_VERDICT_TONES: Record<
+  SerializedAffordabilityAssessment["verdict"],
+  "positive" | "warning" | "negative" | "neutral"
+> = {
+  ACCEPTABLE: "positive",
+  TIGHT: "warning",
+  RISKY: "negative",
+  INSUFFICIENT_DATA: "neutral",
+};
+
+const AFFORDABILITY_SOURCE_LABELS: Record<
+  SerializedAffordabilityAssessment["inputs"]["income"]["source"],
+  string
+> = {
+  RECORDED: "Enregistré",
+  DERIVED: "Calculé",
+  UNKNOWN: "Inconnu",
+};
+
+const PERCENT_TWO_FORMAT = new Intl.NumberFormat("fr-FR", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function percentTwo(value: string): string {
+  return `${PERCENT_TWO_FORMAT.format(Number(value))} %`;
+}
+
+function affordabilityValue(
+  input: SerializedAffordabilityAssessment["inputs"]["income"],
+  currency: Currency,
+): string {
+  return input.value === null ? "non renseigné" : money(input.value, currency);
 }
 
 function monthlyHint(simulation: SerializedLoanSimulationResult): string {
@@ -488,6 +537,136 @@ export function LoanSimulation({
                 Aide à la décision : cette simulation ne constitue ni un conseil financier ni
                 un conseil fiscal. Vérifiez les conditions exactes (taux, assurance, frais)
                 auprès du prêteur.
+              </Notice>
+            </div>
+          </Card>
+
+          <Card
+            title="Accessibilité du prêt"
+            description="Évaluation indicative calculée sur le serveur à partir de vos revenus et dépenses enregistrés et de vos prêts existants. Chaque valeur indique sa source ; une donnée manquante n'est jamais remplacée par zéro."
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={AFFORDABILITY_VERDICT_TONES[simulation.affordability.verdict]}>
+                {AFFORDABILITY_VERDICT_LABELS[simulation.affordability.verdict]}
+              </Badge>
+              {simulation.affordability.verdict === "INSUFFICIENT_DATA" ? (
+                <span className="text-sm text-zinc-600 dark:text-zinc-400">
+                  Les données nécessaires ne sont pas toutes disponibles : aucun verdict
+                  n&apos;est rendu.
+                </span>
+              ) : null}
+            </div>
+
+            {simulation.affordability.verdict === "INSUFFICIENT_DATA" ? (
+              <div className="mt-3 flex flex-col gap-2">
+                <Notice tone="warning">
+                  Évaluation impossible : les données manquantes sont listées ci-dessous.
+                  Aucun verdict n&apos;est rendu à leur place.
+                </Notice>
+                <ul className="list-disc pl-5 text-sm text-zinc-700 dark:text-zinc-300">
+                  {simulation.affordability.missing.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {simulation.affordability.debtRatioPercent !== null ||
+            simulation.affordability.remainingToLive !== null ? (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {simulation.affordability.debtRatioPercent !== null ? (
+                  <StatCard
+                    label="Taux d'endettement"
+                    value={percentTwo(simulation.affordability.debtRatioPercent)}
+                    hint={`Plafond documenté : ${percentTwo(simulation.affordability.thresholds.maxDebtRatioPercent)} (inclus).`}
+                  />
+                ) : null}
+                {simulation.affordability.remainingToLive !== null ? (
+                  <StatCard
+                    label="Reste à vivre mensuel"
+                    value={money(
+                      simulation.affordability.remainingToLive,
+                      simulation.currency,
+                    )}
+                    tone={
+                      simulation.affordability.remainingToLive.startsWith("-")
+                        ? "negative"
+                        : "neutral"
+                    }
+                    hint={
+                      simulation.affordability.thresholds.remainingFloorApplicable
+                        ? `Seuil minimal : ${money(
+                            simulation.affordability.thresholds.minRemainingToLive,
+                            simulation.affordability.thresholds.minRemainingToLiveCurrency,
+                          )} par mois (inclus).`
+                        : `Comparaison au seuil indisponible en ${simulation.currency} : seul ${simulation.affordability.thresholds.minRemainingToLiveCurrency} dispose d'un seuil documenté.`
+                    }
+                  />
+                ) : null}
+              </div>
+            ) : null}
+
+            <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
+              Seuils documentés : taux d&apos;endettement maximal{" "}
+              {percentTwo(simulation.affordability.thresholds.maxDebtRatioPercent)} (inclus) ;
+              reste à vivre minimal{" "}
+              {money(
+                simulation.affordability.thresholds.minRemainingToLive,
+                simulation.affordability.thresholds.minRemainingToLiveCurrency,
+              )}{" "}
+              par mois (inclus, appliqué uniquement en{" "}
+              {simulation.affordability.thresholds.minRemainingToLiveCurrency}).
+              {simulation.affordability.thresholds.remainingFloorApplicable
+                ? null
+                : ` Aucun seuil de reste à vivre n'est documenté pour ${simulation.currency}.`}
+            </p>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <StatCard
+                label="Revenus mensuels (moyenne 3 mois)"
+                value={affordabilityValue(
+                  simulation.affordability.inputs.income,
+                  simulation.currency,
+                )}
+                hint={`Source : ${AFFORDABILITY_SOURCE_LABELS[simulation.affordability.inputs.income.source]} · mois ${simulation.affordability.window.startKey} → ${simulation.affordability.window.endKey}`}
+              />
+              <StatCard
+                label="Dépenses réelles (moyenne 3 mois)"
+                value={affordabilityValue(
+                  simulation.affordability.inputs.realExpenses,
+                  simulation.currency,
+                )}
+                hint={`Source : ${AFFORDABILITY_SOURCE_LABELS[simulation.affordability.inputs.realExpenses.source]} · mois ${simulation.affordability.window.startKey} → ${simulation.affordability.window.endKey}`}
+              />
+              <StatCard
+                label="Dette existante (mensualité)"
+                value={affordabilityValue(
+                  simulation.affordability.inputs.existingDebtService,
+                  simulation.currency,
+                )}
+                hint={`Source : ${AFFORDABILITY_SOURCE_LABELS[simulation.affordability.inputs.existingDebtService.source]}`}
+              />
+              <StatCard
+                label="Nouvelle mensualité (assurance comprise)"
+                value={affordabilityValue(
+                  simulation.affordability.inputs.newInstalment,
+                  simulation.currency,
+                )}
+                hint={`Source : ${AFFORDABILITY_SOURCE_LABELS[simulation.affordability.inputs.newInstalment.source]}`}
+              />
+            </div>
+
+            <ul className="mt-4 flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+              {simulation.affordability.assumptions.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+
+            <div className="mt-3">
+              <Notice tone="info">
+                Aide à la décision fondée sur vos propres données budgétaires : elle ne
+                constitue ni un conseil financier, ni un conseil fiscal, ni un conseil
+                juridique.
               </Notice>
             </div>
           </Card>
