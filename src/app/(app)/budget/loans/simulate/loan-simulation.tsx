@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Decimal from "decimal.js";
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { type Path, useForm, useWatch } from "react-hook-form";
 import {
   Badge,
@@ -171,25 +171,40 @@ export function LoanSimulation({
   const [submittedPayload, setSubmittedPayload] = useState<LoanSimulationInput | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  // Bumped on every edit and new request: an answer from an older request is ignored.
+  const operationRef = useRef(0);
 
   const { errors } = form.formState;
   const insuranceMode = useWatch({ control: form.control, name: "insuranceMode" });
 
   // A stale result next to edited inputs would mislead: any change clears it.
   function clearStaleResult(): void {
-    if (simulation || showCreate || result || exportError) {
-      setSimulation(null);
-      setShowCreate(false);
-      setResult(null);
-      setSubmittedPayload(null);
-      setExportError(null);
+    operationRef.current += 1;
+    if (
+      !simulation &&
+      !showCreate &&
+      !result &&
+      !submittedPayload &&
+      !exportError &&
+      !pending &&
+      !exporting
+    ) {
+      return;
     }
+    setSimulation(null);
+    setShowCreate(false);
+    setResult(null);
+    setSubmittedPayload(null);
+    setExportError(null);
+    setPending(false);
+    setExporting(false);
   }
 
   async function exportSchedule(): Promise<void> {
     if (!submittedPayload) {
       return;
     }
+    const requestId = ++operationRef.current;
     setExporting(true);
     setExportError(null);
     try {
@@ -198,11 +213,17 @@ export function LoanSimulation({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(submittedPayload),
       });
+      if (operationRef.current !== requestId) {
+        return;
+      }
       if (!response.ok) {
         setExportError("L'export de l'échéancier a échoué. Réessayez dans un instant.");
         return;
       }
       const blob = await response.blob();
+      if (operationRef.current !== requestId) {
+        return;
+      }
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -212,13 +233,18 @@ export function LoanSimulation({
       anchor.remove();
       URL.revokeObjectURL(url);
     } catch {
-      setExportError("L'export de l'échéancier a échoué. Réessayez dans un instant.");
+      if (operationRef.current === requestId) {
+        setExportError("L'export de l'échéancier a échoué. Réessayez dans un instant.");
+      }
     } finally {
-      setExporting(false);
+      if (operationRef.current === requestId) {
+        setExporting(false);
+      }
     }
   }
 
-  const submit = form.handleSubmit(async (values) => {
+  async function submitValues(values: LoanSimulationInput): Promise<void> {
+    const requestId = ++operationRef.current;
     setPending(true);
     setResult(null);
     setSimulation(null);
@@ -239,6 +265,9 @@ export function LoanSimulation({
 
     try {
       const outcome = await simulateLoanAction(payload);
+      if (operationRef.current !== requestId) {
+        return;
+      }
       setResult(outcome);
 
       if (outcome.status === "ok") {
@@ -254,18 +283,29 @@ export function LoanSimulation({
         }
       }
     } catch {
-      setResult({
-        status: "error",
-        message: "La simulation n'a pas pu être calculée. Réessayez dans un instant.",
-      });
+      if (operationRef.current === requestId) {
+        setResult({
+          status: "error",
+          message: "La simulation n'a pas pu être calculée. Réessayez dans un instant.",
+        });
+      }
     } finally {
-      setPending(false);
+      if (operationRef.current === requestId) {
+        setPending(false);
+      }
     }
-  });
+  }
 
   return (
     <>
-      <form onSubmit={submit} onChange={clearStaleResult} noValidate className="flex flex-col gap-4">
+      <form
+        onSubmit={(event) => {
+          void form.handleSubmit(submitValues)(event);
+        }}
+        onChange={clearStaleResult}
+        noValidate
+        className="flex flex-col gap-4"
+      >
         {result && result.status !== "ok" ? (
           <Notice tone="error">{result.message}</Notice>
         ) : null}

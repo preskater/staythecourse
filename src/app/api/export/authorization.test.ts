@@ -223,4 +223,17 @@ describe("module gate", () => {
     expect(response.status).toBe(404);
     expect(listPropertiesMock).not.toHaveBeenCalled();
   });
+
+  it("keeps answering 404 for a disabled budget module on loans", async () => {
+    listMembershipsMock.mockResolvedValue([
+      { ...membership("OWNER"), modules: ["real-estate"] },
+    ]);
+
+    const response = await loansRoute.GET(
+      new Request("http://test.local/api/export/loans"),
+    );
+
+    expect(response.status).toBe(404);
+    expect(listLoansForExportMock).not.toHaveBeenCalled();
+  });
 });

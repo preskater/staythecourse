@@ -7,6 +7,7 @@ import {
 } from "./amortisation";
 import type { LoanFormValues } from "./domain";
 import {
+  simulationFieldName,
   toLoanFormPrefill,
   toLoanTerms,
   type ValidatedLoanSimulationInput,
@@ -32,12 +33,6 @@ export type LoanSimulationOutcome =
       prefill: LoanFormValues;
     }
   | LoanSimulationRefusal;
-
-/** Engine field names mapped back to the form's field names. */
-const FIELD_NAMES: Record<string, string> = {
-  termMonths: "termValue",
-  firstDueDate: "firstDueMonth",
-};
 
 export async function runLoanSimulation(input: {
   workspaceId: string;
@@ -81,7 +76,7 @@ export async function runLoanSimulation(input: {
       const issue = error.issues[0];
       return {
         ok: false,
-        field: FIELD_NAMES[issue.field] ?? issue.field,
+        field: simulationFieldName(issue.field),
         message: issue.message,
       };
     }

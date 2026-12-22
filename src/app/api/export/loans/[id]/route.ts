@@ -15,9 +15,10 @@ const NO_STORE = { "Cache-Control": "no-store" };
  *
  * Session, export permission, active budget module and workspace scoping come first:
  * a foreign or unknown identifier is a 404. The schedule comes from the #162 engine;
- * a loan without usable terms answers 422 with the missing fields and no file — no
- * schedule is invented. The audit entry carries identifiers and counts only. The
- * filename is fixed: no label, amount or identifier in it.
+ * a loan without usable terms answers 422 with the missing fields (or the engine's
+ * reason for invalid ones) and no file — no schedule is invented. Unrecorded fees
+ * leave the fees, total cost and TAEG cells empty. The audit entry carries identifiers
+ * and counts only. The filename is fixed: no label, amount or identifier in it.
  */
 export async function GET(
   _request: Request,
@@ -36,16 +37,19 @@ export async function GET(
 
   const schedule = loanScheduleFor(loan);
   if (!schedule.ok) {
+    const unavailable =
+      schedule.reason === "MISSING_TERMS"
+        ? { missing: schedule.missing }
+        : { missing: [], message: schedule.message };
     return Response.json(
-      {
-        error: "schedule_unavailable",
-        missing: schedule.reason === "MISSING_TERMS" ? schedule.missing : [],
-      },
+      { error: "schedule_unavailable", ...unavailable },
       { status: 422, headers: NO_STORE },
     );
   }
 
-  const { csv, rowCount } = buildLoanScheduleCsv(schedule.schedule);
+  const { csv, rowCount } = buildLoanScheduleCsv(schedule.schedule, {
+    feesKnown: loan.fees !== null,
+  });
 
   try {
     await recordAuditEvent({

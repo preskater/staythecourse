@@ -108,8 +108,21 @@ describe("POST /api/export/loans/simulate", () => {
     expect(JSON.stringify(metadata)).not.toMatch(/200000|Banque|3\.45/);
   });
 
+  it("accepts application/json with a charset parameter", async () => {
+    const response = await POST(
+      post(JSON.stringify(VALID), "application/json; charset=utf-8"),
+    );
+
+    expect(response.status).toBe(200);
+  });
+
   it("refuses a body that is not application/json", async () => {
-    for (const contentType of ["text/plain", "application/x-www-form-urlencoded", ""]) {
+    for (const contentType of [
+      "text/plain",
+      "application/x-www-form-urlencoded",
+      "application/jsonp",
+      "",
+    ]) {
       const response = await POST(post(JSON.stringify(VALID), contentType));
 
       expect(response.status).toBe(415);
@@ -117,6 +130,19 @@ describe("POST /api/export/loans/simulate", () => {
       expect(await response.json()).toEqual({ error: "unsupported_media_type" });
     }
     expect(recordAuditEventMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a body that is not valid UTF-8 with 400", async () => {
+    const response = await POST(
+      new Request("http://test.local/api/export/loans/simulate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: new Uint8Array([0xff, 0xfe]),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_body" });
   });
 
   it("refuses invalid JSON with 400", async () => {

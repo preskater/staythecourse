@@ -1209,7 +1209,11 @@ simulation form (`application/json` only, 16 KiB cap), validates it again and re
 the schedule server-side without storing anything. Both require the `export` permission
 and the `budget` module, use fixed filenames (`echeancier-pret.csv`,
 `simulation-pret.csv`) and audit `export.loans` with identifiers and row counts only —
-never an amount or a label.
+never an amount or a label. When a stored loan has no recorded fees, the fees, total
+cost and TAEG cells of the `TOTAL` row stay empty — fees are never assumed to be zero
+(period rows and the monthly payment do not depend on them). A stored loan without
+usable terms answers 422 `schedule_unavailable`, naming the missing fields or giving the
+engine's reason for invalid ones.
 
 Two conventions of the data apply to the files. An **unknown value is an empty
 cell**, never a zero: a goal whose amount cannot be read exports blank numeric

@@ -9,6 +9,7 @@ import {
 import { buildLoanScheduleCsv } from "@/modules/loans/schedule-csv";
 import {
   loanSimulationInputSchema,
+  simulationFieldName,
   toLoanTerms,
 } from "@/modules/loans/simulation";
 
@@ -16,6 +17,10 @@ export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 const MAX_BODY_BYTES = 16_384;
+
+function isJsonContentType(value: string | null): boolean {
+  return value?.split(";")[0]?.trim().toLowerCase() === "application/json";
+}
 
 async function readLimitedText(request: Request, maxBytes: number): Promise<string | null> {
   const declared = Number(request.headers.get("content-length"));
@@ -76,7 +81,7 @@ export async function POST(request: Request): Promise<Response> {
     return user;
   }
 
-  if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
+  if (!isJsonContentType(request.headers.get("content-type"))) {
     return Response.json({ error: "unsupported_media_type" }, { status: 415, headers: NO_STORE });
   }
 
@@ -112,7 +117,8 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof InvalidLoanTermsError) {
       const fieldErrors: Record<string, string[]> = {};
       for (const issue of error.issues) {
-        fieldErrors[issue.field] = [...(fieldErrors[issue.field] ?? []), issue.message];
+        const field = simulationFieldName(issue.field);
+        fieldErrors[field] = [...(fieldErrors[field] ?? []), issue.message];
       }
       return Response.json(
         { error: "invalid_simulation", fieldErrors },
@@ -122,7 +128,7 @@ export async function POST(request: Request): Promise<Response> {
     throw error;
   }
 
-  const { csv, rowCount } = buildLoanScheduleCsv(schedule);
+  const { csv, rowCount } = buildLoanScheduleCsv(schedule, { feesKnown: true });
 
   try {
     await recordAuditEvent({

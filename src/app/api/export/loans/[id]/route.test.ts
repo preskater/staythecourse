@@ -167,6 +167,41 @@ describe("GET /api/export/loans/[id]", () => {
     expect(recordAuditEventMock).not.toHaveBeenCalled();
   });
 
+  it("answers 422 with the engine reason when the stored terms are invalid", async () => {
+    findLoanMock.mockResolvedValue(loan({ termMonths: 0 }));
+
+    const response = await GET(
+      new Request("http://test.local/api/export/loans/loan-1"),
+      CONTEXT,
+    );
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: "schedule_unavailable",
+      missing: [],
+      message: "La durée doit être un nombre entier de mois compris entre 1 et 600.",
+    });
+    expect(recordAuditEventMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves fees, total cost and TAEG empty when the loan has no recorded fees", async () => {
+    findLoanMock.mockResolvedValue(loan({ fees: null }));
+
+    const response = await GET(
+      new Request("http://test.local/api/export/loans/loan-1"),
+      CONTEXT,
+    );
+
+    expect(response.status).toBe(200);
+    const lines = await bodyOf(response);
+    expect(lines[1]).toBe(
+      "1,2026-01-05,25000.00,143.75,350.10,25.00,518.85,24649.90,,,,",
+    );
+    expect(lines[61]).toBe(
+      "TOTAL,,,4631.10,25000.00,1500.00,31131.10,,,,493.85,",
+    );
+  });
+
   it("withholds the file when the audit entry cannot be written", async () => {
     recordAuditEventMock.mockRejectedValue(new Error("database down"));
 

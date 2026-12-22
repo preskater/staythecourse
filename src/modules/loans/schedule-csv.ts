@@ -13,6 +13,10 @@ import type { AmortisationSchedule } from "./amortisation";
  * unavailable). Amounts are exact two-decimal strings with a dot separator, dates
  * `YYYY-MM-DD`, the rate four decimals. The term cap (600 periods) is far below the
  * export row bound, so a schedule is never truncated.
+ *
+ * `feesKnown` must be `false` for a stored loan whose fees were never recorded: the
+ * engine then runs with zero fees (period rows are unaffected), but the fees, total
+ * cost and TAEG cells stay empty instead of presenting that assumption as a fact.
  */
 
 type ScheduleRow = {
@@ -45,10 +49,14 @@ const SCHEDULE_COLUMNS: CsvColumn<ScheduleRow>[] = [
   { key: "effectiveRate", header: "taeg" },
 ];
 
-export function buildLoanScheduleCsv(schedule: AmortisationSchedule): {
+export function buildLoanScheduleCsv(
+  schedule: AmortisationSchedule,
+  options: { feesKnown: boolean },
+): {
   csv: string;
   rowCount: number;
 } {
+  const { feesKnown } = options;
   const totalPrincipal = schedule.periods.reduce(
     (total, period) => total.plus(period.principal),
     new Decimal(0),
@@ -82,13 +90,13 @@ export function buildLoanScheduleCsv(schedule: AmortisationSchedule): {
     insurance: schedule.totals.totalInsurance.toFixed(2),
     payment: totalPayments.toFixed(2),
     closingBalance: "",
-    fees: schedule.totals.totalFees.toFixed(2),
-    totalCost: schedule.totals.totalCost.toFixed(2),
+    fees: feesKnown ? schedule.totals.totalFees.toFixed(2) : "",
+    totalCost: feesKnown ? schedule.totals.totalCost.toFixed(2) : "",
     monthlyPayment: schedule.totals.monthlyPayment.toFixed(2),
     effectiveRate:
-      schedule.totals.effectiveAnnualRate === null
-        ? ""
-        : schedule.totals.effectiveAnnualRate.toFixed(4),
+      feesKnown && schedule.totals.effectiveAnnualRate !== null
+        ? schedule.totals.effectiveAnnualRate.toFixed(4)
+        : "",
   });
 
   return { csv: toCsv(rows, SCHEDULE_COLUMNS), rowCount: schedule.periods.length };

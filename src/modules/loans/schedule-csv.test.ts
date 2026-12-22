@@ -30,7 +30,7 @@ function linesOf(csv: string): string[] {
 describe("buildLoanScheduleCsv", () => {
   it("exports one row per period plus a consistent TOTAL row with the loan totals", () => {
     const schedule = amortiseLoan(terms());
-    const { csv, rowCount } = buildLoanScheduleCsv(schedule);
+    const { csv, rowCount } = buildLoanScheduleCsv(schedule, { feesKnown: true });
     const lines = linesOf(csv);
 
     expect(rowCount).toBe(60);
@@ -49,7 +49,7 @@ describe("buildLoanScheduleCsv", () => {
 
   it("keeps the totals row equal to the sum of the period rows", () => {
     const schedule = amortiseLoan(terms({ termMonths: 36, fees: new Decimal("0.00") }));
-    const lines = linesOf(buildLoanScheduleCsv(schedule).csv);
+    const lines = linesOf(buildLoanScheduleCsv(schedule, { feesKnown: true }).csv);
     const periodLines = lines.slice(1, -1);
     const total = lines[lines.length - 1].split(",");
 
@@ -77,7 +77,7 @@ describe("buildLoanScheduleCsv", () => {
         fees: new Decimal("0.00"),
       }),
     );
-    const { csv, rowCount } = buildLoanScheduleCsv(schedule);
+    const { csv, rowCount } = buildLoanScheduleCsv(schedule, { feesKnown: true });
     const lines = linesOf(csv);
 
     expect(rowCount).toBe(120);
@@ -101,10 +101,24 @@ describe("buildLoanScheduleCsv", () => {
         fees: new Decimal("1000.00"),
       }),
     );
-    const lines = linesOf(buildLoanScheduleCsv(schedule).csv);
+    const lines = linesOf(buildLoanScheduleCsv(schedule, { feesKnown: true }).csv);
 
     const cells = lines[lines.length - 1].split(",");
     expect(cells[11]).toBe("");
     expect(cells[cells.length - 2]).toBe("84.69");
+  });
+
+  it("leaves fees, total cost and TAEG empty when fees were not recorded", () => {
+    const schedule = amortiseLoan(terms());
+    const lines = linesOf(
+      buildLoanScheduleCsv(schedule, { feesKnown: false }).csv,
+    );
+
+    expect(lines[1]).toBe(
+      "1,2026-01-05,25000.00,143.75,350.10,25.00,518.85,24649.90,,,,",
+    );
+    expect(lines[61]).toBe(
+      "TOTAL,,,4631.10,25000.00,1500.00,31131.10,,,,493.85,",
+    );
   });
 });
