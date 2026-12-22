@@ -150,10 +150,11 @@ export async function updatePropertyAction(values: unknown): Promise<ActionResul
 }
 
 /**
- * Erases a property with its cashflows and loans.
+ * Erases a property with its cashflows, valuations and events.
  *
- * The irreversible choice is the caller's, after the two-step confirmation. A sale
- * keeps the record; this action is for a property that should never have been tracked.
+ * Its loans stay in the unified loan registry, detached from the deleted property
+ * (M21-06). The irreversible choice is the caller's, after the two-step confirmation.
+ * A sale keeps the record; this action is for a property that never belonged here.
  */
 export async function deletePropertyAction(values: unknown): Promise<ActionResult> {
   const user = await requireModule("real-estate", "write");

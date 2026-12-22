@@ -2,13 +2,15 @@ import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
 import type { LoanSummary as RegistryLoanSummary } from "@/modules/loans/domain";
 import {
+  toPropertyLoanView,
+  toRegistryLoanUpdate,
+  toRegistryLoanWrite,
+} from "./loan-adapter";
+import {
   computeLoanTotals,
   computeMonthlyPayment,
   loanInputSchema,
   loanUpdateSchema,
-  toPropertyLoanView,
-  toRegistryLoanUpdate,
-  toRegistryLoanWrite,
   type LoanSummary,
 } from "./loans";
 import { computePropertyKpis, trailingTwelveMonthsPeriod } from "./kpis";
@@ -379,6 +381,21 @@ describe("toPropertyLoanView", () => {
     expect(totals.monthlyCost).toBeNull();
     expect(totals.outstandingDebt).toBeNull();
     expect(totals.unknownBalances).toBe(1);
+  });
+
+  it("computes a rate-of-principal insurance even when the schedule is not usable", () => {
+    const view = toPropertyLoanView(
+      registryLoan({
+        insuranceMode: "RATE_OF_PRINCIPAL",
+        insuranceRate: new Decimal("0.36"),
+        insuranceMonthlyAmount: null,
+        recordedInsuranceAmount: null,
+        recordedPaymentAmount: new Decimal("1250.00"),
+      }),
+    );
+
+    expect(view?.paymentAmount?.toFixed(2)).toBe("1250.00");
+    expect(view?.insuranceAmount?.toFixed(2)).toBe("75.00");
   });
 
   it("returns null for a loan without a property", () => {

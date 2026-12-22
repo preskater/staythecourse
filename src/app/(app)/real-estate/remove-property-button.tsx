@@ -24,9 +24,10 @@ export type RemovableProperty = {
  *
  * A sale and a deletion are not the same decision, so the panel asks which one is
  * meant before anything is written: selling keeps the property, its history and the
- * gain the sale produced, while deleting erases the row with its cashflows and loans.
- * The confirmation is a state of the component rather than `window.confirm`, so it
- * stays readable and names what is about to disappear.
+ * gain the sale produced, while deleting erases the property with its cashflows and
+ * valuations; its loans stay in the loan registry, unlinked (M21-06). The confirmation
+ * is a state of the component rather than `window.confirm`, so it stays readable and
+ * names what is about to disappear.
  */
 export function RemovePropertyButton({
   property,
@@ -143,7 +144,8 @@ export function RemovePropertyButton({
       {mode === "delete" ? (
         <>
           <p className="text-xs text-rose-700 dark:text-rose-400">
-            Supprimer « {property.name} » avec ses flux, ses prêts et sa cession ? Cette
+            Supprimer « {property.name} » avec ses flux, ses valorisations et sa cession ?
+            Les prêts rattachés restent dans le registre des prêts, sans bien. Cette
             action est définitive.
           </p>
           <span className="flex gap-1">

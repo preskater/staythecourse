@@ -22,9 +22,8 @@ import {
   toPropertyLoanView,
   toRegistryLoanUpdate,
   toRegistryLoanWrite,
-  type LoanSummary,
-  type ValidatedLoanInput,
-} from "./loans";
+} from "./loan-adapter";
+import type { LoanSummary, ValidatedLoanInput } from "./loans";
 import type { DueCashflow } from "./alerts";
 import type { CalendarCashflow } from "./calendar";
 import type {
@@ -468,7 +467,9 @@ export async function updateProperty(
 }
 
 /**
- * Deletes a property and, by the schema's cascades, its cashflows and loans.
+ * Deletes a property and, by the schema's cascades, its cashflows, valuations and
+ * events. Since M21-06 its loans live in the unified registry with
+ * `onDelete: SetNull`: they stay there, detached from the deleted property.
  *
  * A sale is **not** a deletion: the property keeps its history and its sale figures.
  * This function is only called when the owner explicitly chooses to erase the record.
