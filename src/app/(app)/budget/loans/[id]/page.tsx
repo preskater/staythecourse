@@ -181,6 +181,15 @@ export default async function LoanDetailPage({
         description={`${LOAN_PURPOSE_LABELS[loan.purpose]} · ${loan.lender ?? "prêteur non renseigné"} · ${loan.currency}${readOnly ? " · Archivé (lecture seule)" : ""}`}
         actions={
           <>
+            {schedule.ok ? (
+              <a
+                href={`/api/export/loans/${encodeURIComponent(loan.id)}`}
+                download
+                className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              >
+                Exporter l&apos;échéancier (CSV)
+              </a>
+            ) : null}
             <Link
               href="/budget?tab=loans"
               className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"

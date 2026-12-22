@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const requireApiAccessMock = vi.fn();
 const listTransactionsMock = vi.fn();
 const listPropertiesMock = vi.fn();
+const listLoansForExportMock = vi.fn();
 const recordAuditEventMock = vi.fn();
 
 vi.mock("@/lib/auth/guard", () => ({
@@ -23,6 +24,9 @@ vi.mock("@/modules/real-estate/repository", () => ({
   listProperties: (...args: unknown[]) => listPropertiesMock(...args),
 }));
 vi.mock("@/modules/alerts/repository", () => ({ listAlerts: vi.fn() }));
+vi.mock("@/modules/loans/repository", () => ({
+  listLoansForExport: (...args: unknown[]) => listLoansForExportMock(...args),
+}));
 vi.mock("@/modules/audit/repository", () => ({
   recordAuditEvent: (...args: unknown[]) => recordAuditEventMock(...args),
 }));
@@ -67,6 +71,7 @@ beforeEach(() => {
   requireApiAccessMock.mockReset().mockResolvedValue(OWNER);
   listTransactionsMock.mockReset().mockResolvedValue([EXPENSE]);
   listPropertiesMock.mockReset().mockResolvedValue([]);
+  listLoansForExportMock.mockReset().mockResolvedValue([]);
   recordAuditEventMock.mockReset().mockResolvedValue(undefined);
 });
 
@@ -129,16 +134,45 @@ describe("GET /api/export", () => {
     expect(await response.text()).toContain("Courses alimentaires");
   });
 
+  it("exports loans through the same builder and route action", async () => {
+    const response = await GET(
+      new Request("http://test.local/api/export?entity=loans&from=2026-01-01&to=2026-12-31"),
+    );
+
+    expect(response.status).toBe(200);
+    expect(listLoansForExportMock).toHaveBeenCalledWith(OWNER.workspace.id, {
+      from: new Date(Date.UTC(2026, 0, 1)),
+      to: new Date(Date.UTC(2027, 0, 1)),
+      take: 10_001,
+    });
+    expect(response.headers.get("Content-Disposition")).toBe(
+      'attachment; filename="prets-2026-01-01_2026-12-31.csv"',
+    );
+    expect(recordAuditEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "export.loans" }),
+    );
+  });
+
   it("keeps each entity's module gate", async () => {
     requireApiAccessMock.mockResolvedValue({
       ...OWNER,
       workspace: { ...OWNER.workspace, modules: ["budget"] },
     });
 
-    const response = await GET(new Request("http://test.local/api/export?entity=properties"));
-
-    expect(response.status).toBe(404);
+    const propertiesResponse = await GET(
+      new Request("http://test.local/api/export?entity=properties"),
+    );
+    expect(propertiesResponse.status).toBe(404);
     expect(listPropertiesMock).not.toHaveBeenCalled();
+
+    requireApiAccessMock.mockResolvedValue({
+      ...OWNER,
+      workspace: { ...OWNER.workspace, modules: ["real-estate"] },
+    });
+
+    const loansResponse = await GET(new Request("http://test.local/api/export?entity=loans"));
+    expect(loansResponse.status).toBe(404);
+    expect(listLoansForExportMock).not.toHaveBeenCalled();
   });
 
   it("records the selected entity in the audit trail", async () => {

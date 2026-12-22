@@ -26,6 +26,7 @@ const readAccountBalanceMock = vi.fn();
 const sumGoalContributionsMock = vi.fn();
 const listTransactionsMock = vi.fn();
 const listPropertiesMock = vi.fn();
+const listLoansForExportMock = vi.fn();
 const recordAuditEventMock = vi.fn();
 
 vi.mock("@/modules/alerts/repository", () => ({
@@ -42,6 +43,9 @@ vi.mock("@/modules/budget/repository", () => ({
 vi.mock("@/modules/real-estate/repository", () => ({
   listProperties: (...args: unknown[]) => listPropertiesMock(...args),
 }));
+vi.mock("@/modules/loans/repository", () => ({
+  listLoansForExport: (...args: unknown[]) => listLoansForExportMock(...args),
+}));
 vi.mock("@/modules/audit/repository", () => ({
   recordAuditEvent: (...args: unknown[]) => recordAuditEventMock(...args),
 }));
@@ -49,6 +53,7 @@ vi.mock("@/modules/audit/repository", () => ({
 const alertsRoute = await import("./alerts/route");
 const budgetsRoute = await import("./budgets/route");
 const goalsRoute = await import("./goals/route");
+const loansRoute = await import("./loans/route");
 const propertiesRoute = await import("./properties/route");
 const transactionsRoute = await import("./transactions/route");
 
@@ -109,6 +114,12 @@ const ROUTES = [
     reads: [listGoalsMock, readAccountBalanceMock, sumGoalContributionsMock],
   },
   {
+    name: "loans",
+    url: "http://test.local/api/export/loans",
+    get: loansRoute.GET,
+    reads: [listLoansForExportMock],
+  },
+  {
     name: "properties",
     url: "http://test.local/api/export/properties",
     get: propertiesRoute.GET,
@@ -138,6 +149,7 @@ beforeEach(() => {
     sumGoalContributionsMock,
     listTransactionsMock,
     listPropertiesMock,
+    listLoansForExportMock,
     recordAuditEventMock,
   ]) {
     mock.mockReset().mockResolvedValue([]);

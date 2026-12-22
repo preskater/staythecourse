@@ -91,6 +91,7 @@ const {
   findLoan: findRegistryLoan,
   findLoanPayment,
   listLoans: listRegistryLoans,
+  listLoansForExport,
   listAffordabilityTransactions,
   listLoanPayments,
   listLoanPaymentCandidates,
@@ -452,6 +453,32 @@ describe("loans", () => {
 
     expect(await setLoanArchived(FOREIGN, "loan-1", true)).toBe(false);
     expect(lastWhere(updateManyMock)).toEqual({ id: "loan-1", workspaceId: FOREIGN });  });
+
+  it("lists only the workspace's loans for export, optionally windowed and bounded", async () => {
+    await listLoansForExport("ws-1");
+    expect(where(findManyMock)).toEqual({ workspaceId: "ws-1" });
+    expect(findManyMock.mock.calls[0][0]).toMatchObject({
+      orderBy: [
+        { archivedAt: { sort: "asc", nulls: "first" } },
+        { label: "asc" },
+        { id: "asc" },
+      ],
+    });
+
+    await listLoansForExport("ws-1", {
+      from: new Date(Date.UTC(2026, 0, 1)),
+      to: new Date(Date.UTC(2027, 0, 1)),
+      take: 10_001,
+    });
+    expect(lastWhere(findManyMock)).toEqual({
+      workspaceId: "ws-1",
+      startDate: {
+        gte: new Date(Date.UTC(2026, 0, 1)),
+        lt: new Date(Date.UTC(2027, 0, 1)),
+      },
+    });
+    expect(findManyMock.mock.calls.at(-1)?.[0]).toMatchObject({ take: 10_001 });
+  });
 
   it("lists only non-archived property-backed loans, optionally for one property", async () => {
     expect(await listPropertyLoans("ws-1")).toEqual([]);

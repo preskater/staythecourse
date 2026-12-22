@@ -168,16 +168,53 @@ export function LoanSimulation({
   const [simulation, setSimulation] = useState<SerializedLoanSimulationResult | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [simulationKey, setSimulationKey] = useState(0);
+  const [submittedPayload, setSubmittedPayload] = useState<LoanSimulationInput | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const { errors } = form.formState;
   const insuranceMode = useWatch({ control: form.control, name: "insuranceMode" });
 
   // A stale result next to edited inputs would mislead: any change clears it.
   function clearStaleResult(): void {
-    if (simulation || showCreate || result) {
+    if (simulation || showCreate || result || exportError) {
       setSimulation(null);
       setShowCreate(false);
       setResult(null);
+      setSubmittedPayload(null);
+      setExportError(null);
+    }
+  }
+
+  async function exportSchedule(): Promise<void> {
+    if (!submittedPayload) {
+      return;
+    }
+    setExporting(true);
+    setExportError(null);
+    try {
+      const response = await fetch("/api/export/loans/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(submittedPayload),
+      });
+      if (!response.ok) {
+        setExportError("L'export de l'échéancier a échoué. Réessayez dans un instant.");
+        return;
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "simulation-pret.csv";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setExportError("L'export de l'échéancier a échoué. Réessayez dans un instant.");
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -186,6 +223,8 @@ export function LoanSimulation({
     setResult(null);
     setSimulation(null);
     setShowCreate(false);
+    setSubmittedPayload(null);
+    setExportError(null);
 
     // The parameter of the mode not chosen is never sent, even if a stale value survived.
     const usesFixed = values.insuranceMode === "FIXED_MONTHLY";
@@ -204,6 +243,7 @@ export function LoanSimulation({
 
       if (outcome.status === "ok") {
         setSimulation(outcome.simulation);
+        setSubmittedPayload(payload);
         setSimulationKey((key) => key + 1);
       } else if (outcome.status === "invalid") {
         for (const [field, messages] of Object.entries(outcome.fieldErrors)) {
@@ -674,7 +714,22 @@ export function LoanSimulation({
           <Card
             title="Échéancier"
             description={`${simulation.termMonths} échéances regroupées par année, avec sous-totaux. Le solde final de la dernière ligne est 0,00 ${simulation.currency}.`}
+            actions={
+              <button
+                type="button"
+                onClick={exportSchedule}
+                disabled={exporting || submittedPayload === null}
+                className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              >
+                {exporting ? "Export..." : "Exporter en CSV"}
+              </button>
+            }
           >
+            {exportError ? (
+              <p className="mb-3 text-sm text-rose-700 dark:text-rose-400" role="alert">
+                {exportError}
+              </p>
+            ) : null}
             <TableShell caption={`Échéancier simulé du prêt en ${simulation.currency}`}>
               <thead>
                 <tr>

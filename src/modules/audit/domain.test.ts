@@ -108,6 +108,7 @@ describe("AUDIT_ACTIONS", () => {
       "export.goals",
       "export.alerts",
       "export.summary",
+      "export.loans",
       "auth.sign_in",
       "auth.sign_in_refused",
       "auth.sign_out",

@@ -20,6 +20,7 @@ export const AUDIT_ACTIONS = [
   "export.goals",
   "export.alerts",
   "export.summary",
+  "export.loans",
   // Authentication and credentials. A refusal is a denial code, never the submitted
   // address or password.
   "auth.sign_in",

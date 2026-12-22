@@ -253,6 +253,35 @@ export async function setLoanArchived(
 }
 
 /**
+ * Loans of the workspace for the CSV export (M21-07): archived rows included, bounded
+ * by `take`, optionally windowed on the loan start date (`from` inclusive, `to`
+ * exclusive — the caller's `readWindow` converts the inclusive end day).
+ */
+export async function listLoansForExport(
+  workspaceId: string,
+  options: { from?: Date; to?: Date; take?: number } = {},
+): Promise<LoanSummary[]> {
+  const rows = await getPrisma().loan.findMany({
+    where: {
+      workspaceId,
+      ...(options.from || options.to
+        ? {
+            startDate: {
+              ...(options.from ? { gte: options.from } : {}),
+              ...(options.to ? { lt: options.to } : {}),
+            },
+          }
+        : {}),
+    },
+    orderBy: [{ archivedAt: { sort: "asc", nulls: "first" } }, { label: "asc" }, { id: "asc" }],
+    ...(options.take ? { take: options.take } : {}),
+    select: LOAN_SELECT,
+  });
+
+  return rows.map(toLoanSummary);
+}
+
+/**
  * Non-archived registry loans attached to a property (M21-06).
  *
  * Archived loans leave the property financing list and its totals while staying in

@@ -1152,8 +1152,8 @@ Rules, in one place:
 
 ## Exports
 
-Five CSV exports leave the application, plus one global Markdown summary (see below).
-Each CSV entity keeps its own Route Handler, and the
+Six CSV exports leave the application, plus two loan schedule files and one global
+Markdown summary (see below). Each CSV entity keeps its own Route Handler, and the
 umbrella `/api/export?entity=...` selects the same builder, so both entry points share
 the guards, the columns, the row bound and the audit entry:
 
@@ -1164,6 +1164,7 @@ the guards, the columns, the row bound and the audit entry:
 | `/api/export/budgets` | `budget` | `from`/`to` (whole months) or `month` (default) |
 | `/api/export/goals` | `budget` | `status`, `from`/`to` on the target date |
 | `/api/export/alerts` | none (module-filtered) | `status`, `from`/`to` on the trigger instant |
+| `/api/export/loans` | `budget` | `from`/`to` on the loan start date (archived included, flagged) |
 
 They share the same guards: `requireApiUser()` first (401 JSON, no read), the owner
 coming from the session and never from the query string, `Cache-Control: no-store`, and
@@ -1189,11 +1190,26 @@ quietly replaced by a different period. When a window is present it wins over `a
 `year` and `month`.
 
 The bounds apply to the entity's own date: the operation date for transactions, the
-acquisition date for properties, the target date for goals and the trigger instant for
-alerts. A budget is stored per month, so its window selects **whole months**
+acquisition date for properties, the target date for goals, the trigger instant for
+alerts and the start date for loans. A budget is stored per month, so its window selects **whole months**
 (`from=2026-02-15&to=2026-04-02` reads February to April). Alerts are instants and a URL
 carries no time zone, so those bounds are UTC days. A property without an acquisition
-date is absent from a windowed file: it cannot be said to belong to the period.
+date is absent from a windowed file: it cannot be said to belong to the period. A loan
+is windowed on its start date the same way; archived loans stay in the file with their
+`archive` column.
+
+### Loan schedule exports
+
+Two further CSV files share `buildLoanScheduleCsv` (`src/modules/loans/schedule-csv.ts`):
+one row per period plus a `TOTAL` row, exact two-decimal amounts, four-decimal TAEG
+(empty when unavailable). `GET /api/export/loans/[id]` renders a stored loan's schedule
+from the engine — 422 `schedule_unavailable` with the missing terms when no schedule can
+be produced. `POST /api/export/loans/simulate` takes the same JSON payload as the
+simulation form (`application/json` only, 16 KiB cap), validates it again and recomputes
+the schedule server-side without storing anything. Both require the `export` permission
+and the `budget` module, use fixed filenames (`echeancier-pret.csv`,
+`simulation-pret.csv`) and audit `export.loans` with identifiers and row counts only —
+never an amount or a label.
 
 Two conventions of the data apply to the files. An **unknown value is an empty
 cell**, never a zero: a goal whose amount cannot be read exports blank numeric

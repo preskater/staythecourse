@@ -197,9 +197,18 @@ export default async function BudgetPage({
         actions={
           <div className="flex flex-wrap items-center justify-end gap-2">
             {tab === "loans" ? (
-              <Link href="/budget/loans/simulate" className={submitClass}>
-                Simuler un prêt
-              </Link>
+              <>
+                <a
+                  href="/api/export/loans"
+                  download
+                  className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                >
+                  Exporter en CSV
+                </a>
+                <Link href="/budget/loans/simulate" className={submitClass}>
+                  Simuler un prêt
+                </Link>
+              </>
             ) : null}
             <ExpenseSimulationModal
               accounts={accounts}
