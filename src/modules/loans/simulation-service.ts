@@ -19,8 +19,8 @@ import {
  * The action stays thin; this module re-reads the optional property inside the
  * session's workspace, converts the validated strings to engine terms and runs the
  * pure amortisation engine. It reads no ledger and writes nothing: no loan, no
- * transaction, no snapshot, no audit row. The affordability verdict belongs to
- * M21-05.
+ * transaction, no snapshot, no audit row of its own. The affordability verdict
+ * belongs to M21-05; the action records the safe `loan.simulation` audit entry.
  */
 
 export type LoanSimulationRefusal = { ok: false; field: string; message: string };

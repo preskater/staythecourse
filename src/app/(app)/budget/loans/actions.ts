@@ -397,6 +397,8 @@ export async function simulateLoanAction(
       schedule: outcome.schedule,
     });
 
+    const simulation = serializeLoanSimulationResult({ ...outcome, affordability });
+
     await recordAuditEventSafely({
       workspaceId: user.workspace.id,
       actorId: user.id,
@@ -411,10 +413,7 @@ export async function simulateLoanAction(
       },
     });
 
-    return {
-      status: "ok",
-      simulation: serializeLoanSimulationResult({ ...outcome, affordability }),
-    };
+    return { status: "ok", simulation };
   } catch (error) {
     return unexpectedResult("simulateLoan", error) as LoanSimulationActionResult;
   }
