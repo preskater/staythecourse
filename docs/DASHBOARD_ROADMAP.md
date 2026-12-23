@@ -39,6 +39,7 @@ The AI agent should create planning issues only unless implementation is explici
 | M5 — Security and Operations | Improve sessions, auditability, diagnostics and backups. | P1 | SO-01 to SO-05 |
 | M6 — UX and Quality | Improve search, mobile use and invariant/property testing. | P2 | UX-01 to UX-05 |
 | M20 — Bank transaction synchronisation | Read-only finAPI AIS: hosted consent, connection lifecycle, account mapping, idempotent transaction import, manual/scheduled triggers, hardening and documentation. | P0 | M20-01 to M20-06 (implementation complete; real-account validation pending) |
+| M21 — Loan registry and financing simulation | Workspace loan registry, exact amortisation schedules, reimbursement reconciliation, read-only simulation with a documented affordability verdict, CSV exports, hardening and documentation. | P1 | M21-01 to M21-08 (implementation complete; M21-08 hardening) |
 
 Recommended sequencing: complete M1 before building projections or alerts because later modules depend on trustworthy freshness and synchronization status.
 
@@ -636,6 +637,27 @@ Document:
 - Documentation is reviewed when operational behavior changes.
 
 ---
+
+# M21 — Loan registry and financing simulation
+
+A loan is tracked in the workspace registry and, when its terms are complete, in an
+exact amortisation schedule computed in memory. The simulation and affordability
+verdict are decision aids built from the owner's own data with documented thresholds
+and a visible disclaimer — not financial, tax or legal advice. The three schema
+changes are additive with documented rollback SQL (`add_loans`, `add_loan_payments`,
+`add_legacy_loan_fields`); the legacy `PropertyLoan` table stays as the rollback path
+and is copied by the re-runnable `db:backfill-loans` job.
+
+| Issue | Title |
+| --- | --- |
+| [#161](https://github.com/preskater/staythecourse/issues/161) | M21-01 — Add the workspace loan registry and loan input form |
+| [#162](https://github.com/preskater/staythecourse/issues/162) | M21-02 — Build the pure amortization engine |
+| [#163](https://github.com/preskater/staythecourse/issues/163) | M21-03 — Connect loans to accounts and track reimbursed instalments |
+| [#164](https://github.com/preskater/staythecourse/issues/164) | M21-04 — Add the loan simulation flow and amortization summary |
+| [#165](https://github.com/preskater/staythecourse/issues/165) | M21-05 — Assess loan affordability from real expenses and existing loans |
+| [#166](https://github.com/preskater/staythecourse/issues/166) | M21-06 — Unify property loans into the loan registry |
+| [#167](https://github.com/preskater/staythecourse/issues/167) | M21-07 — Export loans and amortization schedules as CSV |
+| [#168](https://github.com/preskater/staythecourse/issues/168) | M21-08 — Harden, test and document the loan feature |
 
 # Instructions for the AI agent
 

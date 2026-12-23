@@ -219,14 +219,17 @@ export async function createLoan(input: LoanCreateInput): Promise<{ id: string }
   });
 }
 
-/** Updates workspace-scoped only: a loan from another workspace matches nothing. */
+/**
+ * Updates workspace-scoped non-archived only: a loan from another workspace or an
+ * archived loan matches nothing (an archived loan must be restored first).
+ */
 export async function updateLoan(
   workspaceId: string,
   loanId: string,
   input: LoanWriteInput,
 ): Promise<boolean> {
   const { count } = await getPrisma().loan.updateMany({
-    where: { id: loanId, workspaceId },
+    where: { id: loanId, workspaceId, archivedAt: null },
     data: toLoanData(input),
   });
 

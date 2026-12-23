@@ -91,12 +91,20 @@ Working today:
   negatives), duplicates are skipped on request, and only the normalised rows reach a
   Server Action that validates everything again — nothing is uploaded before the
   preview, and nothing is sent to a third party.
-  A **Prêts** tab (`/budget?tab=loans`) registers mortgages, vehicle, consumer, student and
-  business loans: purpose, optional lender, principal, optional rate, term, deferral and
-  an explicit insurance mode, plus a dated manual balance snapshot. A missing rate, term,
-  insurance or balance reads « non renseigné », never zero; amounts stay exact in one
-  currency and are never summed across currencies, and no amortisation schedule is
-  computed. Archiving is reversible and keeps the history readable.
+  A **Prêts** tab (`/budget?tab=loans`) registers mortgages, vehicle, consumer, student
+  and business loans: purpose, optional lender, principal, optional rate, term, deferral,
+  fees and an explicit insurance mode, plus a dated manual balance snapshot and an
+  optional property link. A missing rate, term, insurance, fee or balance reads
+  « non renseigné », never zero; amounts stay exact in one currency and are never summed
+  across currencies. Each loan opens a detail page (`/budget/loans/[id]`) with its exact
+  amortisation schedule, per-period reimbursement status reconciled against linked budget
+  transactions, computed-versus-recorded balance and server-ranked payment suggestions.
+  A read-only simulator (`/budget/loans/simulate`) computes the schedule, the effective
+  annual rate and a documented affordability verdict from the owner's own three complete
+  budget months and active loans; it stores nothing and shows its assumptions and
+  disclaimer — it is a decision aid, not financial, tax or legal advice. Loans export as
+  CSV with the registry and their schedules (below). Archiving is reversible and makes
+  the loan read-only until restored; nothing is hard-deleted.
   Submitted values stay in the transaction and cashflow forms, so a second line is a
   small edit; the one-shot forms (account, category, property, password) clear themselves.
 - Alerts: an **Alertes** page watches six deterministic rules — low account balance,
@@ -298,6 +306,16 @@ Not implemented yet:
   reauthorisation.
 - Real-bank validation of the finAPI flow is pending a licensed production mandator;
   the sandbox test bank is the only validation so far.
+- Loan simulation and affordability are decision aids from recorded data only, not
+  financial, tax or legal advice. The thresholds are fixed documented defaults (debt
+  ratio 35 %, remaining-to-live floor 1 000,00 EUR, EUR-only floor); a non-EUR loan has
+  no remaining-to-live floor verdict and missing months or terms produce
+  « Évaluation impossible » instead of a guessed result. There is no currency
+  conversion, no tax/insurance modelling beyond the recorded figures, no automatic
+  payment matching, no bank/lender feed, and no scenario persistence; simulated loans
+  are only written through the explicit « Créer ce prêt » form, and the legacy
+  `PropertyLoan` rows require the documented one-shot `npm run db:backfill-loans`
+  migration.
 - Payments, accounting, tax advice — permanently out of scope (the CSV import stays
   manual for accounts the bank connector does not cover).
 - Document storage.

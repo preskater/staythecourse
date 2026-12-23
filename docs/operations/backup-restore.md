@@ -10,10 +10,17 @@ build context, and must never be committed, attached to a ticket or pasted into 
 The dump is the whole database, so it includes the bank tables added by M20:
 `BankConnection`, `BankIdentity`, `BankAuthorizationState`, `BankAccountLink` and
 `BankIgnoredTransaction`. Imported bank transactions are ordinary `Transaction` rows.
+It also includes the M21 loan registry tables: `Loan` (with its schedule inputs,
+property reference and legacy-compatible columns), `LoanPayment` (the links to budget
+transactions) and the legacy `PropertyLoan` table kept untouched as the rollback path.
+The automated backup cycle seeds fictitious `Loan` and `LoanPayment` rows, restores the
+dump and checks those tables and rows survived with their terms and links intact. The
+loan procedures are in [Legacy loan unification](./legacy-loan-unification.md) and
+[Migration deployment](./migrations.md).
 The dump does **not** contain `INTEGRATION_ENCRYPTION_KEY`: restore it together with the
 database, or the encrypted finAPI identities (and provider tokens) are unreadable. A
-restore rehearsal should count these tables among the restored ones; the bank operator
-procedure is [Bank connections](./bank-connections.md).
+restore rehearsal should count the bank and loan tables among the restored ones; the
+bank operator procedure is [Bank connections](./bank-connections.md).
 
 ## What the scripts do
 

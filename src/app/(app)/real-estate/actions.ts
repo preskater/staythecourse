@@ -45,6 +45,7 @@ import {
 } from "@/modules/real-estate/repository";
 import { computeSaleProceeds } from "@/modules/real-estate/valuation";
 import { findTransactionRef } from "@/modules/budget/repository";
+import { recordAuditEventSafely } from "@/modules/audit/repository";
 
 /**
  * Write Server Actions for the real-estate module.
@@ -344,6 +345,8 @@ export async function createCashflowAction(values: unknown): Promise<ActionResul
  * A loan never feeds the operating totals: financing is a separate concept shown
  * beside the cashflow figures. Every identifier from the browser is looked up for the
  * signed-in owner — a property or a loan from another owner simply matches nothing.
+ * Since M21-06 these actions write the unified `Loan` registry, so they emit the same
+ * `loan.*` audit codes with safe codes only — never an amount, rate, label or note.
  */
 
 export async function createLoanAction(values: unknown): Promise<ActionResult> {
@@ -361,13 +364,24 @@ export async function createLoanAction(values: unknown): Promise<ActionResult> {
     return rejectedResult("propertyId", "Bien introuvable.");
   }
 
+  let created: { id: string };
   try {
     // `input.propertyId` is the identifier just looked up for this owner; the loan is
     // written into the unified registry since M21-06.
-    await createLoan(user.workspace.id, input, user.id);
+    created = await createLoan(user.workspace.id, input, user.id);
   } catch (error) {
     return unexpectedResult("createLoan", error);
   }
+
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action: "loan.create",
+    entityType: "LOAN",
+    entityId: created.id,
+    outcome: "SUCCESS",
+    metadata: { currency: input.currency, propertyLinked: true },
+  });
 
   revalidatePath("/real-estate");
   return { status: "ok" };
@@ -403,6 +417,16 @@ export async function updateLoanAction(values: unknown): Promise<ActionResult> {
     return unexpectedResult("updateLoan", error);
   }
 
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action: "loan.update",
+    entityType: "LOAN",
+    entityId: input.id,
+    outcome: "SUCCESS",
+    metadata: { currency: input.currency, propertyLinked: true },
+  });
+
   revalidatePath("/real-estate");
   return { status: "ok" };
 }
@@ -423,6 +447,15 @@ export async function deleteLoanAction(values: unknown): Promise<ActionResult> {
   } catch (error) {
     return unexpectedResult("deleteLoan", error);
   }
+
+  await recordAuditEventSafely({
+    workspaceId: user.workspace.id,
+    actorId: user.id,
+    action: "loan.archive",
+    entityType: "LOAN",
+    entityId: parsed.data.id,
+    outcome: "SUCCESS",
+  });
 
   revalidatePath("/real-estate");
   return { status: "ok" };

@@ -137,6 +137,19 @@ describe("listLoanGroups", () => {
     expect(usd.unscheduledLoanCount).toBe(0);
   });
 
+  it("keeps the registry list at two repository queries regardless of the loan count", async () => {
+    listLoansMock.mockResolvedValue(
+      Array.from({ length: 25 }, (_, index) => loanSummary({ id: `loan-${index}` })),
+    );
+
+    await listLoanGroups(VIEWER);
+
+    expect(listLoansMock).toHaveBeenCalledTimes(1);
+    expect(listWorkspaceLoanPaymentsMock).toHaveBeenCalledTimes(1);
+    expect(listLoanPaymentsMock).not.toHaveBeenCalled();
+    expect(listLoanPaymentCandidatesMock).not.toHaveBeenCalled();
+  });
+
   it("returns a null total when no loan of the currency has a computable schedule", async () => {
     listLoansMock.mockResolvedValue([loanSummary({ id: "loan-no-rate", annualRate: null })]);
 
@@ -165,6 +178,21 @@ describe("readLoanDetail", () => {
     expect(detail?.schedule.ok).toBe(true);
     expect(detail?.reimbursement?.totals.remainingToPay.toFixed(2)).toBe("900.00");
     expect(detail?.reimbursement?.outstanding.discrepancy?.toFixed(2)).toBe("-300.00");
+  });
+
+  it("computes a 300-period schedule in memory with one loan read and one links read", async () => {
+    const loan = loanSummary({ id: "loan-1", termMonths: 300 });
+    findLoanMock.mockResolvedValue(loan);
+
+    const detail = await readLoanDetail({ viewer: VIEWER, loanId: "loan-1" });
+
+    expect(detail?.schedule.ok).toBe(true);
+    if (detail?.schedule.ok) {
+      expect(detail.schedule.schedule.periods).toHaveLength(300);
+    }
+    expect(findLoanMock).toHaveBeenCalledTimes(1);
+    expect(listLoanPaymentsMock).toHaveBeenCalledTimes(1);
+    expect(listLoanPaymentCandidatesMock).not.toHaveBeenCalled();
   });
 
   it("reads a foreign or unknown loan as not found", async () => {

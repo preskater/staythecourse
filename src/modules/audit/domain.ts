@@ -79,6 +79,8 @@ export const AUDIT_ACTIONS = [
   // Loan payment links (M21-03). Identifiers only: no label, amount or account.
   "loan.payment_link",
   "loan.payment_unlink",
+  // Loan simulations (M21-08). Safe codes and counts only: no amount, rate or income figure.
+  "loan.simulation",
   // Provider invoices (M11-06): the invoice identifier and its line count, never an amount.
   "cost.invoice_create",
   "cost.invoice_delete",

@@ -449,7 +449,11 @@ describe("loans", () => {
 
   it("refuses to update or archive through a foreign workspace", async () => {
     expect(await updateRegistryLoan(FOREIGN, "loan-1", loanWrite)).toBe(false);
-    expect(where(updateManyMock)).toEqual({ id: "loan-1", workspaceId: FOREIGN });
+    expect(where(updateManyMock)).toEqual({
+      id: "loan-1",
+      workspaceId: FOREIGN,
+      archivedAt: null,
+    });
 
     expect(await setLoanArchived(FOREIGN, "loan-1", true)).toBe(false);
     expect(lastWhere(updateManyMock)).toEqual({ id: "loan-1", workspaceId: FOREIGN });  });

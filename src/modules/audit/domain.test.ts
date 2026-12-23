@@ -153,6 +153,7 @@ describe("AUDIT_ACTIONS", () => {
       "loan.restore",
       "loan.payment_link",
       "loan.payment_unlink",
+      "loan.simulation",
       "cost.invoice_create",
       "cost.invoice_delete",
       "rate.write",

@@ -61,27 +61,30 @@ Do not create all these folders empty. Follow the conventions actually present i
 2. Home dashboard with shortcuts and indicators defined from real data.
 3. Personal budget: manual accounts, transactions, categories, income, expenses, filters, monthly totals and an editable spreadsheet view.
 4. Real estate: properties, expenses, rental income where relevant, due dates and notes. Do not assume that all properties are rented.
-5. GitHub and GitLab connections: display the authorised projects and a few useful indicators; start read-only.
-6. Read-only bank connections through finAPI Access and its hosted Web Form (AIS only; no payment, no bank credential).
-7. Export of personal data in a reusable format, at minimum CSV for transactions and properties.
+5. Loans and financing: a workspace loan registry, exact amortisation schedules, reconciliation with budget transactions, a read-only simulation with a documented affordability verdict, and CSV exports. The simulation and verdict are decision aids built from the owner's own recorded data — never financial, tax or legal advice.
+6. GitHub and GitLab connections: display the authorised projects and a few useful indicators; start read-only.
+7. Read-only bank connections through finAPI Access and its hosted Web Form (AIS only; no payment, no bank credential).
+8. Export of personal data in a reusable format, at minimum CSV for transactions and properties.
 
 ### Out of initial scope
 
 - Payment initiation, official accounting or automated tax advice. Bank data access is the read-only finAPI AIS connector (M20), with the owner's hosted consent.
 - Multi-tenant deployment, public sharing of the dashboard or management of a complete team.
 - Automatic writing to GitHub or GitLab, unless an explicitly validated later need arises.
-- AI, financial recommendations or complex aggregation before having reliable data.
+- AI or personalised financial recommendations, and complex aggregation before having reliable data. The deterministic loan simulation and affordability verdict are decision aids computed from the owner's own data with documented thresholds and a visible disclaimer; they are not advice.
 
 A bank connector or company data must never be added merely in anticipation: clarify authorisations, responsibilities and security needs first. The finAPI AIS connector is an explicit decision (M20); any extension beyond read-only still requires that clarification.
 
 ## Modules and data
 
-Define clear business boundaries: `identity`, `budget`, `real-estate`, `integrations`, `bank`, `dashboard`. A suggestion for the initial model:
+Define clear business boundaries: `identity`, `budget`, `real-estate`, `loans`, `integrations`, `bank`, `dashboard`. A suggestion for the initial model:
 
 - `Transaction`: identifier, date, label, amount in an exact monetary unit, currency, category, account, type and optional notes.
 - `Account`: a manually tracked account, name, type and currency; do not store unnecessary banking credentials.
 - `Property`: name, optional address, occupancy status, useful dates and notes.
 - `PropertyCashflow`: link to a property and a transaction or financial entry; avoid double counting in totals.
+- `Loan`: workspace loan registry (purpose, lender, principal, rate, term, deferral, insurance, fees, dated balance snapshot, optional property reference, archive stamp); missing terms stay null, never zero.
+- `LoanPayment`: join between a loan instalment and a budget transaction; it never creates or edits the transaction and a transaction settles at most one loan.
 - `IntegrationConnection`: provider, instance URL for GitLab if necessary, owner, granted permissions, state and synchronisation dates. Secrets do not belong in responses sent to the browser.
 - `ProjectSnapshot` or equivalent: synchronised data strictly necessary for the dashboard, with source and last-updated date.
 
@@ -113,6 +116,16 @@ Read-only account information (AIS) only: no payment initiation, no standing ord
 - Disconnect revokes the connection at finAPI, clears the stored identity and preserves already imported transactions.
 - Module key `bank`; audit codes `bank.*`; no secret, account identifier, transaction label or amount in logs, audit metadata, errors or client bundles.
 - Tests inject a fake `fetch`: they never call finAPI and never require a real token. The operator procedure is `docs/operations/bank-connections.md`.
+
+## Loans and financing (M21)
+
+- Module boundary: `src/modules/loans` owns the workspace-level loan registry, the pure amortisation engine, schedule/reimbursement computation, simulation and affordability rules. `budget` surfaces it in the « Prêts » tab and owns the linked transactions; `real-estate` reads property-backed loans through its adapter and never writes a separate ledger. The legacy `PropertyLoan` table is kept untouched as the rollback path until a later follow-up.
+- Exact decimals only, one currency per loan, no conversion or cross-currency sum. A missing rate, term, due date, insurance, fee or balance stays unknown and is never replaced by zero; an unavailable schedule or TAEG is said, not invented. Schedules are computed in memory by the pure engine — no query per instalment.
+- Payment links are a join row only: linking or detaching never edits a transaction, only an outflow of the same currency can settle an instalment, a transaction settles at most one loan, and visibility follows the viewer's readable transactions. Archived loans are read-only: no update and no link change until restored.
+- A simulation writes no business row and revalidates nothing; on success it records one `loan.simulation` audit row carrying safe codes and counts only. The affordability verdict is a **decision aid, not advice**: it uses the owner's visible budget data, documented constants (`MAX_DEBT_RATIO_PERCENT = 35`, `MIN_REMAINING_TO_LIVE = 1000.00 EUR`, EUR-only floor) and always shows its assumptions and disclaimer; it is never presented as financial, tax, legal or lending advice.
+- Every loan page, Server Action, Route Handler and export starts from the server-side guard (`requireUser` / `requireModule` / `requireApiAccess`), resolves the workspace from the session membership, checks module entitlement and permission, and re-reads every identifier in that workspace. A foreign or deleted id reads as not found; a member without the real-estate entitlement cannot link a property.
+- Audit codes `loan.create`, `loan.update`, `loan.archive`, `loan.restore`, `loan.payment_link`, `loan.payment_unlink`, `loan.simulation` and `export.loans` carry identifiers, counts and safe codes only — never an amount, rate, lender, purpose, label, note or income figure. No loan data appears in logs, error messages, diagnostics or client bundles; exports use fixed filenames and write their audit row before delivering the file.
+- Backups include `Loan`, `LoanPayment` and legacy `PropertyLoan`; the three epic migrations are additive with documented rollback SQL and the #166 backfill is re-runnable. Never put real loan, lender or income values in fixtures, screenshots or docs.
 
 ## Security and privacy
 

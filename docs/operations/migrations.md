@@ -138,6 +138,25 @@ deploys while a failed row is unresolved.
 There are no down migrations. Rolling back means restoring a backup or writing a new
 migration that reverses the change.
 
+## Loan registry migrations (M21)
+
+Three additive migrations carry the loan registry; none alters or rewrites an existing
+table, row or constraint outside its own new columns/tables:
+
+| Migration | Effect | Rollback (documented at the top of its SQL) |
+| --- | --- | --- |
+| `20261118160000_add_loans` | Creates the `LoanPurpose` and `LoanInsuranceMode` enums and the workspace-scoped `Loan` table with its indexes. | `DROP TABLE "Loan"; DROP TYPE "LoanInsuranceMode"; DROP TYPE "LoanPurpose";` |
+| `20261222090000_add_loan_payments` | Creates the `LoanPayment` join table (`transactionId` unique, cascading delete on either parent). | `DROP TABLE "LoanPayment";` |
+| `20261223090000_add_legacy_loan_fields` | Adds four nullable legacy-compatible columns and two indexes on `Loan`; `PropertyLoan` stays untouched as the rollback path. | Drop the two indexes and the four columns, as listed in the migration header. |
+
+Apply rollbacks in reverse order when unwinding the whole epic: `LoanPayment`
+references `Loan`, so drop `LoanPayment` before dropping `Loan` (or use `CASCADE`
+only after a verified backup). The data copy from `PropertyLoan` runs separately and
+idempotently with `npm run db:backfill-loans` (see
+[Legacy loan unification](./legacy-loan-unification.md)) and prints counts only. Take
+and verify a backup before deploying or rolling back; the backup includes `Loan`,
+`LoanPayment` and `PropertyLoan` (see [Backup and restore](./backup-restore.md)).
+
 ## PostgreSQL major-version upgrades
 
 Changing the `postgres` image to a new major version is a data migration, not a restart.
