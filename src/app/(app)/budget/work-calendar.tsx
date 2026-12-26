@@ -7,20 +7,11 @@ import type { ActionResult } from "@/lib/actions";
 import {
   MAX_WORK_DAY_HOURS,
   MIN_WORK_DAY_HOURS,
-  type WorkDayStatus,
 } from "@/modules/budget/salary";
+import type { WorkCalendarDay } from "@/modules/budget/types";
 import { adjustWorkDayHoursAction, cycleWorkDayAction } from "./actions";
 
 const WEEKDAY_LABELS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
-
-/** A clicked day, reduced to plain strings by the server. */
-export type WorkCalendarDay = {
-  /** `YYYY-MM-DD`. */
-  date: string;
-  status: WorkDayStatus;
-  /** Decimal string, e.g. `"7.50"`. */
-  hours: string;
-};
 
 function formatHours(hours: string): string {
   const value = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 }).format(

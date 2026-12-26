@@ -7,18 +7,13 @@ import { FormFeedback, SubmitButton, useRecordedAction } from "@/components/form
 import { Field, inputClass } from "@/components/ui";
 import { formatMoney, parseAmountInput, type Currency } from "@/lib/money";
 import { propertySaleInputSchema } from "@/modules/real-estate/domain";
+import type { SaleFormValues } from "@/modules/real-estate/types";
 import { sellPropertyAction } from "./actions";
 
 /** The identifier stays in the action call: the form only carries what is typed. */
 const saleFormSchema = propertySaleInputSchema.omit({ id: true });
 
 type SaleFormInput = { saleDate: string; salePrice: string; saleCosts: string };
-
-export type SaleFormValues = {
-  saleDate: string;
-  salePrice: string;
-  saleCosts: string;
-};
 
 /**
  * Records or corrects the sale of one property.

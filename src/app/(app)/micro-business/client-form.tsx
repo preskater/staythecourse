@@ -6,23 +6,8 @@ import { useForm } from "react-hook-form";
 import { FormFeedback, SubmitButton, useRecordedAction } from "@/components/forms";
 import { Field, inputClass } from "@/components/ui";
 import { clientInputSchema, type ClientInput } from "@/modules/micro-business/domain";
+import type { ClientFormValues } from "@/modules/micro-business/types";
 import { createClientAction, updateClientAction } from "./actions";
-
-/** String-only initial values: the id is not part of the validated creation payload. */
-export type ClientFormValues = {
-  id: string;
-  name: string;
-  contactName: string;
-  email: string;
-  notes: string;
-  legalId: string;
-  addressLine1: string;
-  addressLine2: string;
-  postalCode: string;
-  city: string;
-  country: string;
-  vatNumber: string;
-};
 
 const EMPTY: Omit<ClientFormValues, "id"> = {
   name: "",

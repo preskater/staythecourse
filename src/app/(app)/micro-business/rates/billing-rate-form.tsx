@@ -9,12 +9,8 @@ import {
   billingRateInputSchema,
   type BillingRateInput,
 } from "@/modules/micro-business/rates";
+import type { RateClientOption } from "@/modules/micro-business/types";
 import { saveBillingRateAction } from "../rate-actions";
-
-export type RateClientOption = {
-  id: string;
-  name: string;
-};
 
 /**
  * Saves one client billing-rate change point.

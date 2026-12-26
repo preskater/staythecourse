@@ -17,27 +17,8 @@ import {
   type ProjectInput,
   type ProjectStatus,
 } from "@/modules/micro-business/domain";
+import type { ClientOption, ProjectFormValues } from "@/modules/micro-business/types";
 import { createProjectAction, updateProjectAction } from "./actions";
-
-/** String-only initial values: a client component never receives a `Date`. */
-export type ProjectFormValues = {
-  id: string;
-  name: string;
-  billingReference: string;
-  clientId: string;
-  billingModel: string;
-  status: string;
-  currency: string;
-  startDate: string;
-  endDate: string;
-  notes: string;
-};
-
-export type ClientOption = {
-  id: string;
-  name: string;
-  archived: boolean;
-};
 
 const EMPTY: Omit<ProjectFormValues, "id"> = {
   name: "",

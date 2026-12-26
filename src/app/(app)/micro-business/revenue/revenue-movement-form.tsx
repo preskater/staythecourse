@@ -10,8 +10,8 @@ import {
   revenueMovementInputSchema,
   type RevenueMovementInput,
 } from "@/modules/micro-business/revenue";
+import type { RevenueInvoiceOption } from "@/modules/micro-business/types";
 import { recordRevenueMovementAction } from "../revenue-actions";
-import type { RevenueInvoiceOption } from "./revenue-form";
 
 /**
  * Records one settlement row on an invoice.

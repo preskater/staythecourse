@@ -12,25 +12,8 @@ import {
   loanInputSchema,
   type LoanInput,
 } from "@/modules/real-estate/loans";
+import type { LoanFormValues } from "@/modules/real-estate/types";
 import { createLoanAction, updateLoanAction } from "./actions";
-
-/** String-only initial values for the edit form: a client never receives a Decimal. */
-export type LoanFormValues = {
-  id: string;
-  propertyId: string;
-  label: string;
-  currency: string;
-  initialPrincipal: string;
-  outstandingBalance: string;
-  balanceAsOf: string;
-  interestRate: string;
-  termMonths: string;
-  paymentAmount: string;
-  insuranceAmount: string;
-  startDate: string;
-  endDate: string;
-  notes: string;
-};
 
 const EMPTY: Omit<LoanFormValues, "id"> = {
   propertyId: "",

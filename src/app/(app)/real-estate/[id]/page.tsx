@@ -40,8 +40,9 @@ import {
   type PropertyHistoryEvent,
 } from "@/modules/real-estate/history";
 import type { SaleStatus } from "@/modules/real-estate/valuation";
-import { PropertyForm, type PropertyFormValues } from "../property-form";
-import { SaleForm, type SaleFormValues } from "../sale-form";
+import type { PropertyFormValues, SaleFormValues } from "@/modules/real-estate/types";
+import { PropertyForm } from "../property-form";
+import { SaleForm } from "../sale-form";
 import { RemovePropertyButton } from "../remove-property-button";
 import { ValuationForm } from "../valuation-form";
 import { PropertyEventsSection } from "../events-section";

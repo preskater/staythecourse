@@ -11,21 +11,8 @@ import {
   revenueDocumentInputSchema,
   type RevenueDocumentInput,
 } from "@/modules/micro-business/revenue";
+import type { RevenueInvoiceOption, RevenueProjectOption } from "@/modules/micro-business/types";
 import { createRevenueDocumentAction } from "../revenue-actions";
-
-/** A billable project offered to the invoice form; strings only, no `Date`/`Decimal`. */
-export type RevenueProjectOption = {
-  id: string;
-  name: string;
-  clientName: string;
-  currency: string;
-};
-
-/** An invoice offered to the credit-note form, with its current balance. */
-export type RevenueInvoiceOption = {
-  id: string;
-  label: string;
-};
 
 /**
  * Creates an invoice or a credit note.

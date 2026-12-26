@@ -12,10 +12,9 @@ import {
   invoiceInputSchema,
   type InvoiceFormValues,
 } from "@/modules/ai-costs/invoice";
+import type { InvoiceRateOption } from "@/modules/ai-costs/types";
 import { AI_PROVIDERS } from "@/modules/integrations/ai-adapter";
 import { createInvoiceAction } from "./actions";
-
-export type InvoiceRateOption = { id: string; label: string };
 
 const emptyLine = { label: "", amount: "", category: "USAGE" } as const;
 

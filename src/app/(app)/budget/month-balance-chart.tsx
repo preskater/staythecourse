@@ -9,6 +9,7 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import type { Currency } from "@/lib/money";
+import type { MonthBalanceRow } from "@/modules/budget/types";
 
 /**
  * The month's balance, day after day, with the three series that explain it:
@@ -28,16 +29,6 @@ import type { Currency } from "@/lib/money";
  * Client-side (Recharts), as shadcn/ui charts are; the data arrives pre-computed from the
  * server, and no `Decimal` crosses the boundary.
  */
-export type MonthBalanceRow = {
-  /** Calendar day, 1-based. */
-  day: number;
-  /** "01/10" — the axis label and the tooltip's heading. */
-  label: string;
-  recorded: number;
-  echeances: number;
-  simulated: number;
-};
-
 /**
  * One descriptor per series, shared by the lines, the legend and the tooltip, so a colour
  * can never mean two different things.

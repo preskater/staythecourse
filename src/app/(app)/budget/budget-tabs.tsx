@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BUDGET_TABS, type BudgetTab } from "@/modules/budget/types";
 
 /**
  * The budget page's sub-sections.
@@ -9,20 +10,6 @@ import Link from "next/link";
  * view is shareable and survives a refresh, and only the active section's queries run
  * on the server.
  */
-export const BUDGET_TABS = [
-  { id: "household", label: "Foyer" },
-  { id: "operations", label: "Opérations" },
-  { id: "analysis", label: "Analyse" },
-  { id: "budgets", label: "Budgets" },
-  { id: "report", label: "Suivi" },
-  { id: "forecast", label: "Prévisions" },
-  { id: "goals", label: "Objectifs" },
-  { id: "loans", label: "Prêts" },
-  { id: "salary", label: "Salaire" },
-  { id: "accounts", label: "Comptes" },
-] as const;
-
-export type BudgetTab = (typeof BUDGET_TABS)[number]["id"];
 
 /**
  * Which tab to display.

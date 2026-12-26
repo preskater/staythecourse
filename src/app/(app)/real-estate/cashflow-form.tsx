@@ -12,20 +12,12 @@ import {
   type CashflowInput,
   type CashflowKind,
 } from "@/modules/real-estate/domain";
+import type { TransactionOption } from "@/modules/real-estate/types";
 import { createCashflowAction } from "./actions";
 
 const KIND_LABELS: Record<CashflowKind, string> = {
   INCOME: "Recette (loyer, charges refacturées)",
   EXPENSE: "Charge (travaux, taxe, assurance)",
-};
-
-/** A transaction reduced to what the selector needs: never send a Decimal to the browser. */
-export type TransactionOption = {
-  id: string;
-  label: string;
-  date: string;
-  /** Already formatted, currency symbol included: display only. */
-  amountText: string;
 };
 
 /**

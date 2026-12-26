@@ -21,8 +21,9 @@ import type { CostSourceReference } from "@/modules/ai-costs/source";
 import { hasModule } from "@/modules/catalog/catalog";
 import { canManageBusinessRecords } from "@/modules/identity/workspace";
 import { listProjects } from "@/modules/micro-business/repository";
+import type { InboxPolicyOption, InboxRow } from "@/modules/ai-costs/types";
 import { AiCostsTabs } from "../ai-costs-tabs";
-import { InboxTable, type InboxPolicyOption, type InboxRow } from "./inbox-table";
+import { InboxTable } from "./inbox-table";
 
 export const dynamic = "force-dynamic";
 

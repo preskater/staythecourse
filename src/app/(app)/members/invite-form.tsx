@@ -5,17 +5,9 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { FormFeedback, SubmitButton, useRecordedAction } from "@/components/forms";
 import { Field, inputClass } from "@/components/ui";
-import {
-  inviteMemberSchema,
-  type InviteMemberInput,
-  type InvitableRole,
-} from "@/modules/identity/domain";
+import { inviteMemberSchema, type InviteMemberInput } from "@/modules/identity/domain";
+import type { InvitableRoleOption } from "@/modules/identity/types";
 import { inviteMemberAction } from "./actions";
-
-export type InvitableRoleOption = {
-  value: InvitableRole;
-  label: string;
-};
 
 /**
  * Creates one invitation and shows its link once.

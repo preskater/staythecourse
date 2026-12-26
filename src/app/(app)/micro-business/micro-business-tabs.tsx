@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MICRO_BUSINESS_TABS, type MicroBusinessTab } from "@/modules/micro-business/types";
 
 /**
  * The micro-business page's sub-sections.
@@ -6,19 +7,6 @@ import Link from "next/link";
  * Each section is its own route, so the tab is a link: the URL stays shareable and only
  * the active section's queries run on the server. Same bar as the budget's.
  */
-export const MICRO_BUSINESS_TABS = [
-  { href: "/micro-business", label: "Clients et projets" },
-  { href: "/micro-business/revenue", label: "Revenus" },
-  { href: "/micro-business/matching", label: "Rapprochement" },
-  { href: "/micro-business/treasury", label: "Trésorerie" },
-  { href: "/micro-business/rates", label: "Tarifs" },
-  { href: "/micro-business/expenses", label: "Charges" },
-  { href: "/micro-business/mapping", label: "Dépôts" },
-  { href: "/micro-business/estimates", label: "Devis" },
-  { href: "/micro-business/settings", label: "Paramètres" },
-] as const;
-
-export type MicroBusinessTab = (typeof MICRO_BUSINESS_TABS)[number]["href"];
 
 export function MicroBusinessTabs({ current }: { current: MicroBusinessTab }) {
   return (

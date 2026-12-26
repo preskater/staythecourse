@@ -32,6 +32,17 @@ Cross-cutting code sits in `src/lib` (`db`, `env`, `money`, `dates`, `csv`,
 `markdown`, `crypto`, `auth`). Background work sits in `src/jobs` and is triggered from
 outside the web process.
 
+### Frontend types
+
+Types used only by the interface of a module live in one file per module:
+`src/modules/<module>/types.ts`. They cover component props, select options, filter and
+tab values, form values and UI-only constants that are not server contracts. A type
+belongs there even when a server page builds the value to pass as a prop; domain,
+repository read models, zod-inferred form schemas and server-action results stay in
+their module files. File-private helper types stay inline. There are no barrel exports
+and no `I` prefix; shared primitives in `src/components/` keep their types next to the
+component.
+
 ## Request flow
 
 ```mermaid

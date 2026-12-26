@@ -7,10 +7,10 @@ import { currentMonthKey, formatMonthLabel, isValidMonthKey, parseMonthKey } fro
 import { readSearchParam, type SearchParamsInput } from "@/lib/search-params";
 import { TRANSACTION_TYPES, type TransactionType } from "@/modules/budget/domain";
 import { TRANSACTION_SORTS } from "@/modules/budget/repository";
+import type { BudgetFilterValues, BudgetTab } from "@/modules/budget/types";
 import { AccountsSection } from "./accounts-section";
 import { AnalysisSection } from "./analysis-section";
-import type { BudgetFilterValues } from "./budget-filters";
-import { BudgetTabs, resolveBudgetTab, type BudgetTab } from "./budget-tabs";
+import { BudgetTabs, resolveBudgetTab } from "./budget-tabs";
 import { BudgetsSection } from "./budgets-section";
 import { ForecastSection } from "./forecast-section";
 import { GoalsSection } from "./goals-section";

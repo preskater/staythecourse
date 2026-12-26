@@ -37,7 +37,8 @@ import {
   type PropertyEventStatus,
 } from "@/modules/real-estate/events";
 import { computeSaleAnalysis } from "@/modules/real-estate/valuation";
-import { CashflowForm, type TransactionOption } from "./cashflow-form";
+import type { TransactionOption } from "@/modules/real-estate/types";
+import { CashflowForm } from "./cashflow-form";
 import { PropertyForm } from "./property-form";
 import { LoanForm } from "./loan-form";
 import { DeleteLoanButton } from "./delete-loan-button";

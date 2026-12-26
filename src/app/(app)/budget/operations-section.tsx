@@ -23,10 +23,11 @@ import {
 import { buildLabelSuggestions } from "@/modules/budget/suggestions";
 import type { Viewer } from "@/modules/identity/scope";
 import { findCashflowLinkedToTransaction } from "@/modules/real-estate/repository";
+import type { BudgetFilterValues, OperationsTableRow } from "@/modules/budget/types";
 import { AccountForm } from "./account-form";
-import { BudgetFilters, type BudgetFilterValues } from "./budget-filters";
+import { BudgetFilters } from "./budget-filters";
 import { CategoryForm } from "./category-form";
-import { OperationsTable, type OperationsTableRow } from "./operations-table";
+import { OperationsTable } from "./operations-table";
 import { TransactionForm } from "./transaction-form";
 import { TransferForm } from "./transfer-form";
 

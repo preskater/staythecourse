@@ -8,6 +8,7 @@ import {
   type InboxActionResult,
   type InboxEntryState,
 } from "@/modules/ai-costs/inbox";
+import type { InboxPolicyOption, InboxRow } from "@/modules/ai-costs/types";
 import { applyPolicyToEntriesAction, finalizeEntriesAction } from "./actions";
 
 /**
@@ -17,27 +18,6 @@ import { applyPolicyToEntriesAction, finalizeEntriesAction } from "./actions";
  * change of selection, policy or values discards the preview, so "Appliquer" always
  * applies what was just previewed. Finalization asks for a second click.
  */
-
-export type InboxRow = {
-  id: string;
-  period: string;
-  label: string;
-  source: string;
-  known: string;
-  total: string;
-  allocated: string;
-  unallocated: string;
-  state: InboxEntryState;
-};
-
-export type InboxPolicyOption = {
-  id: string;
-  name: string;
-  version: number;
-  /** Set when the policy needs one value per target (seats, usage, amounts). */
-  measureLabel: string | null;
-  targets: string[];
-};
 
 const STATE_TONE: Record<InboxEntryState, "negative" | "warning" | "positive"> = {
   UNALLOCATED: "negative",

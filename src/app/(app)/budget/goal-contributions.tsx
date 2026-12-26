@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Notice, inputClass, submitClass, tdClass, thClass } from "@/components/ui";
+import type { GoalContributionRow } from "@/modules/budget/types";
 import { addGoalContributionAction, deleteGoalContributionAction } from "./goal-actions";
 
 /**
@@ -14,13 +15,6 @@ import { addGoalContributionAction, deleteGoalContributionAction } from "./goal-
  * is collapsed by default — a goal is consulted far more often than it is contributed to.
  * Deleting asks for a second click, like every deletion in the dashboard.
  */
-
-export type GoalContributionRow = {
-  id: string;
-  amountLabel: string;
-  dateLabel: string;
-  note: string | null;
-};
 
 export function GoalContributions({
   goalId,

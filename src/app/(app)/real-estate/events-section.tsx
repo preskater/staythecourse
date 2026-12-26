@@ -24,7 +24,8 @@ import {
   type PropertyEventFormValues,
   type PropertyEventStatus,
 } from "@/modules/real-estate/events";
-import { PropertyEventForm, type PropertyEventPropertyOption } from "./event-form";
+import type { PropertyEventFilterValues, PropertyEventPropertyOption } from "@/modules/real-estate/types";
+import { PropertyEventForm } from "./event-form";
 import { DeleteEventButton } from "./delete-event-button";
 
 const DUE_STATE_TONES: Record<
@@ -37,11 +38,6 @@ const DUE_STATE_TONES: Record<
   DONE: "positive",
   CANCELLED: "neutral",
   NO_DATE: "neutral",
-};
-
-export type PropertyEventFilterValues = {
-  propertyId: string;
-  status: string;
 };
 
 /**

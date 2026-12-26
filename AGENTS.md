@@ -127,6 +127,7 @@ Read-only account information (AIS) only: no payment initiation, no standing ord
 ## Interface and server contracts
 
 - Define explicit input and output contracts, with data validation and consistent error responses. Document amount and date formats.
+- Put frontend-only types (component props, options, filters, form values, UI-only constants) in `src/modules/<module>/types.ts`; keep domain, repository, schema and server-action contracts in their own files.
 - Keep client components limited to the necessary interactions; leave access to sensitive data and business calculations server-side.
 - For the spreadsheet view: keyboard-accessible editing, visible validation, predictable sorting and filters, confirmation before deletion and indication of save errors.
 - Do not mask a lack of synchronisation or data with a misleading zero: distinguish "no data", "not connected" and "synchronisation error".

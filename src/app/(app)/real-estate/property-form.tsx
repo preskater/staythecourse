@@ -13,22 +13,8 @@ import {
   type PropertyInput,
   type PropertyOccupancy,
 } from "@/modules/real-estate/domain";
+import type { PropertyFormValues } from "@/modules/real-estate/types";
 import { createPropertyAction, updatePropertyAction } from "./actions";
-
-/** String-only initial values for the edit form: a client never receives a Decimal. */
-export type PropertyFormValues = {
-  id: string;
-  name: string;
-  address: string;
-  occupancy: string;
-  currency: string;
-  purchaseDate: string;
-  purchasePrice: string;
-  estimatedValue: string;
-  estimatedValueAsOf: string;
-  targetGainRate: string;
-  notes: string;
-};
 
 const EMPTY: Omit<PropertyFormValues, "id"> = {
   name: "",

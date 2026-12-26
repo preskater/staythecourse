@@ -3,21 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import type { ActionResult } from "@/lib/actions";
-import type { Currency } from "@/lib/money";
+import type { RemovableProperty } from "@/modules/real-estate/types";
 import { deletePropertyAction } from "./actions";
-import { SaleForm, type SaleFormValues } from "./sale-form";
-
-export type RemovableProperty = {
-  id: string;
-  name: string;
-  currency: Currency;
-  saleDate: string | null;
-  sale: SaleFormValues | null;
-  netInvested: string | null;
-  outstandingDebt: string | null;
-  unknownLoanBalances: number;
-  foreignCurrencyLoans: number;
-};
+import { SaleForm } from "./sale-form";
 
 /**
  * Removes a property, in two distinct ways.
