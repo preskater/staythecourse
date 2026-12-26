@@ -22,9 +22,10 @@ import { RECONCILIATION_TOLERANCE } from "@/modules/ai-costs/reconciliation";
 import { listExchangeRates } from "@/modules/ai-costs/repository";
 import { hasModule } from "@/modules/catalog/catalog";
 import { canManageBusinessRecords } from "@/modules/identity/workspace";
+import type { InvoiceRateOption } from "@/modules/ai-costs/types";
 import { AiCostsTabs } from "../ai-costs-tabs";
 import { DeleteInvoiceButton } from "./delete-invoice-button";
-import { InvoiceForm, type InvoiceRateOption } from "./invoice-form";
+import { InvoiceForm } from "./invoice-form";
 
 export const dynamic = "force-dynamic";
 

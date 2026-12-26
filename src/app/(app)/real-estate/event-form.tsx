@@ -16,14 +16,8 @@ import {
   type PropertyEventKind,
   type PropertyEventStatus,
 } from "@/modules/real-estate/events";
+import type { PropertyEventPropertyOption } from "@/modules/real-estate/types";
 import { createPropertyEventAction, updatePropertyEventAction } from "./actions";
-
-export type PropertyEventPropertyOption = {
-  id: string;
-  name: string;
-  /** Reference currency of the property, used as the amount's default. */
-  currency: string;
-};
 
 /** Form defaults for a create (empty) or an edit (the event's strings), never the id. */
 function formDefaults(

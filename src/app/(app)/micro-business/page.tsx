@@ -24,10 +24,11 @@ import {
   type ProjectSummary,
 } from "@/modules/micro-business/domain";
 import { listClients, listProjects } from "@/modules/micro-business/repository";
+import type { ClientOption } from "@/modules/micro-business/types";
 import { ArchiveToggle } from "./archive-toggle";
 import { ClientForm } from "./client-form";
 import { MicroBusinessTabs } from "./micro-business-tabs";
-import { ProjectForm, type ClientOption } from "./project-form";
+import { ProjectForm } from "./project-form";
 
 export const dynamic = "force-dynamic";
 

@@ -25,8 +25,9 @@ import {
   listWorkspaceInvitations,
   listWorkspaceMembers,
 } from "@/modules/identity/repository";
+import type { InvitableRoleOption } from "@/modules/identity/types";
 import type { WorkspaceRole } from "@/modules/identity/workspace";
-import { InviteMemberForm, type InvitableRoleOption } from "./invite-form";
+import { InviteMemberForm } from "./invite-form";
 import {
   MemberRoleForm,
   RemoveMemberButton,

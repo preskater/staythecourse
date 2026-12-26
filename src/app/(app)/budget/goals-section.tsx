@@ -32,8 +32,9 @@ import {
   readAccountBalance,
   sumGoalContributions,
 } from "@/modules/budget/repository";
+import type { GoalContributionRow } from "@/modules/budget/types";
 import { DeleteGoalButton } from "./delete-goal-button";
-import { GoalContributions, type GoalContributionRow } from "./goal-contributions";
+import { GoalContributions } from "./goal-contributions";
 import { GoalForm } from "./goal-form";
 
 /** How many log entries the goals screen displays; the counters stay exact. */

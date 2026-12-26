@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Notice, inputClass, submitClass, tdClass, thClass } from "@/components/ui";
 import type { CategoryKind } from "@/modules/budget/domain";
+import type { ManagedCategory } from "@/modules/budget/types";
 import { deleteCategoryAction, mergeCategoriesAction, updateCategoryAction } from "./actions";
 
 /**
@@ -20,15 +21,6 @@ import { deleteCategoryAction, mergeCategoriesAction, updateCategoryAction } fro
 const KIND_LABELS: Record<CategoryKind, string> = {
   INCOME: "Recette",
   EXPENSE: "Dépense",
-};
-
-export type ManagedCategory = {
-  id: string;
-  name: string;
-  kind: CategoryKind;
-  transactionCount: number;
-  budgetCount: number;
-  recurringCount: number;
 };
 
 type RowMessage = { tone: "info" | "error"; text: string } | undefined;

@@ -26,7 +26,8 @@ import {
   computeTotalsByCurrency,
   groupTransactionsByCurrency,
 } from "@/modules/budget/totals";
-import { BudgetFilters, type BudgetFilterValues } from "./budget-filters";
+import type { BudgetFilterValues } from "@/modules/budget/types";
+import { BudgetFilters } from "./budget-filters";
 
 /** Months shown on the trend chart: a year is the shortest period that shows a season. */
 const TREND_MONTHS = 12;

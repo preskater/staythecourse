@@ -16,6 +16,7 @@ import {
   SUPPORTED_CURRENCIES,
   type Currency,
 } from "@/lib/money";
+import type { ManagedAccount } from "@/modules/budget/types";
 import { setAccountArchivedAction, updateAccountAction } from "./actions";
 
 /**
@@ -27,22 +28,6 @@ import { setAccountArchivedAction, updateAccountAction } from "./actions";
  * than an error after the click. Archiving is reversible by design — it is offered where
  * deletion might be expected, and nothing is lost.
  */
-
-export type ManagedAccount = {
-  id: string;
-  name: string;
-  type: AccountType;
-  currency: Currency;
-  /** Raw two-decimal string: Decimals do not cross the Server/Client boundary. */
-  lowBalanceThreshold: string | null;
-  archived: boolean;
-  transactionCount: number;
-  scope: RecordScope;
-  /** The session may edit this row; a read-only account of another member may not. */
-  canEdit: boolean;
-  /** Only the creator moves the row between scopes. */
-  canChangeScope: boolean;
-};
 
 type Draft = {
   name: string;

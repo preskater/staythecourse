@@ -13,7 +13,8 @@ import {
   listCategoryUsage,
   listPendingOccurrenceAmounts,
 } from "@/modules/budget/repository";
-import { AccountsManager, type ManagedAccount } from "./accounts-manager";
+import type { ManagedAccount } from "@/modules/budget/types";
+import { AccountsManager } from "./accounts-manager";
 import { CategoriesManager } from "./categories-manager";
 
 /**

@@ -1,8 +1,5 @@
 import { shiftMonthKey } from "@/lib/dates";
-import type { BudgetFilterValues } from "./budget-filters";
-import type { BudgetTab } from "./budget-tabs";
-
-export type FilterShortcut = { label: string; href: string; active: boolean };
+import type { BudgetFilterValues, BudgetTab, FilterShortcut } from "@/modules/budget/types";
 
 /**
  * One-click filter presets for the budget page (UX-02).

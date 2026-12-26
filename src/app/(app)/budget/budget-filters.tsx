@@ -7,23 +7,13 @@ import {
   type CategorySummary,
   type TransactionType,
 } from "@/modules/budget/domain";
-import type { BudgetTab } from "./budget-tabs";
+import type { BudgetFilterValues, BudgetTab } from "@/modules/budget/types";
 import { buildFilterShortcuts } from "./filter-shortcuts";
 
 const TYPE_LABELS: Record<TransactionType, string> = {
   INCOME: "Recette",
   EXPENSE: "Dépense",
   TRANSFER: "Transfert",
-};
-
-/** The transaction filters of the budget page. */
-export type BudgetFilterValues = {
-  accountId?: string;
-  categoryId?: string;
-  type?: TransactionType;
-  search?: string;
-  /** `true` = only reconciled rows, `false` = only unchecked ones, absent = all. */
-  reconciled?: boolean;
 };
 
 const fieldClass =

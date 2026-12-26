@@ -23,10 +23,11 @@ import {
   listSalaryRates,
   listWorkDays,
 } from "@/modules/budget/repository";
+import type { WorkCalendarDay } from "@/modules/budget/types";
 import { RecordedSalaryNotice } from "./salary-booking-recorded";
 import { SalaryBookingForm } from "./salary-booking-form";
 import { SalaryForm } from "./salary-form";
-import { WorkCalendar, type WorkCalendarDay } from "./work-calendar";
+import { WorkCalendar } from "./work-calendar";
 
 /** "7,5 h": hours as a human reads them; the stored decimal stays on the server. */
 function formatHours(value: Decimal): string {

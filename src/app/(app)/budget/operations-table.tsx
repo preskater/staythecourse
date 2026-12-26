@@ -11,9 +11,9 @@ import {
   TRANSACTION_TYPES,
   type AccountSummary,
   type CategorySummary,
-  type TransactionFormInitialValues,
   type TransactionType,
 } from "@/modules/budget/domain";
+import type { OperationsTableRow } from "@/modules/budget/types";
 import { DeleteTransactionButton } from "./delete-transaction-button";
 import { setTransactionReconciledAction, updateTransactionAction } from "./actions";
 
@@ -35,23 +35,6 @@ const TYPE_LABELS: Record<TransactionType, string> = {
   INCOME: "Recette",
   EXPENSE: "Dépense",
   TRANSFER: "Transfert",
-};
-
-export type OperationsTableRow = {
-  id: string;
-  /** Strings-only row values, the same DTO the full form receives. */
-  values: TransactionFormInitialValues;
-  accountName: string;
-  categoryName: string | null;
-  typeLabel: string;
-  amountLabel: string;
-  dateLabel: string;
-  isNegative: boolean;
-  reconciled: boolean;
-  /** "05/10/2026" when the line was checked, null otherwise. */
-  reconciledLabel: string | null;
-  externalRef: string | null;
-  transferGroupId: string | null;
 };
 
 type Draft = {
